@@ -2,7 +2,7 @@
 
 > 非官方作品 · 个人学习与界面还原用途 · 与华为技术有限公司无任何关联、授权或背书关系
 
-把华为 MateTV 智慧屏风格的卡片式桌面搬到 Windows：壁纸、大时钟与天气、多屏卡片、3×3 大文件夹、双区 Dock，以及一套「长按确认键整理桌面」的 TV 交互体系。
+把华为 MateTV 智慧屏风格的卡片式桌面搬到 Windows：壁纸、大时钟与天气、首页四张内容卡、多屏拓展页、双区玻璃 Dock、全局搜索、控制中心，以及一套「长按确认键整理桌面」的 TV 交互体系。
 
 ![桌面首页](docs/screenshots/home.png)
 
@@ -10,11 +10,14 @@
 
 ## 特性
 
-- **鸿蒙风格桌面骨架**：状态栏、多屏横向翻页、卡片网格、屏幕指示条、玻璃质感 Dock、追光光标与卡片视差
-- **TV 交互体系**：800ms 长按 = 遥控器 OK 键长按；松开保留菜单，按住不放直接移动则进入拖拽；图标抖动 + iOS 式 ghost 排序，顺序持久化
-- **桌面空白菜单**：整理桌面 / 添加卡片 / 更换壁纸 / 新建拓展屏 / 桌面设置 / 恢复卡片 / 显示原桌面
-- **高清应用图标**：`PrivateExtractIconsW` 从开始菜单快捷方式取 **256×256 原生大图标**（不再把 32px 小图拉伸放大），托盘与 EXE 图标为 9 帧独立绘制的多尺寸 ICO
-- **真实使用**：开始菜单扫描、启动应用、最近使用、Open-Meteo 天气、系统音量、托盘常驻、设置面板、开机自启
+- **首页四张内容卡**：影视宽卡、最近使用、华为风音乐卡、3×3 常用文件夹；音乐卡优先打开本机音乐应用，未安装时打开 Windows 音乐库，不显示虚构歌曲信息
+- **双区独立玻璃 Dock**：常用区支持统一整理与拖拽排序；历史 Dock 是独立时间线，显示最近最多 3 个真实使用应用，允许与其他区域重复，悬停可查看最近打开时间
+- **全局搜索**：`Ctrl+K` 唤起，统一检索应用、操作、设置与页面，支持分组、匹配高亮、空态推荐和键盘导航
+- **控制中心与通知**：WLAN SSID、蓝牙/护眼/深色模式快捷入口、亮度与音量滑杆、系统通知列表；弹层与 Dock 使用统一的浅色玻璃材质
+- **TV / PC 统一交互**：800ms 长按对应遥控器 OK 键长按；松开保留菜单，按住直接移动则进入拖拽；方向键空间导航与鼠标 hover 使用一致动效，不显示 TV 专属蓝色焦点环
+- **统一整理桌面**：Dock、影视卡、常用文件夹与拓展屏共用一种整理态，支持同区排序、跨区移动、添加与移除；固定区域自动避免重复应用
+- **高清应用图标**：`PrivateExtractIconsW` 从开始菜单快捷方式提取 **256×256 原生大图标**，托盘与 EXE 使用多尺寸 ICO
+- **真实系统联动**：开始菜单扫描、应用启动、Open-Meteo 天气、系统音量与亮度、托盘常驻、开机自启、Windows 设置快捷入口
 
 ## 截图
 
@@ -22,27 +25,33 @@
 | --- | --- | --- |
 | ![首页](docs/screenshots/home.png) | ![整理模式](docs/screenshots/organize.png) | ![空白菜单](docs/screenshots/blank-menu.png) |
 
-拖拽排序见 [organize-drag.png](docs/screenshots/organize-drag.png)，设置面板见 [settings.png](docs/screenshots/settings.png)。
+设置面板见 [settings.png](docs/screenshots/settings.png)。拖拽排序采用浮动图标与占位让位，松开自动保存。
 
 ## 快速开始
 
 环境：**Windows 10 / 11 x64**、Node.js 18+。
 
-```bash
+```powershell
+git clone https://github.com/qcmtxr/mate-tv-desktop.git
+cd mate-tv-desktop
 npm install
 npm start
 ```
 
-Electron 二进制下载慢时可用镜像：
+Electron 二进制下载慢时可在 PowerShell 中使用镜像：
 
-```bash
-ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ node node_modules/electron/install.js
+```powershell
+$env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
+node node_modules/electron/install.js
 ```
 
 常用操作：
 
 - 单击图标启动应用；**长按 800ms** 或**右键**打开 TV 列表菜单
-- 桌面空白处长按 / 右键 → 桌面菜单；整理模式下拖动图标排序，Esc 或「完成」退出并保存
+- `Ctrl+K` 或右上角搜索按钮打开全局搜索；方向键选择，Enter 执行，Esc 关闭
+- 桌面空白处长按 / 右键打开桌面菜单；整理模式下拖动图标排序，Esc 或「完成」退出并保存
+- 设置 →「整理桌面」是 Dock、卡片与文件夹的统一编辑入口，不再使用独立 Dock 编辑态
+- 右上角控制中心调整亮度 / 音量并进入 Windows 网络、蓝牙等设置；历史 Dock 悬停查看打开时间，右键可「不再显示」
 - PageUp / PageDown 翻页；Enter、Space 长按、ContextMenu 键等价于遥控器确认键 / 菜单键
 - 托盘菜单：显示桌面、选择壁纸（图片/视频）、退出；`Ctrl+Alt+M` 唤出，`Ctrl+Alt+H` 最小化
 
@@ -74,7 +83,7 @@ npm run dist
 | Esc / 返回键 / 完成 | 关闭当前弹层 | 退出整理并保存 |
 | Enter、Space 长按、ContextMenu 键 | 遥控器确认键 / 菜单键等价 | 同左 |
 
-所有图标菜单自带「整理桌面 / 完成整理」；原生 `confirm()` 已全部替换为 TV 风格列表确认菜单。排序支持 Dock 常用区、首页 3×3 文件夹、拓展屏、影视宽卡的同区排序与跨区移动。
+所有图标菜单自带「整理桌面 / 完成整理」；原生 `confirm()` 已全部替换为 TV 风格列表确认菜单。排序支持 Dock 常用区、首页 3×3 文件夹、拓展屏、影视宽卡的同区排序与跨区移动。历史 Dock 不参与固定区域去重，始终按真实打开时间独立更新。
 
 ## 工作原理
 
@@ -93,7 +102,9 @@ renderer/                    index.html、css/、js/、fonts/（含字体许可�
 scripts/                     运行时与构建脚本（图标生成、图标提取、系统音量）
 tools/                       一次性素材加工脚本（需自备设计资产，不参与运行与打包）
 assets/  build/              托盘 / 应用图标（多尺寸 ICO + PNG）
-docs/screenshots/            精选截图
+docs/screenshots/            当前版本精选截图
+智慧屏-SKETCH/               智慧屏设计参考源文件
+HarmonyOS-Connect-On-Product-UI-Library_sketch/  带屏设备控件参考
 docs/DEVELOPMENT.md          界面还原过程、校准数据与历次重构记录
 LICENSE  NOTICE.md  CONTRIBUTING.md
 ```
@@ -103,7 +114,7 @@ LICENSE  NOTICE.md  CONTRIBUTING.md
 ## 已知限制
 
 - 仅支持 Windows，暂为单显示器（每个屏幕各开一个窗口尚未实现）
-- 首页三张大卡片走 TV 编辑菜单，不参与网格排序；「最近使用」是时间序只读区，只能拖出
+- 首页四张卡通过统一整理模式或 TV 编辑菜单管理；「最近使用」是时间序只读区，只能拖出，不能直接排序
 - 视频壁纸为软件解码，GPU 占用仍有优化空间
 - 打包体积主要来自内置 HarmonyOS Sans 字体（7 个字重约 57 MB）
 
@@ -116,4 +127,5 @@ LICENSE  NOTICE.md  CONTRIBUTING.md
 ## 参考
 
 - 华为支持文档：[桌面介绍](https://consumer.huawei.com/cn/support/content/zh-cn16064481) · [长按 800ms 阈值](https://consumer.huawei.com/cn/support/content/zh-cn16068012) · [菜单消失说明](https://consumer.huawei.com/cn/support/content//zh-cn16068011) · [遥控器按键定义](https://consumer.huawei.com/cn/support/content/zh-cn16064473)
+- 华为设计资源：[设计资源库](https://developer.huawei.com/consumer/cn/design/resource/) · [动效属性](https://developer.huawei.com/consumer/cn/doc/doccenter-ux-design/animation-attributes-0000001797117229)
 - 相关项目：[Seelen UI](https://github.com/eythaann/Seelen-UI) · [Lively Wallpaper](https://github.com/rocksdanister/lively) · [Rainmeter](https://github.com/rainmeter/rainmeter)
