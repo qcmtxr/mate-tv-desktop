@@ -1,0 +1,10 @@
+# 仓库内统一使用 LF 行尾
+* text=auto eol=lf
+
+# 二进制资产（不做行尾转换 / 不做文本 diff）
+*.png binary
+*.ico binary
+*.ttf binary
+*.lnk binary
+# 字体协议原文为 UTF-16LE，必须按二进制处理
+renderer/fonts/LICENSE.txt binary

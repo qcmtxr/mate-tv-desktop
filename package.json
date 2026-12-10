@@ -1,0 +1,55 @@
+{
+  "name": "mate-tv-desktop",
+  "version": "0.1.0",
+  "description": "MateTV 风格的 Windows 桌面美化程序（壁纸层嵌入 + 卡片式 Launcher）",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "gen-icon": "node scripts/gen-icon.js",
+    "dist": "electron-builder --win portable"
+  },
+  "build": {
+    "appId": "com.zzzai.matetvdesktop",
+    "productName": "MateTV Desktop",
+    "directories": {
+      "output": "dist"
+    },
+    "asar": false,
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*",
+      "scripts/**/*",
+      "assets/**/*",
+      "node_modules/koffi/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "portable",
+      "icon": "build/icon.ico"
+    },
+    "portable": {
+      "artifactName": "MateTV-Desktop-${version}-portable.exe"
+    }
+  },
+  "keywords": [
+    "desktop",
+    "wallpaper",
+    "matetv",
+    "harmonyos",
+    "electron",
+    "launcher",
+    "windows"
+  ],
+  "author": "MateTV Desktop contributors",
+  "license": "MIT",
+  "type": "commonjs",
+  "engines": { "node": ">=18" },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "koffi": "^3.4.1"
+  }
+}
