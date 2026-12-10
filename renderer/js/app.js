@@ -1,6 +1,7 @@
 // UI 组装与交互：首页+拓展页 / 光点指示 / 滑动切页 / Dock与文件夹自定义 / 使用历史
-import { startClock, fetchWeather, loadApps, launch, loadWallpaper } from './data.js';
+import { startClock, fetchWeather, loadApps, launch, loadWallpaper, getWallpaperCache } from './data.js';
 import { HMOS_ICONS } from './hmos-icons.js';
+import { moveFocus, markOpener, openPanelFocus, closePanelFocus, anyPanelOpen, savePageFocus, restorePageFocus, focusElement } from './focus.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -10,7 +11,7 @@ const icon = (n) => HMOS_ICONS[n] || '';
 function applyIcons() {
   const set = (sel, n) => { const el = $(sel); if (el) el.innerHTML = icon(n); };
   set('#btn-search', 'search');
-  set('#btn-network', 'wlan');
+  // WLAN 保留 HTML 里的线性图标，避免替换成实心图标后与其它状态图标不一致
   const ctl = $('#btn-control');
   if (ctl) ctl.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2.2"/><circle cx="8" cy="16" r="2.2"/></svg>';
   const nf = $('#btn-notif');
@@ -57,6 +58,7 @@ const PRESS_TOL = 10;     // 长按判定前允许的抖动
 const DRAG_TOL = 8;       // 整理态下进入拖拽的位移
 
 let menuEl = null, menuIdx = -1;
+let menuOpener = null;    // 菜单弹出前的焦点，关闭后归还给遥控器
 let organizing = false;   // 整理模式（TV 编辑页面）
 let press = null;         // 当前按压会话（指针 OK 键）
 let dragSess = null;      // 拖拽会话
@@ -64,7 +66,7 @@ let clickGuard = null;    // 长按后抑制误触 click
 let keyHold = null;       // 键盘确认键长按
 let lastDragTs = 0;       // 拖拽结束后短暂屏蔽切页手势
 
-const PANEL_SEL = '#ctx-menu, #mini-prompt, #drawer, #folder-pop, #settings, #control-pop, #notif-pop, #organize-bar, #toast';
+const PANEL_SEL = '#ctx-menu, #mini-prompt, #drawer, #folder-pop, #settings, #control-pop, #notif-pop, #search-pop, #organize-bar, #toast';
 function isBlankTarget(t) {
   if (!(t instanceof Element)) return false;
   if (t.closest(PANEL_SEL)) return false;
@@ -86,9 +88,16 @@ function activateTv(el) {
 function closeMenu() {
   if (menuEl) { menuEl.remove(); menuEl = null; }
   menuIdx = -1;
+  // 焦点归还：遥控器关闭菜单后仍停在此前的图标上
+  if (menuOpener && menuOpener.isConnected && menuOpener !== document.body) {
+    try { menuOpener.focus({ preventScroll: true }); } catch { /* 忽略 */ }
+  }
+  menuOpener = null;
 }
 function showMenu(x, y, items, opts = {}) {
   closeMenu(); closeControl(); closeNotifs(); closeMenuOnlyOthers();
+  const active = document.activeElement;
+  menuOpener = active && active !== document.body ? active : null;
   const m = document.createElement('div');
   m.id = 'ctx-menu';
   m.setAttribute('role', 'menu');
@@ -138,8 +147,9 @@ function showConfirm(x, y, { title = '请确认', desc = '', ok = '确定', dang
 }
 function closeMenuOnlyOthers() {
   $('#ai-pop2')?.setAttribute('hidden', '');
-  $('#drawer').hidden = true; pickTarget = null;
-  $('#folder-pop').hidden = true;
+  if (!$('#search-pop').hidden) closeSearch();
+  if (!$('#drawer').hidden) closeDrawer();
+  if (!$('#folder-pop').hidden) closeFolder();
 }
 function handleMenuKey(e) {
   if (!menuEl) return false;
@@ -174,7 +184,6 @@ function fireMenu(el, e) {
 
 // ---------- 整理模式（TV 编辑页面） ----------
 function enterOrganize(quiet = false) {
-  if (dockEdit) { dockEdit = false; buildDock(); } // 与旧 Dock 编辑态互斥
   if (organizing) return;
   organizing = true;
   document.body.classList.add('organizing');
@@ -219,16 +228,16 @@ function showBlankMenu(x, y) {
 // 各区域只暴露顺序读写，拖拽引擎不关心具体渲染与持久化细节
 const SORT_ZONES = {
   dock: { max: 5, label: 'Dock 常用区',
-    get() { materializeDock(); return dockApps.slice(); },
+    get() { return dockFreqApps().map(a => a.path); },
     set(a) { dockApps = a; saveDock(); } },
   folder: { max: 9, label: '常用文件夹',
-    get() { materializeFolder(); return folderList.slice(); },
+    get() { return folderCurrent().map(a => a.path); },
     set(a) { folderList = a; window.desktop.setSetting('folderApps', a); } },
   ext: { label: '拓展屏',
     get() { return currentExt() ? currentExt().apps.slice() : null; },
     set(a) { const p = currentExt(); if (p) { p.apps = a; savePages(); } } },
   wide: { label: '影视宽卡',
-    get() { materializeVideoOrder(); return videoOrder.slice(); },
+    get() { return videoList().map(a => a.path); },
     set(a) { videoOrder = a; window.desktop.setSetting('videoApps', a); } },
   recent: { readonly: true, label: '最近使用' },
 };
@@ -405,9 +414,12 @@ function showPrompt(x, y, value, cb) {
   const input = $('#mini-input');
   input.value = value || '';
   p.hidden = false;
+  // 面板位于 zoom 舞台内：client 坐标需除以舞台缩放，否则非 100% 缩放下位置会二次偏移
+  const s = stageScale();
   const r = p.getBoundingClientRect();
-  p.style.left = Math.min(Math.max(8, x), innerWidth - r.width - 8) + 'px';
-  p.style.top = Math.min(Math.max(8, y - r.height - 8), innerHeight - r.height - 8) + 'px';
+  const w = r.width / s, h = r.height / s;
+  p.style.left = Math.min(Math.max(8, x / s), innerWidth / s - w - 8) + 'px';
+  p.style.top = Math.min(Math.max(8, y / s - h - 8), innerHeight / s - h - 8) + 'px';
   input.focus(); input.select();
   const done = (ok) => { p.hidden = true; $('#mini-ok').onclick = null; input.onkeydown = null; if (ok) cb(input.value.trim()); };
   $('#mini-ok').onclick = () => done(true);
@@ -431,11 +443,30 @@ startClock(({ hh, mm, date, week, lunar }) => {
 });
 
 // ---------- 天气（日期线内） ----------
+// 单色线性图标：emoji 在亮壁纸上色彩杂、破坏统一感
+const WICON = {
+  sun: '<circle cx="12" cy="12" r="3.6"/><path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.2 5.2l1.6 1.6M17.2 17.2l1.6 1.6M18.8 5.2l-1.6 1.6M6.8 17.2l-1.6 1.6"/>',
+  cloud: '<path d="M7 16.5h9.2a3.3 3.3 0 0 0 .3-6.6A5.4 5.4 0 0 0 6.3 8.9 3.6 3.6 0 0 0 7 16.5z"/>',
+  rain: '<path d="M7 14h9.2a3.3 3.3 0 0 0 .3-6.6A5.4 5.4 0 0 0 6.3 6.4 3.6 3.6 0 0 0 7 14z"/><path d="M8.4 16.6l-.9 2.4M12 16.6l-.9 2.4M15.6 16.6l-.9 2.4"/>',
+  snow: '<path d="M7 14h9.2a3.3 3.3 0 0 0 .3-6.6A5.4 5.4 0 0 0 6.3 6.4 3.6 3.6 0 0 0 7 14z"/><path d="M8.4 16.6v2.6M7.4 17.2l2 1.4M9.4 17.2l-2 1.4M14.6 16.6v2.6M13.6 17.2l2 1.4M15.6 17.2l-2 1.4"/>',
+  storm: '<path d="M7 14h9.2a3.3 3.3 0 0 0 .3-6.6A5.4 5.4 0 0 0 6.3 6.4 3.6 3.6 0 0 0 7 14z"/><path d="M11.6 15.6L9.9 18.6h2.5l-1.1 2.5"/>',
+  fog: '<path d="M7 12.5h9.2a3.3 3.3 0 0 0 .3-6.6A5.4 5.4 0 0 0 6.3 4.9 3.6 3.6 0 0 0 7 12.5z"/><path d="M5.5 15.5h13M7.5 18.8h9"/>',
+};
+function weatherIcon(code) {
+  let k = 'cloud';
+  if (code === 0 || code === 1) k = 'sun';
+  else if (code === 45 || code === 48) k = 'fog';
+  else if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) k = 'rain';
+  else if ((code >= 71 && code <= 77) || code === 85 || code === 86) k = 'snow';
+  else if (code >= 95) k = 'storm';
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${WICON[k]}</svg>`;
+}
+
 async function refreshWeather() {
   try {
     const w = await fetchWeather();
     const wi = $('#dl-wicon'), wt = $('#dl-wtemp');
-    if (wi) wi.textContent = w.icon;
+    if (wi) wi.innerHTML = weatherIcon(w.code);
     if (wt) wt.textContent = `${w.temp}°`;
   } catch (e) {
     console.warn('weather failed:', e);
@@ -446,9 +477,11 @@ setInterval(refreshWeather, 30 * 60 * 1000);
 
 // ---------- 应用图标 ----------
 let icons = {};
+let drawerDirty = false; // 图标到位时抽屉若未打开，标记待刷新，首次打开再重建（省一次全量 DOM 构建）
 window.desktop.onIconsReady((map) => {
   icons = map;
-  buildDock(); buildDrawer(); buildFolders(); buildHome();
+  if ($('#drawer').hidden) drawerDirty = true; else buildDrawer();
+  buildDock(); buildFolders(); buildHome();
   if (currentExt()) renderExt();
 });
 function hueOf(name) {
@@ -483,12 +516,46 @@ let usageList = [];          // 曾经用过的应用（持久历史，按最近
 let dockApps = null;         // null = 自动优先列表
 let folderList = null;       // null = 自动（历史+Dock+全部）
 let videoOrder = null;       // null = 自动匹配影视应用；数组 = 整理模式保存的顺序
-let dockEdit = false;
 function materializeVideoOrder() {
   if (!videoOrder) videoOrder = folderApps('video').map(a => a.path);
 }
 const allApps = () => [...appsData.dock, ...appsData.rest];
+const knownPaths = () => new Set(allApps().map(a => a.path)); // 已安装应用集合，用于过滤卸载残留
 const appByPath = (p) => allApps().find(a => a.path === p) || { name: p.split('\\').pop().replace(/\.lnk$/i, ''), path: p };
+const pathsOf = (apps) => apps.map(a => a.path);
+// 固定区域去重：Dock 常驻 > 影视卡 > 常用文件夹 > 最近使用；历史 Dock 按时间独立展示
+function uniqueApps(paths, used = new Set(), max = Infinity) {
+  const known = knownPaths(), out = [];
+  for (const p of paths) {
+    if (out.length >= max) break;
+    if (!p || used.has(p) || !known.has(p)) continue;
+    used.add(p); out.push(appByPath(p));
+  }
+  return out;
+}
+// 影视宽卡唯一数据源：自定义顺序优先，并排除已在 Dock 常驻区显示的应用
+function videoList() {
+  const used = new Set(pathsOf(dockFreqApps()));
+  return uniqueApps(videoOrder || pathsOf(folderApps('video')), used, FOLDERS.video.max);
+}
+function addVideoApp(app) {
+  materializeVideoOrder();
+  const location = homeAppLocation(app.path);
+  if (location) return toast(location === '影视宽卡' ? '已在影视宽卡中' : `「${app.name}」已在${location}，请在整理桌面中移动`);
+  videoOrder = pathsOf(videoList());
+  if (videoOrder.length >= FOLDERS.video.max) return toast(`影视宽卡最多 ${FOLDERS.video.max} 个`);
+  videoOrder.push(app.path);
+  window.desktop.setSetting('videoApps', videoOrder);
+  rebuildDesktop();
+  toast(`已添加「${app.name}」到影视宽卡`);
+}
+function removeVideoApp(app) {
+  materializeVideoOrder();
+  videoOrder = pathsOf(videoList()).filter(p => p !== app.path);
+  window.desktop.setSetting('videoApps', videoOrder);
+  rebuildDesktop();
+  toast(`已从影视宽卡移除「${app.name}」`);
+}
 function findApp(names) {
   for (const n of names) {
     const hits = allApps()
@@ -511,21 +578,28 @@ window.desktop.onUsageChanged(async () => {
 
 // ---------- 实机首页三件 ----------
 function recentApp() {
-  return usageList[0] ? appByPath(usageList[0].path) : null;
+  return recentApps(1)[0] || null;
 }
 function recentApps(n) {
-  return usageList.slice(0, n).map(u => appByPath(u.path)).filter(a => a && a.path);
+  const used = new Set(pathsOf([...dockFreqApps(), ...videoList(), ...folderCurrent()]));
+  return uniqueApps(pathsOf(usageList), used, n);
+}
+function dropRecent(app) {
+  window.desktop.removeUsage(app.path);
+  usageList = usageList.filter(u => u.path !== app.path);
+  buildHome(); buildDock();
+  toast(`已从最近使用移除「${app.name}」`);
 }
 function folderCurrent() {
-  if (folderList) return folderList.map(appByPath);
-  const seen = new Set(); const list = [];
-  for (const p of [...usageList.map(x => x.path), ...appsData.dock.map(a => a.path), ...allApps().map(a => a.path)]) {
-    if (seen.has(p)) continue;
-    seen.add(p);
-    list.push(appByPath(p));
-    if (list.length >= 9) break;
-  }
-  return list;
+  const used = new Set(pathsOf([...dockFreqApps(), ...videoList()]));
+  const paths = folderList || [...pathsOf(usageList), ...pathsOf(appsData.dock), ...pathsOf(allApps())];
+  return uniqueApps(paths, used, 9);
+}
+function homeAppLocation(path) {
+  if (dockFreqApps().some(a => a.path === path)) return 'Dock 常用区';
+  if (videoList().some(a => a.path === path)) return '影视宽卡';
+  if (folderCurrent().some(a => a.path === path)) return '常用文件夹';
+  return '';
 }
 function materializeFolder() {
   if (!folderList) folderList = folderCurrent().map(a => a.path);
@@ -547,13 +621,22 @@ function miniIconButton(app, label, onMenu) {
   return b;
 }
 function buildHome() {
-  // ---- 影视宽卡：真实匹配 + 计数 + 空态引导（整理后可保存自定义顺序） ----
-  const videoApps = videoOrder ? videoOrder.map(appByPath).filter(a => a?.path) : folderApps('video');
-  $('#home-wide-sub').textContent = videoApps.length ? `${videoApps.length} 个影视应用` : '未检测到影视应用';
+  // ---- 影视宽卡：自定义列表优先，否则按开始菜单自动匹配 ----
+  const videoApps = videoList();
   const wi = $('#wide-icons');
   wi.innerHTML = '';
   if (videoApps.length) {
-    for (const app of videoApps) wi.appendChild(miniIconButton(app));
+    for (const app of videoApps) {
+      const btn = miniIconButton(app, app.name, (e) => showMenu(e.clientX, e.clientY, [
+        { label: '打开', ico: 'play', fn: () => launchApp(app) },
+        { label: '从影视宽卡移除', ico: 'delete', danger: true, fn: () => removeVideoApp(app) },
+      ]));
+      const name = document.createElement('span');
+      name.className = 'wide-name';
+      name.textContent = app.name;
+      btn.appendChild(name);
+      wi.appendChild(btn);
+    }
   } else {
     const tip = document.createElement('div');
     tip.className = 'wide-empty';
@@ -562,13 +645,19 @@ function buildHome() {
     a.title = '添加影视应用';
     a.setAttribute('aria-label', '添加影视应用');
     a.innerHTML = icon('add');
-    a.addEventListener('click', (e) => { e.stopPropagation(); openDrawer('folder'); });
+    a.addEventListener('click', (e) => { e.stopPropagation(); openDrawer('video'); });
     tip.appendChild(a);
     const s = document.createElement('span');
     s.textContent = '添加影视应用';
     tip.appendChild(s);
     wi.appendChild(tip);
   }
+
+  // ---- 音乐卡：真实音乐应用优先；未安装时打开 Windows 音乐库 ----
+  const musicApp = folderApps('music')[0] || null;
+  $('#music-name').textContent = musicApp ? musicApp.name : '音乐库';
+  $('#music-sub').textContent = musicApp ? '点击打开音乐应用' : '浏览本地音乐';
+  $('#music-play').title = musicApp ? `打开 ${musicApp.name}` : '打开 Windows 音乐库';
 
   // ---- 最近使用方卡：历史列表（3）+ 播放键 + 空态 ----
   const recents = recentApps(3);
@@ -582,19 +671,21 @@ function buildHome() {
   }
   const hi = $('#hs-ico');
   hi.innerHTML = '';
-  if (recents.length) hi.appendChild(miniIconButton(recents[0], `打开 ${recents[0].name}`));
+  if (recents.length) hi.appendChild(miniIconButton(recents[0], `打开 ${recents[0].name}`, (e) => showMenu(e.clientX, e.clientY, [
+    { label: '打开', ico: 'play', fn: () => launchApp(recents[0]) },
+    { label: '添加到常用文件夹', ico: 'add', fn: () => addFolderApp(recents[0]) },
+    { sep: true },
+    { label: '不再显示', ico: 'delete', danger: true, fn: () => dropRecent(recents[0]) },
+  ])));
   else { const d = document.createElement('div'); d.className = 'tile'; d.innerHTML = icon('appstore'); hi.appendChild(d); }
   const hl = $('#hs-list');
   hl.innerHTML = '';
   for (const app of recents.slice(1, 3)) hl.appendChild(miniIconButton(app, app.name, (e) => {
     showMenu(e.clientX, e.clientY, [
       { label: '打开', ico: 'play', fn: () => launchApp(app) },
-      { label: '不再显示', ico: 'delete', danger: true, fn: () => {
-        window.desktop.removeUsage(app.path);
-        usageList = usageList.filter(u => u.path !== app.path);
-        buildHome(); buildDock();
-        toast(`已从最近使用移除「${app.name}」`);
-      } },
+      { label: '添加到常用文件夹', ico: 'add', fn: () => addFolderApp(app) },
+      { sep: true },
+      { label: '不再显示', ico: 'delete', danger: true, fn: () => dropRecent(app) },
     ]);
   }));
 
@@ -612,11 +703,12 @@ function buildHome() {
       e.stopPropagation();
       showMenu(e.clientX, e.clientY, [
         { label: '打开', ico: 'play', fn: () => launchApp(app) },
+        { label: '添加应用到文件夹', ico: 'add', fn: () => openDrawer('folder') },
         { label: '从文件夹移除', ico: 'delete', danger: true, fn: () => {
           materializeFolder();
           folderList = folderList.filter(p => p !== app.path);
           window.desktop.setSetting('folderApps', folderList);
-          buildHome();
+          rebuildDesktop();
           toast(`已从文件夹移除「${app.name}」`);
         } },
       ]);
@@ -632,12 +724,10 @@ function buildHome() {
     f.appendChild(add);
   }
 }
-$('#home-wide').addEventListener('click', (e) => {
-  if (e.target.closest('.mini-btn')) return; // 图标已自行处理
-  openFolder('video');
-});
-$('#home-wide').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') { e.preventDefault(); openFolder('video'); }
+// 影视宽卡只展示应用图标，不再提供“全部”入口；点击卡片空白处不打开列表
+// 文件夹卡片空白处：进入管理抽屉，避免只能点小图标
+$('#home-folder').addEventListener('click', (e) => {
+  if (!organizing && e.target === e.currentTarget) openDrawer('folder');
 });
 $('#home-recent').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') { e.preventDefault(); $('#home-recent').click(); }
@@ -652,24 +742,36 @@ $('#hs-play').addEventListener('click', (e) => {
   const r = recentApp();
   if (r) launchApp(r); else openDrawer(false);
 });
+function openMusicHome() {
+  const app = folderApps('music')[0];
+  if (app) launchApp(app); else window.desktop.openMusic();
+}
+$('#home-music').addEventListener('click', (e) => {
+  if (!e.target.closest('.hs-play')) openMusicHome();
+});
+$('#home-music').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMusicHome(); }
+});
+$('#music-play').addEventListener('click', (e) => { e.stopPropagation(); openMusicHome(); });
 window.desktop.getDeviceInfo().then(info => {
   if (info?.username) {
-    $('#avatar').textContent = info.username.trim()[0].toUpperCase();
     $('#avatar').title = `Windows 账户：${info.username}`;
+    $('#avatar').setAttribute('aria-label', `Windows 账户：${info.username}`);
   }
 });
 
 // ---------- 右上角功能对接 ----------
 async function refreshNetwork() {
-  const n = await window.desktop.getNetworkInfo();
+  // 复用主进程快捷状态缓存（30s 周期采集已覆盖网络），不再单独起 netsh/PowerShell
+  const { net: n } = await window.desktop.getQuickState();
   const b = $('#btn-network');
   b.classList.toggle('off', n.connected === false && !n.unknown);
   b.title = n.connected
-    ? `已连接：${n.ssid}${n.signal != null ? `（信号 ${n.signal}%）` : ''} · 点击打开网络设置`
-    : (n.unknown ? '网络状态未知（需位置权限）· 点击打开网络设置' : 'WLAN 未连接 · 点击打开网络设置');
+    ? `已连接：${n.ssid || 'WLAN'}${n.signal != null ? `（信号 ${n.signal}%）` : ''} · 点击打开网络设置`
+    : (n.unknown ? '网络状态暂不可用 · 点击打开网络设置' : 'WLAN 未连接 · 点击打开网络设置');
 }
 refreshNetwork();
-setInterval(refreshNetwork, 30000);
+setInterval(() => { if (!document.hidden) refreshNetwork(); }, 30000);
 $('#btn-network').addEventListener('click', () => launch('ms-settings:network-wifi', '网络'));
 $('#avatar').addEventListener('click', () => launch('ms-settings:yourinfo', '账户'));
 $('#set-win-settings').addEventListener('click', () => launch('ms-settings:', 'Windows 设置'));
@@ -677,56 +779,42 @@ $('#set-win-settings').addEventListener('click', () => launch('ms-settings:', 'W
 // ---------- Dock（常用区可自定义 + 右区=使用历史） ----------
 const DOCK_MAX = 5; // Vision 单组 ≤6（含全部应用键）
 function dockFreqApps() {
-  if (dockApps) return dockApps.map(appByPath).slice(0, DOCK_MAX);
-  return appsData.dock.slice(0, DOCK_MAX);
+  return uniqueApps(dockApps || pathsOf(appsData.dock), new Set(), DOCK_MAX);
+}
+// 历史 Dock 是独立时间线：显示真实最近使用，可与常驻区或首页卡片重复
+function dockHistoryApps() {
+  const known = knownPaths(), seen = new Set(), out = [];
+  for (const u of usageList) {
+    if (out.length >= 3) break;
+    if (!known.has(u.path) || seen.has(u.path)) continue;
+    seen.add(u.path); out.push({ ...appByPath(u.path), ts: u.ts });
+  }
+  return out;
+}
+function formatHistoryTime(ts) {
+  const d = new Date(ts), now = new Date();
+  const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const dayKey = (x) => `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`;
+  const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
+  if (dayKey(d) === dayKey(now)) return `今天 ${time}`;
+  if (dayKey(d) === dayKey(yesterday)) return `昨天 ${time}`;
+  const date = d.getFullYear() === now.getFullYear() ? `${d.getMonth() + 1}月${d.getDate()}日` : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+  return `${date} ${time}`;
 }
 function materializeDock() {
   if (!dockApps) dockApps = dockFreqApps().map(a => a.path);
 }
 function saveDock() { window.desktop.setSetting('dockApps', dockApps); }
-function dockButton(app, editable, zone) { // zone: 'freq' | 'usage'
+function dockButton(app, zone) { // zone: 'freq' | 'usage'
   const b = document.createElement('button');
   b.className = 'dock-item';
   b.dataset.name = app.name;
   b.dataset.path = app.path;
-  b.title = app.name;
+  b.title = app.name + (zone === 'usage' && app.ts ? ` · 最近打开 ${formatHistoryTime(app.ts)}` : '');
+  b.setAttribute('aria-label', b.title);
   fillIcon(b, app);
-  if (editable) {
-    b.draggable = true;
-    b.classList.add('editable');
-    const x = document.createElement('span');
-    x.className = 'dock-x';
-    x.innerHTML = icon('close');
-    x.title = '移除';
-    x.addEventListener('click', (e) => {
-      e.stopPropagation();
-      materializeDock();
-      dockApps = dockApps.filter(p => p !== app.path);
-      saveDock(); buildDock();
-      toast(`已从 Dock 移除「${app.name}」`);
-    });
-    b.appendChild(x);
-    b.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', app.path); b.classList.add('dragging'); });
-    b.addEventListener('dragend', () => b.classList.remove('dragging'));
-    b.addEventListener('dragover', (e) => { e.preventDefault(); b.classList.add('drag-over'); });
-    b.addEventListener('dragleave', () => b.classList.remove('drag-over'));
-    b.addEventListener('drop', (e) => {
-      e.preventDefault(); b.classList.remove('drag-over');
-      const from = e.dataTransfer.getData('text/plain');
-      if (!from || from === app.path) return;
-      materializeDock();
-      const fi = dockApps.indexOf(from), ti = dockApps.indexOf(app.path);
-      if (fi < 0 || ti < 0) return;
-      dockApps.splice(fi, 1);
-      dockApps.splice(ti, 0, from);
-      saveDock(); buildDock();
-    });
-    b.addEventListener('click', (e) => { e.stopPropagation(); }); // 编辑态不启动
-    bindLongPress(b, (e) => { e.stopPropagation(); showDockMenu(e, app, zone); });
-  } else {
-    b.addEventListener('click', () => launchApp(app));
-    bindLongPress(b, (e) => { e.stopPropagation(); showDockMenu(e, app, zone); });
-  }
+  b.addEventListener('click', () => launchApp(app));
+  bindLongPress(b, (e) => { e.stopPropagation(); showDockMenu(e, app, zone); });
   return b;
 }
 function showDockMenu(e, app, zone) {
@@ -739,7 +827,7 @@ function showDockMenu(e, app, zone) {
       { label: '从 Dock 移除', ico: 'delete', danger: true, fn: () => {
         materializeDock();
         dockApps = dockApps.filter(p => p !== app.path);
-        saveDock(); buildDock();
+        saveDock(); rebuildDesktop();
         toast(`已从 Dock 移除「${app.name}」`);
       } },
     );
@@ -758,56 +846,36 @@ function showDockMenu(e, app, zone) {
 function buildDock() {
   const freq = $('#dock-freq');
   freq.innerHTML = '';
-  for (const app of dockFreqApps()) freq.appendChild(dockButton(app, dockEdit, 'freq'));
-  if (dockEdit) {
-    const add = document.createElement('button');
-    add.className = 'dock-item dock-add';
-    add.title = '添加应用（最多 5 个）';
-    add.innerHTML = icon('add');
-    add.addEventListener('click', () => openDrawer('dock'));
-    freq.appendChild(add);
-    const done = document.createElement('button');
-    done.className = 'dock-item dock-done';
-    done.title = '完成编辑';
-    done.innerHTML = icon('allread');
-    done.addEventListener('click', exitDockEdit);
-    freq.appendChild(done);
-  } else {
-    const all = document.createElement('button');
-    all.className = 'dock-item';
-    all.dataset.name = '全部应用';
-    all.innerHTML = icon('appstore');
-    all.addEventListener('click', () => openDrawer(false));
-    freq.appendChild(all);
-  }
+  for (const app of dockFreqApps()) freq.appendChild(dockButton(app, 'freq'));
+  const all = document.createElement('button');
+  all.className = 'dock-item';
+  all.dataset.name = '全部应用';
+  all.innerHTML = icon('appstore');
+  all.addEventListener('click', () => openDrawer(false));
+  freq.appendChild(all);
+
+  // 历史区按时间独立展示，不参与首页固定区域去重
   const rec = $('#dock-recent');
   rec.innerHTML = '';
-  $('#dock-sep').hidden = usageList.length === 0 || dockEdit;
-  for (const u of usageList.slice(0, 3)) rec.appendChild(dockButton(appByPath(u.path), false, 'usage'));
-}
-function enterDockEdit() {
-  dockEdit = true;
-  buildDock();
-  toast('Dock 编辑：拖拽排序 · × 移除 · + 添加 · ✓ 完成');
-}
-function exitDockEdit() {
-  dockEdit = false;
-  buildDock();
-  toast('Dock 已保存');
+  const recentUsage = dockHistoryApps();
+  $('#dock-sep').hidden = recentUsage.length === 0;
+  for (const app of recentUsage) rec.appendChild(dockButton(app, 'usage'));
 }
 function addDockApp(app) {
   materializeDock();
-  if (dockApps.includes(app.path)) return toast('已在 Dock 中');
+  const location = homeAppLocation(app.path);
+  if (location) return toast(location === 'Dock 常用区' ? '已在 Dock 中' : `「${app.name}」已在${location}，请在整理桌面中移动`);
+  dockApps = pathsOf(dockFreqApps());
   if (dockApps.length >= DOCK_MAX) return toast(`常用区最多 ${DOCK_MAX} 个（官方单组≤6）`);
   dockApps.push(app.path);
-  saveDock(); buildDock();
+  saveDock(); rebuildDesktop();
   toast(`已添加「${app.name}」到 Dock`);
 }
 
 // ---------- 抽屉（搜索 + 三目标添加模式） ----------
 let drawerQuery = '';
-let pickTarget = null; // null | 'page' | 'dock' | 'folder'
-const PICK_TITLES = { page: '添加到拓展页', dock: '添加到 Dock 常用区', folder: '添加到常用文件夹' };
+let pickTarget = null; // null | 'page' | 'dock' | 'folder' | 'video'
+const PICK_TITLES = { page: '添加到拓展页', dock: '添加到 Dock 常用区', folder: '添加到常用文件夹', video: '添加到影视宽卡' };
 function buildDrawer() {
   const grid = $('#drawer-grid');
   grid.innerHTML = '';
@@ -816,12 +884,15 @@ function buildDrawer() {
   for (const app of list) {
     const b = document.createElement('button');
     b.className = 'drawer-app';
+    b.dataset.path = app.path;   // 便于定位/测试与后续扩展
+    b.dataset.name = app.name;
     b.appendChild(makeTile(app));
     const s = document.createElement('span');
     s.textContent = app.name;
     b.appendChild(s);
     b.addEventListener('click', () => {
       if (pickTarget === 'page') addAppToPage(app);
+      else if (pickTarget === 'video') addVideoApp(app);
       else if (pickTarget === 'dock') addDockApp(app);
       else if (pickTarget === 'folder') addFolderApp(app);
       else { launchApp(app); closeDrawer(); }
@@ -835,25 +906,243 @@ function buildDrawer() {
     grid.appendChild(d);
   }
 }
-$('#drawer-search').addEventListener('input', (e) => { drawerQuery = e.target.value; buildDrawer(); });
+let drawerT = 0;
+$('#drawer-search').addEventListener('input', (e) => {
+  drawerQuery = e.target.value;
+  clearTimeout(drawerT); // 逐字符重绘整个网格开销大，合并为一次
+  drawerT = setTimeout(buildDrawer, 120);
+});
 function openDrawer(target) {
+  markOpener();
   pickTarget = target || null;
   $('#drawer-title').textContent = pickTarget ? PICK_TITLES[pickTarget] : '全部应用';
   $('#drawer').hidden = false;
-  $('#drawer-search').focus();
+  const search = $('#drawer-search');
+  const resetQuery = !!drawerQuery;
+  if (resetQuery) { drawerQuery = ''; search.value = ''; } // 每次打开回到全量列表
+  if (drawerDirty || resetQuery) { drawerDirty = false; buildDrawer(); }
+  openPanelFocus('#drawer', search, true); // 抽屉始终先聚焦搜索框
 }
-function closeDrawer() { $('#drawer').hidden = true; pickTarget = null; }
+function closeDrawer() {
+  if ($('#drawer').hidden) return;
+  $('#drawer').hidden = true;
+  pickTarget = null;
+  closePanelFocus();          // 隐藏后再归还焦点，避免焦点落到 body
+}
 $('#drawer-close').addEventListener('click', closeDrawer);
 $('#drawer').addEventListener('click', (e) => { if (e.target.id === 'drawer') closeDrawer(); });
+
+// ---------- 全局搜索（Ctrl+K）：应用 / 操作 / 设置 / 页面 ----------
+// 命令面板式：输入即时过滤，结果按语义分组；遥控器 ↑↓ + 确认键直达
+// 搜索行图标：与 sketch 一致的 1.8px 描边系统图标（避免实心字形的重量感）
+const SICON = {
+  apps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="6.6" height="6.6" rx="1.6"/><rect x="13.4" y="4" width="6.6" height="6.6" rx="1.6"/><rect x="4" y="13.4" width="6.6" height="6.6" rx="1.6"/><rect x="13.4" y="13.4" width="6.6" height="6.6" rx="1.6"/></svg>',
+  windows: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="3.5" width="7.6" height="7.6" rx="1.2"/><rect x="12.9" y="3.5" width="7.6" height="7.6" rx="1.2"/><rect x="3.5" y="12.9" width="7.6" height="7.6" rx="1.2"/><rect x="12.9" y="12.9" width="7.6" height="7.6" rx="1.2"/></svg>',
+  sliders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2.1"/><circle cx="8" cy="16" r="2.1"/></svg>',
+  wifi: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2.5 9a15 15 0 0 1 19 0M5.5 12.5a10 10 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.2" r="1.05" fill="currentColor" stroke="none"/></svg>',
+  image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.4"/><circle cx="9" cy="10" r="1.5"/><path d="M4.5 17l4.3-4.3 3 3L15 11.5l4.5 4.5"/></svg>',
+  move: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>',
+  bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8.5a6 6 0 0 0-12 0c0 6.3-2.5 7.5-2.5 7.5h17S18 14.8 18 8.5z"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/></svg>',
+  dock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4" width="17" height="4.6" rx="1.4"/><rect x="4.5" y="12.5" width="4" height="6" rx="1.2"/><rect x="10" y="12.5" width="4" height="6" rx="1.2"/><rect x="15.5" y="12.5" width="4" height="6" rx="1.2"/></svg>',
+  monitor: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4.5" width="18" height="12.5" rx="2"/><path d="M9 21h6M12 17v4"/></svg>',
+  layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>',
+};
+const SEARCH_ACTIONS = [
+  { title: '桌面设置', sub: '外观 · 壁纸 · 桌面行为', group: '设置', ico: 'settings', kw: '设置 桌面 外观 毛玻璃 追光 开机自启', fn: () => openSettings() },
+  { title: 'Windows 设置', sub: '系统设置入口', group: '设置', ico: 'windows', kw: 'windows 系统 设置', fn: () => launch('ms-settings:', 'Windows 设置') },
+  { title: '网络设置', sub: 'WLAN · 网络连接', group: '设置', ico: 'wifi', kw: 'wlan wifi 无线 网络', fn: () => launch('ms-settings:network-wifi', '网络') },
+  { title: '蓝牙设置', sub: '蓝牙设备连接', group: '设置', ico: 'bt', kw: '蓝牙 设备 bt', fn: () => launch('ms-settings:bluetooth', '蓝牙') },
+  { title: '夜间光', sub: '护眼模式', group: '设置', ico: 'eye', kw: '护眼 夜间 亮度 眼睛', fn: () => launch('ms-settings:nightlight', '夜间光') },
+  { title: '更换壁纸…', sub: '选择本地图片或视频', group: '操作', ico: 'image', kw: '壁纸 背景 图片 视频 桌面', fn: () => window.desktop.pickWallpaper() },
+  { title: '恢复默认壁纸', sub: '回到内置壁纸', group: '操作', ico: 'refresh', kw: '壁纸 恢复 默认 背景', fn: () => window.desktop.clearWallpaper() },
+  { title: '新建拓展屏', sub: '添加一页常用应用', group: '操作', ico: 'add', kw: '拓展 屏 页面 新建 添加', fn: () => addExtPage() },
+  { title: '整理桌面', sub: '拖动图标调整布局', group: '操作', ico: 'move', kw: '整理 桌面 编辑 布局 排序', fn: () => enterOrganize() },
+  { title: '全部应用', sub: '浏览已安装应用', group: '操作', ico: 'apps', kw: '应用 全部 列表 安装', fn: () => openDrawer(false) },
+  { title: '控制中心', sub: 'WLAN · 蓝牙 · 亮度 · 音量', group: '操作', ico: 'sliders', kw: '控制 中心 音量 亮度 快捷', fn: () => openControl() },
+  { title: '通知中心', sub: '查看系统与应用通知', group: '操作', ico: 'bell', kw: '通知 消息 提醒', fn: () => openNotifs() },
+  { title: '管理常用文件夹', sub: '首页 3×3 应用格子', group: '操作', ico: 'folder', kw: '文件夹 常用 管理', fn: () => openDrawer('folder') },
+  { title: '显示原桌面', sub: '临时回到 Windows 桌面', group: '操作', ico: 'monitor', kw: '原桌面 windows 最小化', fn: () => window.desktop.showOriginalDesktop() },
+  { title: '恢复已删卡片', sub: '找回首页被删除的卡片', group: '操作', ico: 'refresh', kw: '卡片 恢复 删除 首页', fn: () => restoreAllCards() },
+];
+const SEARCH_ORDER = ['应用', '操作', '设置', '页面'];
+const SEARCH_HOT = ['桌面设置', '更换壁纸…', '全部应用', '整理桌面', '控制中心', '新建拓展屏'];
+// 与 sketch 搜索组件一致的细线图标（描边而非实心字形）
+const ICO_LINE_SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>';
+const ICO_LINE_CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>';
+let searchQuery = '';
+let searchT = 0;
+
+const norm = (s) => (s || '').toLowerCase();
+function appendHighlight(parent, text, q) {
+  if (!q) { parent.textContent = text; return; }
+  const src = text.toLowerCase();
+  let from = 0, idx = src.indexOf(q, from);
+  if (idx < 0) { parent.textContent = text; return; }
+  while (idx >= 0) {
+    if (idx > from) parent.appendChild(document.createTextNode(text.slice(from, idx)));
+    const m = document.createElement('mark');
+    m.textContent = text.slice(idx, idx + q.length);
+    parent.appendChild(m);
+    from = idx + q.length;
+    idx = src.indexOf(q, from);
+  }
+  if (from < text.length) parent.appendChild(document.createTextNode(text.slice(from)));
+}
+function searchGroup(title) {
+  const d = document.createElement('div');
+  d.className = 'search-group-title';
+  d.textContent = title;
+  $('#search-body').appendChild(d);
+}
+function addSearchItem({ title, sub, app, ico, q, fn }) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'search-item';
+  if (app) b.appendChild(makeTile(app));
+  else {
+    const s = document.createElement('span');
+    s.className = 'si-ico';
+    s.innerHTML = SICON[ico] || icon(ico || 'more');
+    b.appendChild(s);
+  }
+  const main = document.createElement('span');
+  main.className = 'si-main';
+  const t = document.createElement('span');
+  t.className = 'si-title';
+  appendHighlight(t, title, q);
+  main.appendChild(t);
+  if (sub) {
+    const d = document.createElement('span');
+    d.className = 'si-sub';
+    d.textContent = sub;
+    main.appendChild(d);
+  }
+  b.appendChild(main);
+  const go = document.createElement('span');
+  go.className = 'si-go';
+  go.innerHTML = ICO_LINE_CHEV;
+  b.appendChild(go);
+  b.addEventListener('click', () => { closeSearch(); fn(); });
+  $('#search-body').appendChild(b);
+}
+// 页面分组：首页兼容“主页 / home”等口语
+function searchPageItems(q) {
+  return pages().map((p, i) => ({ p, i })).filter(({ p, i }) => !q
+    || p.name.toLowerCase().includes(q)
+    || (i === 0 && (['首页', '主页', 'home'].some(k => k.includes(q) || q.includes(k)))));
+}
+function renderSearch() {
+  const body = $('#search-body');
+  body.innerHTML = '';
+  const raw = searchQuery.trim();
+  const q = norm(raw);
+
+  if (!q) {
+    searchGroup('快捷操作');
+    for (const title of SEARCH_HOT) {
+      const a = SEARCH_ACTIONS.find(x => x.title === title);
+      if (a) addSearchItem({ ...a, q: '' });
+    }
+    searchGroup('页面');
+    for (const { p, i } of searchPageItems('')) {
+      addSearchItem({ title: p.name, sub: i === 0 ? '桌面首页' : `拓展屏 · 第 ${i + 1} 页`, ico: 'layers', q: '', fn: () => switchPage(i) });
+    }
+    return;
+  }
+
+  const apps = allApps().filter(a => a.name.toLowerCase().includes(q)).slice(0, 8);
+  const acts = SEARCH_ACTIONS.filter(a => `${a.title} ${a.sub} ${a.kw}`.toLowerCase().includes(q));
+  const pgs = searchPageItems(q).slice(0, 6);
+  const groups = {
+    应用: apps,
+    操作: acts.filter(a => a.group === '操作').slice(0, 8),
+    设置: acts.filter(a => a.group === '设置').slice(0, 8),
+    页面: pgs,
+  };
+  const total = apps.length + acts.length + pgs.length;
+
+  if (!total) {
+    const emp = document.createElement('div');
+    emp.id = 'search-empty';
+    const ic = document.createElement('div');
+    ic.className = 'se-ico';
+    ic.innerHTML = ICO_LINE_SEARCH;
+    const t = document.createElement('div');
+    t.textContent = `没有找到「${raw}」`;
+    const sub = document.createElement('div');
+    sub.className = 'se-sub';
+    sub.textContent = '试试搜索：设置、壁纸、拓展屏、全部应用';
+    emp.append(ic, t, sub);
+    body.appendChild(emp);
+    const chips = document.createElement('div');
+    chips.id = 'search-chips';
+    for (const s of ['设置', '壁纸', '拓展屏', '全部应用']) {
+      const c = document.createElement('button');
+      c.type = 'button';
+      c.className = 'search-chip';
+      c.textContent = s;
+      c.addEventListener('click', () => {
+        searchQuery = s;
+        $('#search-input').value = s;
+        renderSearch();
+        focusElement($('#search-input'));
+      });
+      chips.appendChild(c);
+    }
+    body.appendChild(chips);
+    return;
+  }
+
+  for (const g of SEARCH_ORDER) {
+    const list = groups[g];
+    if (!list || !list.length) continue;
+    searchGroup(g);
+    if (g === '应用') {
+      for (const app of list) addSearchItem({ title: app.name, sub: '已安装应用', app, q, fn: () => launchApp(app) });
+    } else if (g === '页面') {
+      for (const { p, i } of list) addSearchItem({ title: p.name, sub: i === 0 ? '桌面首页' : `拓展屏 · 第 ${i + 1} 页`, ico: 'layers', q, fn: () => switchPage(i) });
+    } else {
+      for (const a of list) addSearchItem({ ...a, q });
+    }
+  }
+}
+function openSearch(initial = '') {
+  closeMenu();
+  closeDrawer(); closeFolder(); closeSettings(); closeControl(); closeNotifs();
+  markOpener();
+  searchQuery = initial;
+  $('#search-input').value = initial;
+  $('#search-pop').hidden = false;
+  renderSearch();
+  openPanelFocus('#search-pop', '#search-input', true);
+}
+function closeSearch() {
+  if ($('#search-pop').hidden) return;
+  const input = $('#search-input');
+  $('#search-pop').hidden = true;
+  closePanelFocus();
+  searchQuery = '';   // 下次打开回到推荐
+  input.value = '';
+  clearTimeout(searchT);
+}
+$('#search-input').addEventListener('input', (e) => {
+  searchQuery = e.target.value;
+  clearTimeout(searchT); // 逐字符重建结果开销大，合并为一次
+  searchT = setTimeout(renderSearch, 80);
+});
+$('#search-close').addEventListener('click', closeSearch);
+$('#search-pop').addEventListener('click', (e) => { if (e.target.id === 'search-pop') closeSearch(); });
 
 // ---------- 文件夹自定义 ----------
 function addFolderApp(app) {
   materializeFolder();
-  if (folderList.includes(app.path)) return toast('已在文件夹中');
+  const location = homeAppLocation(app.path);
+  if (location) return toast(location === '常用文件夹' ? '已在文件夹中' : `「${app.name}」已在${location}，请在整理桌面中移动`);
+  folderList = pathsOf(folderCurrent()); // 隐藏重复项与卸载残留不占 9 格
   if (folderList.length >= 9) return toast('文件夹已满（9 格），长按 / 右键图标可移除');
   folderList.push(app.path);
   window.desktop.setSetting('folderApps', folderList);
-  buildHome();
+  rebuildDesktop();
   toast(`已添加「${app.name}」到文件夹`);
 }
 
@@ -908,14 +1197,18 @@ function buildFolders() {
   }
 }
 function openFolder(key) {
-  const apps = folderApps(key);
-  if (!apps.length) return openDrawer(false);
+  // 宽卡与弹层的影视列表必须同源，否则删掉的应用会在弹层里“复活”
+  const apps = key === 'video' ? videoList() : folderApps(key);
+  if (!apps.length) return openDrawer(key === 'video' ? 'video' : false);
+  markOpener();
   $('#folder-title').textContent = FOLDERS[key].title;
   const grid = $('#folder-grid');
   grid.innerHTML = '';
   for (const app of apps) {
     const b = document.createElement('button');
     b.className = 'folder-app';
+    b.dataset.path = app.path;
+    b.dataset.name = app.name;
     b.appendChild(makeTile(app));
     const s = document.createElement('span');
     s.textContent = app.name;
@@ -924,15 +1217,20 @@ function openFolder(key) {
     grid.appendChild(b);
   }
   $('#folder-pop').hidden = false;
-  grid.querySelector('button')?.focus();
+  openPanelFocus('#folder-pop');
 }
-function closeFolder() { $('#folder-pop').hidden = true; }
+function closeFolder() {
+  if ($('#folder-pop').hidden) return;
+  $('#folder-pop').hidden = true;
+  closePanelFocus();
+}
 $('#folder-pop').addEventListener('click', (e) => { if (e.target.id === 'folder-pop') closeFolder(); });
 
 // ---------- 页模型：首页 + 拓展页 ----------
 const BUILTIN = [{ id: 'home', name: '首页' }];
 let extPages = [];
 let pageIdx = 0;
+let lastSavedPage = -1;
 const pages = () => [...BUILTIN, ...extPages];
 const currentExt = () => pageIdx >= BUILTIN.length ? extPages[pageIdx - BUILTIN.length] : null;
 
@@ -977,7 +1275,9 @@ function renderDots() {
   bar.appendChild(add);
 }
 function addExtPage() {
-  extPages.push({ id: 'p' + Date.now(), name: '拓展 ' + (extPages.length + 1), apps: [] });
+  let n = extPages.length + 1;
+  while (extPages.some(p => p.name === '拓展 ' + n)) n++; // 删除中间页后避免重名
+  extPages.push({ id: 'p' + Date.now(), name: '拓展 ' + n, apps: [] });
   savePages();
   switchPage(pages().length - 1);
   notify('新建拓展屏', 'page');
@@ -1039,12 +1339,18 @@ function addAppToPage(app) {
 }
 function switchPage(i) {
   const n = pages().length;
+  savePageFocus(pageIdx); // 记住离开页的焦点，回来时恢复
+  // 场景滑动方向：向前翻页从右侧入，向后翻页从左侧入
+  const dir = i >= pageIdx ? 1 : -1;
   pageIdx = ((i % n) + n) % n;
+  const scenes = $('#scenes');
+  if (scenes) scenes.style.setProperty('--scene-dir', String(dir));
   const id = pageIdx < BUILTIN.length ? BUILTIN[pageIdx].id : 'ext';
   $$('.scene').forEach(s => s.classList.toggle('active', s.dataset.scene === id));
   if (id === 'ext') renderExt();
   renderDots();
-  window.desktop.setSetting('lastPage', pageIdx);
+  restorePageFocus(pageIdx);
+  if (pageIdx !== lastSavedPage) { lastSavedPage = pageIdx; window.desktop.setSetting('lastPage', pageIdx); }
 }
 
 // ---------- 非卡片区域左右滑动切页 ----------
@@ -1077,7 +1383,7 @@ const CARD_ACTIONS = {
   'folder-games': () => openFolder('games'),
 };
 let removedCards = [];
-const HOME_NAMES = { wide: '影视宽卡', recent: '最近使用卡', folder: '常用文件夹' };
+const HOME_NAMES = { wide: '影视宽卡', recent: '最近使用卡', music: '音乐卡', folder: '常用文件夹' };
 function applyRemovedCards() {
   $$('.card, [data-home]').forEach(c => {
     const key = c.dataset.action || c.dataset.home;
@@ -1100,7 +1406,7 @@ $$('.card, [data-home]').forEach(card => {
     const items = [{ label: '删除卡片', ico: 'delete', danger: true, fn: del }];
     if (removedCards.length) items.push({ label: '恢复已删卡片', ico: 'refresh', fn: restoreAllCards });
     if (card.dataset.home === 'folder') items.push({ sep: true }, { label: '管理文件夹应用', ico: 'add', fn: () => openDrawer('folder') });
-    if (card.dataset.home === 'wide') items.push({ sep: true }, { label: '添加影视应用', ico: 'add', fn: () => openDrawer('folder') });
+    if (card.dataset.home === 'wide') items.push({ sep: true }, { label: '添加影视应用', ico: 'add', fn: () => openDrawer('video') });
     showMenu(e.clientX, e.clientY, items);
   });
   if (card.classList.contains('card')) {
@@ -1125,22 +1431,39 @@ $$('.card, [data-home]').forEach(card => {
 });
 
 // ---------- 追光光标 ----------
+// 只在鼠标移动时启动动画，停稳即停止 rAF，避免空闲时持续占用合成线程
 (() => {
   const glow = $('#cursor-glow');
-  let tx = innerWidth / 2, ty = innerHeight / 2, x = tx, y = ty;
-  addEventListener('mousemove', (e) => { tx = e.clientX; ty = e.clientY; });
-  const loop = () => {
-    x += (tx - x) * 0.22;
-    y += (ty - y) * 0.22;
-    glow.style.transform = `translate3d(${x}px, ${y}px, 0)`;
-    requestAnimationFrame(loop);
+  if (!glow) return;
+  let tx = innerWidth / 2, ty = innerHeight / 2, x = tx, y = ty, raf = 0;
+  const apply = () => { glow.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0)`; };
+  apply();
+  const step = () => {
+    raf = 0;
+    const dx = tx - x, dy = ty - y;
+    if (Math.abs(dx) <= 0.08 && Math.abs(dy) <= 0.08) { x = tx; y = ty; apply(); return; }
+    x += dx * 0.22;
+    y += dy * 0.22;
+    apply();
+    raf = requestAnimationFrame(step);
   };
-  loop();
+  addEventListener('mousemove', (e) => {
+    tx = e.clientX; ty = e.clientY;
+    if (!raf && !document.body.classList.contains('no-glow')) raf = requestAnimationFrame(step);
+  }, { passive: true });
 })();
 
 // ---------- 设置 ----------
-function openSettings() { $('#settings').hidden = false; $('#settings-close').focus(); }
-function closeSettings() { $('#settings').hidden = true; }
+function openSettings() {
+  markOpener();
+  $('#settings').hidden = false;
+  openPanelFocus('#settings', '#set-pick-wall');
+}
+function closeSettings() {
+  if ($('#settings').hidden) return;
+  $('#settings').hidden = true;
+  closePanelFocus();
+}
 $('#settings-close').addEventListener('click', closeSettings);
 $('#settings').addEventListener('click', (e) => { if (e.target.id === 'settings') closeSettings(); });
 function applyGlass(on) { document.body.classList.toggle('glass-blur', !!on); }
@@ -1157,13 +1480,9 @@ function populateSettings(s) {
   refreshThumb();
 }
 $('#set-restore-cards').addEventListener('click', restoreAllCards);
-$('#set-dock-edit').addEventListener('click', () => {
-  closeSettings();
-  dockEdit ? exitDockEdit() : enterDockEdit();
-});
-$('#set-folder-manage').addEventListener('click', () => { closeSettings(); openDrawer('folder'); });
-async function refreshThumb() {
-  const d = await window.desktop.getWallpaperData();
+$('#set-organize').addEventListener('click', () => { closeSettings(); enterOrganize(); });
+function refreshThumb() {
+  const d = getWallpaperCache(); // 与壁纸层共享缓存，不再重复走 IPC 传输整幅壁纸
   const thumb = $('#set-thumb');
   if (!d) {
     thumb.src = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 86 48"><rect width="86" height="48" fill="#241b36"/><circle cx="64" cy="14" r="7" fill="#f7e8cd"/><polygon points="0,40 20,26 40,38 60,24 86,36 86,48 0,48" fill="#372c52"/></svg>');
@@ -1198,53 +1517,70 @@ $('#set-reset').addEventListener('click', (e) => {
   });
 });
 window.desktop.onSettingsChanged((s) => { applySettings(s); populateSettings(s); });
-window.desktop.onWallpaperChanged(() => { refreshThumb(); notify('壁纸已更换', 'wall'); });
-$('#btn-search').addEventListener('click', () => openDrawer(false));
+addEventListener('wallpaper-ready', refreshThumb); // 壁纸加载/更换后同步缩略图
+window.desktop.onWallpaperChanged(() => notify('壁纸已更换', 'wall'));
+$('#btn-search').addEventListener('click', () => openSearch());
 
 // ---------- 控制中心 ----------
 let quickTimer = 0;
+// 轨道已播放部分用 --p 表示，纯 CSS 渐变绘制，拖动时无需额外元素
+function paintRange(el) { if (el) el.style.setProperty('--p', `${el.value}%`); }
 async function refreshQuick() {
   const s = await window.desktop.getQuickState();
-  $('#cc-wifi-sub').textContent = s.net.connected ? (s.net.ssid || '已连接') : (s.net.unknown ? '未知' : '未连接');
-  $('#cc-wifi').classList.toggle('off', !s.net.connected);
+  $('#cc-wifi-sub').textContent = s.net.connected ? (s.net.ssid || '已连接') : (s.net.unknown ? '打开网络设置' : '未连接');
+  $('#cc-wifi').classList.toggle('off', s.net.connected === false && !s.net.unknown);
   $('#cc-bt-sub').textContent = s.bt ? '已开启' : '关闭';
   $('#cc-bt').classList.toggle('off', !s.bt);
-  if (s.volume != null) { $('#cc-volume').value = s.volume; $('#cc-vol-val').textContent = s.volume; }
+  if (s.volume != null && document.activeElement !== $('#cc-volume')) { $('#cc-volume').value = s.volume; $('#cc-vol-val').textContent = s.volume; }
+  paintRange($('#cc-volume'));
   const briRow = $('#cc-brightness').closest('.cc-slider');
   if (s.brightness == null) briRow.style.display = 'none';
-  else { briRow.style.display = ''; $('#cc-brightness').value = s.brightness; }
+  else { briRow.style.display = ''; if (document.activeElement !== $('#cc-brightness')) $('#cc-brightness').value = s.brightness; }
+  paintRange($('#cc-brightness'));
 }
 function openControl() {
-  $('#notif-pop').hidden = true;
+  if (!$('#notif-pop').hidden) closeNotifs();
+  markOpener();
   $('#control-pop').hidden = false;
   refreshQuick();
+  openPanelFocus('#control-pop', '#cc-wifi');
   clearInterval(quickTimer);
   quickTimer = setInterval(refreshQuick, 5000);
 }
-function closeControl() { $('#control-pop').hidden = true; clearInterval(quickTimer); }
+function closeControl() {
+  if ($('#control-pop').hidden) return;
+  $('#control-pop').hidden = true;
+  clearInterval(quickTimer);
+  closePanelFocus();
+}
 $('#btn-control').addEventListener('click', () => { $('#control-pop').hidden ? openControl() : closeControl(); });
 $('#control-close').addEventListener('click', closeControl);
 $('#cc-wifi').addEventListener('click', () => launch('ms-settings:network-wifi', '网络'));
 $('#cc-bt').addEventListener('click', () => launch('ms-settings:bluetooth', '蓝牙'));
 $('#cc-eye').addEventListener('click', () => launch('ms-settings:nightlight', '夜间光'));
 $('#cc-dark').addEventListener('click', () => launch('ms-settings:colors', '主题'));
-let volT = 0, briT = 0;
-$('#cc-volume').addEventListener('input', (e) => {
-  $('#cc-vol-val').textContent = e.target.value;
-  clearTimeout(volT);
-  volT = setTimeout(() => window.desktop.setVolume(+e.target.value), 150);
-});
-$('#cc-brightness').addEventListener('input', (e) => {
-  clearTimeout(briT);
-  briT = setTimeout(() => window.desktop.setBrightness(+e.target.value), 150);
-});
+// range 的 input 每帧都会触发；系统调用放到 change（松开）执行，
+// 避免拖拽时反复启动 PowerShell（audio.ps1 需现场编译 C#，单次数百毫秒）
+$('#cc-volume').addEventListener('input', (e) => { $('#cc-vol-val').textContent = e.target.value; paintRange(e.target); });
+$('#cc-volume').addEventListener('change', (e) => window.desktop.setVolume(+e.target.value));
+$('#cc-brightness').addEventListener('input', (e) => paintRange(e.target));
+$('#cc-brightness').addEventListener('change', (e) => window.desktop.setBrightness(+e.target.value));
+paintRange($('#cc-volume'));
+paintRange($('#cc-brightness'));
 $('#cc-app-settings').addEventListener('click', () => { closeControl(); openSettings(); });
 $('#cc-win-settings').addEventListener('click', () => launch('ms-settings:', 'Windows 设置'));
 
 // ---------- 通知中心 ----------
 function notify(text, type) { window.desktop.pushNotification({ text, type: type || 'info' }); }
+let notifBaseTs = 0; // 本次打开通知中心前的已读时间点：保持未读高亮不被“打开即已读”冲掉
 async function renderNotifs() {
   const { list, readTs } = await window.desktop.getNotifications();
+  const unread = list.filter(n => n.ts > readTs).length;
+  const badge = $('#notif-badge');
+  if (badge) { badge.hidden = unread === 0; badge.textContent = unread > 9 ? '9+' : unread; }
+  // 面板未打开时只更新角标，不重建列表 DOM（每次启动应用都会推通知）
+  if ($('#notif-pop').hidden) { notifBaseTs = 0; return; }
+  const base = notifBaseTs || readTs;
   const box = $('#notif-list');
   box.innerHTML = '';
   if (!list.length) {
@@ -1253,7 +1589,7 @@ async function renderNotifs() {
   const ICO = { launch: 'play', network: 'wlan_f', wall: 'folder', card: 'delete', page: 'add', info: 'more' };
   for (const n of list) {
     const d = document.createElement('div');
-    d.className = 'notif-item' + (n.ts > readTs ? ' unread' : '');
+    d.className = 'notif-item' + (n.ts > base ? ' unread' : '');
     const ico = document.createElement('span');
     ico.className = 'notif-ico';
     ico.innerHTML = icon(ICO[n.type] || 'more');
@@ -1269,17 +1605,23 @@ async function renderNotifs() {
     d.appendChild(ico); d.appendChild(body);
     box.appendChild(d);
   }
-  const unread = list.filter(n => n.ts > readTs).length;
-  const badge = $('#notif-badge');
-  if (badge) { badge.hidden = unread === 0; badge.textContent = unread > 9 ? '9+' : unread; }
 }
-function openNotifs() {
-  closeControl();
+async function openNotifs() {
+  if (!$('#control-pop').hidden) closeControl();
+  markOpener();
+  const { readTs } = await window.desktop.getNotifications(); // 打开前的已读点作为高亮基准
+  notifBaseTs = readTs || -1; // 从未标记已读时用 -1，保证首次打开也能看到未读高亮
   $('#notif-pop').hidden = false;
   renderNotifs();
-  window.desktop.markNotificationsRead();
+  openPanelFocus('#notif-pop', '#notif-close');
+  window.desktop.markNotificationsRead(); // 角标立即清零，但当前列表保留未读高亮
 }
-function closeNotifs() { $('#notif-pop').hidden = true; }
+function closeNotifs() {
+  if ($('#notif-pop').hidden) return;
+  $('#notif-pop').hidden = true;
+  notifBaseTs = 0;
+  closePanelFocus();
+}
 $('#btn-notif').addEventListener('click', () => { $('#notif-pop').hidden ? openNotifs() : closeNotifs(); });
 $('#notif-close').addEventListener('click', closeNotifs);
 $('#notif-clear').addEventListener('click', () => window.desktop.clearNotifications());
@@ -1293,6 +1635,12 @@ document.addEventListener('pointerdown', (e) => {
 // ---------- 键盘导航 / 遥控器按键语义 ----------
 // capture 阶段接管键盘：抢在元素自身 keydown 之前，避免 Enter 被提前当短按执行
 document.addEventListener('keydown', (e) => {
+  // Ctrl/⌘ + K：全局搜索（任何状态下都可唤起，再按一次关闭）
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    if ($('#search-pop').hidden) { closeMenu(); openSearch(); } else closeSearch();
+    return;
+  }
   if (menuEl) { if (!handleMenuKey(e)) e.preventDefault(); return; }
   if (e.key === 'ContextMenu') {                // 菜单键：焦点元素 / 桌面空白
     e.preventDefault();
@@ -1301,12 +1649,15 @@ document.addEventListener('keydown', (e) => {
     else showBlankMenu(innerWidth / 2, innerHeight / 2);
     return;
   }
-  const tag = document.activeElement?.tagName;
-  if (['INPUT', 'SELECT', 'TEXTAREA'].includes(tag)) return; // 输入控件自己处理按键（含重命名 Esc）
+  const ae = document.activeElement;
+  const tag = ae?.tagName;
+  // Esc 先于输入控件放行：抽屉搜索框里按 Esc 也应关闭弹层
   if (e.key === 'Escape') {
     if (organizing) { exitOrganize(); return; } // 返回键：完成整理
-    if (dockEdit) { exitDockEdit(); return; }
-    closeDrawer(); closeFolder(); closeSettings(); closeControl(); closeNotifs();
+    const hadPanel = anyPanelOpen();
+    closeDrawer(); closeFolder(); closeSettings(); closeControl(); closeNotifs(); closeSearch();
+    // 返回键：无弹层时从拓展页回到首页（遥控器 Back 语义）
+    if (!hadPanel && pageIdx > 0) switchPage(0);
     return;
   }
   // 确认键长按 = OK 键长按：800ms 进整理模式并弹编辑菜单；短按则原样激活
@@ -1326,25 +1677,18 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'PageDown') { e.preventDefault(); switchPage(pageIdx + 1); return; }
   if (e.key === 'PageUp') { e.preventDefault(); switchPage(pageIdx - 1); return; }
-  if (!$('#drawer').hidden || !$('#folder-pop').hidden || !$('#settings').hidden) return;
-  const cards = $$('.scene.active .card');
-  const dockItems = $$('#dock .dock-item');
-  const active = document.activeElement;
+  if (e.key === 'Home' && !anyPanelOpen() && tag !== 'INPUT' && tag !== 'TEXTAREA') {
+    e.preventDefault(); switchPage(0); return;
+  }
+  // 方向键 = 遥控器空间导航（焦点引擎按几何位置就近移动）
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
-    e.preventDefault();
-    if (cards.includes(active)) {
-      const i = cards.indexOf(active);
-      if (e.key === 'ArrowRight') cards[(i + 1) % cards.length].focus();
-      else if (e.key === 'ArrowLeft') cards[(i - 1 + cards.length) % cards.length].focus();
-      else if (e.key === 'ArrowDown') dockItems[0]?.focus();
-    } else if (dockItems.includes(active)) {
-      const i = dockItems.indexOf(active);
-      if (e.key === 'ArrowRight') dockItems[(i + 1) % dockItems.length].focus();
-      else if (e.key === 'ArrowLeft') dockItems[(i - 1 + dockItems.length) % dockItems.length].focus();
-      else if (e.key === 'ArrowUp') cards[0]?.focus();
-    } else {
-      cards[0]?.focus();
-    }
+    const type = (ae?.type || '').toLowerCase();
+    const horiz = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
+    // 这些控件保留原生按键：左右移动光标 / 下拉选值 / 滑杆调值
+    if (tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (tag === 'INPUT' && type === 'range' && horiz) return;
+    if (tag === 'INPUT' && !['range', 'checkbox', 'radio', 'button', 'submit'].includes(type) && horiz) return;
+    if (moveFocus(e.key.slice(5).toLowerCase())) e.preventDefault();
   }
 }, true);
 
@@ -1364,6 +1708,9 @@ document.addEventListener('keyup', (e) => {
   folderList = cfg.folderApps || null;
   videoOrder = cfg.videoApps || null;
   appsData = await loadApps();
+  // 图标提取完成得很快时可能错过 icons-ready 广播：主动拉一次兜底
+  const cachedIcons = await window.desktop.getIcons();
+  if (cachedIcons && Object.keys(cachedIcons).length) icons = cachedIcons;
   const st = await window.desktop.getSettings();
   applySettings(st);
   populateSettings(st);

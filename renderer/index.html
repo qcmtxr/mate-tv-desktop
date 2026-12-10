@@ -19,7 +19,7 @@
     <!-- 顶部状态栏：左时钟(含农历) / 右状态图标+天气 -->
     <header id="statusbar">
       <div id="status-icons">
-        <button class="status-btn" id="btn-search" title="搜索应用">
+        <button class="status-btn" id="btn-search" title="全局搜索 (Ctrl+K)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
         </button>
         <button class="status-btn" id="btn-network" title="网络">
@@ -31,7 +31,7 @@
         <button class="status-btn" id="btn-notif" title="通知中心">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/><circle cx="9" cy="12" r=".9" fill="currentColor"/><circle cx="13" cy="12" r=".9" fill="currentColor"/><circle cx="17" cy="12" r=".9" fill="currentColor"/></svg>
         </button>
-        <button id="avatar" class="avatar" title="Windows 账户">U</button>
+        <button id="avatar" class="avatar" title="Windows 账户" aria-label="Windows 账户"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-4.2 3.4-6.3 7-6.3s6.2 2.1 7 6.3"/></svg></button>
       </div>
     </header>
     <!-- 整理桌面：TV 编辑页面工具条（空白处长按确认键 / 桌面空白右键进入） -->
@@ -45,17 +45,21 @@
     </div>
     <div id="hero">
       <div id="clock">--:--</div>
-      <div id="date-line"><span id="dl-date">--</span><span class="sep" id="dl-lunar"></span><span class="dl-sep">|</span><span id="dl-wicon">⛅</span><span id="dl-wtemp">--°</span></div>
+      <div id="date-line"><span id="dl-date">--</span><span class="sep" id="dl-lunar"></span><span class="dl-sep">|</span><span id="dl-wicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 16.5h9.2a3.3 3.3 0 0 0 .3-6.6A5.4 5.4 0 0 0 6.3 8.9 3.6 3.6 0 0 0 7 16.5z"/></svg></span><span id="dl-wtemp">--°</span></div>
     </div>
 
     <!-- 多屏场景 -->
     <main id="scenes">
-      <!-- 首页：实机排版（宽卡+方卡+3x3灰玻璃文件夹） -->
+      <!-- 首页：影视宽卡 + 最近使用 + 音乐卡 + 3×3 常用文件夹 -->
       <section class="scene active" data-scene="home">
         <div id="home-row">
           <div class="home-wide" id="home-wide" data-home="wide" tabindex="0" title="影视（长按 / 右键打开菜单）">
+            <div class="hw-head">
+              <div class="home-wide-text">
+                <div class="hw-title">影视</div>
+              </div>
+            </div>
             <div class="wide-icons" id="wide-icons" data-sort-zone="wide"></div>
-            <div class="home-wide-text"><div class="hw-title">影视</div><div class="hw-sub" id="home-wide-sub">已接入</div></div>
           </div>
           <div class="home-square" id="home-recent" data-home="recent" tabindex="0" role="button" aria-label="最近使用">
             <div class="hs-ico" id="hs-ico" data-sort-zone="recent"></div>
@@ -63,6 +67,17 @@
             <div class="hs-row">
               <span class="hs-text" id="hs-text">开始使用</span>
               <button class="hs-play" id="hs-play" title="打开最近使用"></button>
+            </div>
+          </div>
+          <div class="home-square home-music" id="home-music" data-home="music" tabindex="0" role="button" aria-label="音乐">
+            <div class="music-head">音乐</div>
+            <div class="music-art" aria-hidden="true">
+              <span class="music-disc"></span>
+              <span class="music-cover"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l10-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="16" r="3"/></svg></span>
+            </div>
+            <div class="hs-row music-row">
+              <div class="music-meta"><div class="hs-text" id="music-name">音乐库</div><div class="music-sub" id="music-sub">浏览本地音乐</div></div>
+              <button class="hs-play" id="music-play" title="打开音乐"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
             </div>
           </div>
           <div class="home-folder" id="home-folder" data-home="folder" data-sort-zone="folder" title="常用应用（长按 / 右键打开菜单）"></div>
@@ -78,12 +93,12 @@
     <!-- 屏幕切换指示条：小光点 + 添加拓展页 -->
     <div id="scene-bar"></div>
 
-    <!-- 底部快捷操作栏：左=常用 | 右=最近 -->
+    <!-- 底部快捷操作栏：常用玻璃组 | 连接线 | 历史玻璃组 -->
     <footer id="dock-wrap">
-      <nav id="dock" class="glass-chip">
-        <div id="dock-freq" data-sort-zone="dock"></div>
+      <nav id="dock">
+        <div id="dock-freq" class="dock-group" data-sort-zone="dock"></div>
         <div class="dock-sep" id="dock-sep" hidden></div>
-        <div id="dock-recent"></div>
+        <div id="dock-recent" class="dock-group"></div>
       </nav>
     </footer>
 
@@ -120,13 +135,13 @@
     <div id="control-pop" hidden>
       <div class="pop-head"><span>控制中心</span><button class="pop-close" id="control-close"></button></div>
       <div class="cc-grid">
-        <button class="cc-tile" id="cc-wifi"><span class="cc-ico" data-ico="wlan_f"></span><span class="cc-name">WLAN</span><span class="cc-sub" id="cc-wifi-sub">--</span></button>
+        <button class="cc-tile" id="cc-wifi"><span class="cc-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2.5 9a15 15 0 0 1 19 0M5.5 12.5a10 10 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.2" r="1.1" fill="currentColor" stroke="none"/></svg></span><span class="cc-name">WLAN</span><span class="cc-sub" id="cc-wifi-sub">--</span></button>
         <button class="cc-tile" id="cc-bt"><span class="cc-ico" data-ico="bt"></span><span class="cc-name">蓝牙</span><span class="cc-sub" id="cc-bt-sub">--</span></button>
-        <button class="cc-tile" id="cc-eye"><span class="cc-ico" data-ico="eye"></span><span class="cc-name">护眼</span><span class="cc-sub">夜间光</span></button>
-        <button class="cc-tile" id="cc-dark"><span class="cc-ico" data-ico="dark"></span><span class="cc-name">深色</span><span class="cc-sub">系统主题</span></button>
+        <button class="cc-tile" id="cc-eye"><span class="cc-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg></span><span class="cc-name">护眼</span><span class="cc-sub">夜间光</span></button>
+        <button class="cc-tile" id="cc-dark"><span class="cc-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg></span><span class="cc-name">深色</span><span class="cc-sub">系统主题</span></button>
       </div>
       <div class="cc-slider"><span class="cc-sico" data-ico="bright_reduce"></span><input type="range" id="cc-brightness" min="0" max="100" value="50" /><span class="cc-sico" data-ico="bright_plus"></span></div>
-      <div class="cc-slider"><span class="cc-sico cc-vol">♪</span><input type="range" id="cc-volume" min="0" max="100" value="0" /><span class="cc-val" id="cc-vol-val">--</span></div>
+      <div class="cc-slider"><span class="cc-sico cc-vol"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h3l4 3.4V6.6L7 10H4z"/><path d="M15 9.3a4 4 0 0 1 0 5.4M17.5 6.9a7.4 7.4 0 0 1 0 10.2"/></svg></span><input type="range" id="cc-volume" min="0" max="100" value="0" /><span class="cc-val" id="cc-vol-val">--</span></div>
       <div class="cc-actions">
         <button class="set-btn" id="cc-app-settings">桌面设置</button>
         <button class="set-btn" id="cc-win-settings">Windows 设置</button>
@@ -174,12 +189,8 @@
           <label class="switch"><input type="checkbox" id="set-autostart" /><span></span></label>
         </div>
         <div class="set-row">
-          <div class="set-label-wrap"><div class="set-label">Dock 常用区</div><div class="set-desc">长按进入整理模式 · 拖拽排序 · 添加/移除</div></div>
-          <button class="set-btn" id="set-dock-edit">自定义</button>
-        </div>
-        <div class="set-row">
-          <div class="set-label-wrap"><div class="set-label">常用文件夹</div><div class="set-desc">首页 3×3 文件夹，长按 / 右键图标管理</div></div>
-          <button class="set-btn" id="set-folder-manage">管理</button>
+          <div class="set-label-wrap"><div class="set-label">整理桌面</div><div class="set-desc">统一整理 Dock、影视卡与常用文件夹 · 拖拽排序 / 添加 / 移除</div></div>
+          <button class="set-btn" id="set-organize">进入整理</button>
         </div>
         <div class="set-row">
           <div class="set-label-wrap"><div class="set-label">已删除的卡片</div><div class="set-desc">长按 / 右键卡片可删除，此处恢复</div></div>
@@ -203,6 +214,26 @@
           <button class="set-btn" id="set-reset">重置</button>
         </div>
         <div id="settings-foot">MateTV Desktop · v0.1.0</div>
+      </div>
+    </div>
+
+    <!-- 全局搜索（Ctrl+K / 状态栏搜索）：应用 + 操作 + 设置 + 页面 -->
+    <div id="search-pop" hidden>
+      <div id="search-panel" class="glass-chip">
+        <div id="search-head">
+          <div id="search-field">
+            <span class="search-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></span>
+            <input id="search-input" type="text" placeholder="搜索应用、设置与操作…" autocomplete="off" spellcheck="false" />
+            <span id="search-kbd">Ctrl K</span>
+          </div>
+          <button id="search-close" title="关闭 (Esc)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </div>
+        <div id="search-body"></div>
+        <div id="search-foot">
+          <span><b>↑↓</b> 选择</span>
+          <span><b>Enter</b> 打开</span>
+          <span><b>Esc</b> 关闭</span>
+        </div>
       </div>
     </div>
   </div>

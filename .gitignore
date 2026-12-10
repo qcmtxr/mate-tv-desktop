@@ -7,6 +7,7 @@ logs/
 
 # 开发过程稿（本地保留，不入库）
 docs/dev/
+.trae-html-share-packages/
 preview-*.png
 crop-*.png
 *.bak

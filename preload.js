@@ -3,9 +3,11 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('desktop', {
   getConfig: () => ipcRenderer.invoke('get-config'),
   getApps: () => ipcRenderer.invoke('get-apps'),
+  getIcons: () => ipcRenderer.invoke('get-icons'),
   launchApp: (p, name) => ipcRenderer.invoke('launch-app', p, name),
   openPictures: () => ipcRenderer.invoke('open-pictures'),
   openVideos: () => ipcRenderer.invoke('open-videos'),
+  openMusic: () => ipcRenderer.invoke('open-music'),
   getDeviceInfo: () => ipcRenderer.invoke('get-device-info'),
   getNetworkInfo: () => ipcRenderer.invoke('get-network-info'),
   getQuickState: () => ipcRenderer.invoke('get-quick-state'),

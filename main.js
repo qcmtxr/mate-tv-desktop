@@ -71,7 +71,7 @@ function createWindow() {
 }
 
 function resizeAll() {
-  if (!win || win.isDestroyed()) return;
+  if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
   const d = screen.getPrimaryDisplay();
   SetWindowPos(hwndOf(win), null, 0, 0, d.size.width, d.size.height, SWP_NOACTIVATE);
   sendToBottom();
@@ -104,6 +104,8 @@ function currentSettings() {
 function setSetting(key, val) {
   if (key === 'autostart') app.setLoginItemSettings({ openAtLogin: !!val });
   else if (['glass', 'glow', 'defaultScene', 'aiAgent', 'removedCards', 'lastPage', 'dockApps', 'folderApps', 'videoApps'].includes(key)) { config[key] = val; saveConfig(config); }
+  // 切页是高频操作：只落盘，不广播 settings-changed、也不重建托盘菜单
+  if (key === 'lastPage') return currentSettings();
   const s = currentSettings();
   win && win.webContents.send('settings-changed', s);
   refreshTrayMenu();
@@ -165,7 +167,10 @@ ipcMain.handle('get-config', () => config);
 ipcMain.handle('pick-wallpaper', pickWallpaper);
 
 // 扫描开始菜单快捷方式
+// 启动时主进程（图标提取）与渲染进程（应用列表）各要一次：结果缓存 5 分钟，避免重复遍历
+let appScan = { at: 0, list: null };
 function scanApps() {
+  if (appScan.list && Date.now() - appScan.at < 5 * 60 * 1000) return appScan.list;
   const roots = [
     path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
     path.join(process.env.ProgramData || 'C:\\ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
@@ -185,23 +190,64 @@ function scanApps() {
   };
   roots.forEach(r => walk(r, 0));
   const seen = new Set();
-  return apps.filter(a => {
+  const list = apps.filter(a => {
     const k = a.name.toLowerCase();
     if (seen.has(k)) return false;
     seen.add(k);
     return true;
   });
+  appScan = { at: Date.now(), list };
+  return list;
 }
 ipcMain.handle('get-apps', () => scanApps());
+ipcMain.handle('get-icons', () => iconMap);
 
 // 后台提取真实应用图标（PowerShell + System.Drawing），缓存为 256x256 PNG
 // v2：旧缓存是 32px 源拉伸的 64px 图，必须换目录强制重建，否则清晰度不会变
+let iconMap = {}; // 供渲染层在错过 icons-ready 广播时主动拉取（如启动极快或窗口重载）
 function extractIcons(apps) {
   const crypto = require('crypto');
   const { execFile } = require('child_process');
   const outDir = path.join(app.getPath('userData'), 'icon-cache-v2');
   fs.mkdirSync(outDir, { recursive: true });
   const idOf = (p) => crypto.createHash('md5').update(p).digest('hex').slice(0, 12);
+  const missFile = path.join(outDir, 'missing.json');
+  const readMissing = () => {
+    try { return new Set(JSON.parse(fs.readFileSync(missFile, 'utf8'))); } catch { return new Set(); }
+  };
+  const readCachedIcons = () => {
+    const missing = readMissing();
+    const icons = {};
+    for (const a of apps) {
+      const f = path.join(outDir, idOf(a.path) + '.png');
+      if (fs.existsSync(f)) icons[a.path] = 'data:image/png;base64,' + fs.readFileSync(f).toString('base64');
+      else if (!missing.has(a.path)) return null; // 出现从未提取过的新应用 → 走增量提取
+      // 已确认无法提取图标的快捷方式记入 missing.json，避免每次启动都重跑 PowerShell
+    }
+    return icons;
+  };
+  const finishIcons = (icons, tag) => {
+    iconMap = icons;
+    const sample = Object.values(icons)[0];
+    const dim = sample ? (() => { const b = Buffer.from(sample.split(',')[1], 'base64'); return `${b.readUInt32BE(16)}x${b.readUInt32BE(20)}`; })() : 'n/a';
+    console.log(`[icons] ${tag} ${Object.keys(icons).length} @ ${dim}`);
+    // 缓存命中是同步完成的，可能早于页面注册监听：等页面加载完再发，否则广播会被丢弃
+    const sendIcons = () => { if (win && !win.isDestroyed()) win.webContents.send('icons-ready', icons); };
+    if (win && !win.isDestroyed() && win.webContents.isLoading()) win.webContents.once('did-finish-load', sendIcons);
+    else sendIcons();
+    // 图标回归自检：等全量高清图标送达并重绘后截一张首页，便于肉眼核对清晰度
+    if (process.env.SMOKE_ICONS) setTimeout(async () => {
+      try {
+        const img = await win.webContents.capturePage();
+        fs.writeFileSync(path.join(__dirname, 'preview-icons.png'), img.toPNG());
+      } catch (e) { console.error('[smoke] icon capture failed', e); }
+      console.log('[smoke] icons done');
+      app.quit();
+    }, 1500);
+  };
+  // 缓存命中：直接回传，省掉每次启动编译 C# + COM 的 PowerShell 进程（约 1-3s）
+  const cached = readCachedIcons();
+  if (cached) return finishIcons(cached, 'cache hit');
   const listJson = path.join(outDir, 'list.json');
   fs.writeFileSync(listJson, JSON.stringify(apps.map(a => ({ id: idOf(a.path), path: a.path }))));
   execFile('powershell.exe', [
@@ -219,19 +265,8 @@ function extractIcons(apps) {
         icons[a.path] = 'data:image/png;base64,' + fs.readFileSync(f).toString('base64');
       }
     }
-    const sample = Object.values(icons)[0];
-    const dim = sample ? (() => { const b = Buffer.from(sample.split(',')[1], 'base64'); return `${b.readUInt32BE(16)}x${b.readUInt32BE(20)}`; })() : 'n/a';
-    console.log(`[icons] extracted ${Object.keys(icons).length} @ ${dim}`);
-    if (win && !win.isDestroyed()) win.webContents.send('icons-ready', icons);
-    // 图标回归自检：等全量高清图标送达并重绘后截一张首页，便于肉眼核对清晰度
-    if (process.env.SMOKE_ICONS) setTimeout(async () => {
-      try {
-        const img = await win.webContents.capturePage();
-        fs.writeFileSync(path.join(__dirname, 'preview-icons.png'), img.toPNG());
-      } catch (e) { console.error('[smoke] icon capture failed', e); }
-      console.log('[smoke] icons done');
-      app.quit();
-    }, 1500);
+    try { fs.writeFileSync(missFile, JSON.stringify(apps.filter(a => !icons[a.path]).map(a => a.path))); } catch { /* 仅缓存用途 */ }
+    finishIcons(icons, 'extracted');
   });
 }
 
@@ -248,26 +283,56 @@ ipcMain.handle('launch-app', async (_e, appPath, name) => {
 
 ipcMain.handle('open-pictures', () => { require('child_process').exec('explorer.exe shell:My Pictures'); });
 ipcMain.handle('open-videos', () => { require('child_process').exec('explorer.exe shell:My Video'); });
+ipcMain.handle('open-music', () => { require('child_process').exec('explorer.exe shell:My Music'); });
 ipcMain.handle('get-device-info', () => ({ hostname: require('os').hostname(), username: require('os').userInfo().username }));
 
-// 实时网络状态：netsh 需位置权限，失败回退 Get-NetConnectionProfile（NLA 免权限）
-const networkInfo = () => new Promise((resolve) => {
-  const { execFile } = require('child_process');
-  execFile('netsh', ['wlan', 'show', 'interfaces'], { windowsHide: true, timeout: 5000 }, (err, stdout) => {
-    const ssid = !err && stdout && /SSID\s*:\s*(.+)/.exec(stdout);
-    if (ssid) {
-      const signal = /信号\s*:\s*(\d+)%|Signal\s*:\s*(\d+)%/.exec(stdout);
-      return resolve({ connected: true, ssid: ssid[1].trim(), signal: signal ? +(signal[1] || signal[2]) : null });
-    }
-    execFile('powershell.exe', ['-NoProfile', '-Command',
-      "Get-NetConnectionProfile | Select-Object -First 1 -ExpandProperty Name"],
-      { windowsHide: true, timeout: 8000 }, (e2, out2) => {
-        const name = !e2 && out2 && out2.trim();
-        if (name) return resolve({ connected: true, ssid: name, signal: null });
-        resolve({ connected: false, unknown: true });
-      });
+// 实时网络状态：netsh 需位置权限，失败回退无线网卡 + Get-NetConnectionProfile（NLA 免权限）
+// 状态栏与快捷面板都会周期查询：30s 内复用结果 + 合并并发请求，避免重复起子进程
+let netCache = null, netCacheTs = 0, netPending = null, netSkipNetshUntil = 0;
+function networkInfo() {
+  if (netCache && Date.now() - netCacheTs < 30000) return Promise.resolve(netCache);
+  if (netPending) return netPending;
+  netPending = new Promise((resolve) => {
+    const done = (r) => {
+      // 权限或超时造成的瞬时失败，不覆盖最后一次有效连接
+      if (r.unknown && netCache?.connected) r = { ...netCache, stale: true };
+      netCache = r; netCacheTs = Date.now(); netPending = null; resolve(r);
+    };
+    const { execFile } = require('child_process');
+    const fallback = () => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
+      $a = Get-NetAdapter -Physical -ErrorAction SilentlyContinue |
+        Where-Object { $_.InterfaceDescription -match 'Wireless|Wi-?Fi|WLAN|802' } |
+        Select-Object -First 1
+      if ($null -eq $a) { exit 0 }
+      $p = Get-NetConnectionProfile -InterfaceAlias $a.Name -ErrorAction SilentlyContinue | Select-Object -First 1
+      $name = if ($p) { [string]$p.Name } else { $null }
+      [pscustomobject]@{
+        present = $true
+        connected = ($a.Status -eq 'Up' -or $null -ne $p)
+        name = $name
+      } | ConvertTo-Json -Compress
+    `], { windowsHide: true, timeout: 12000 }, (e2, out2) => {
+      let info = null;
+      try { info = JSON.parse(out2); } catch { /* 查询失败时保留最后有效状态 */ }
+      if (info?.present) return done({ connected: !!info.connected, ssid: info.name || null, signal: null });
+      done({ connected: false, unknown: true });
+    });
+    // 系统禁用位置权限时 netsh 每次都会失败：记住 5 分钟，期间直接走免权限回退
+    if (Date.now() < netSkipNetshUntil) return fallback();
+    execFile('netsh', ['wlan', 'show', 'interfaces'], { windowsHide: true, timeout: 5000 }, (err, stdout) => {
+      if (err) { netSkipNetshUntil = Date.now() + 5 * 60 * 1000; return fallback(); }
+      // 行首锚定：否则 /SSID:/ 会命中 "BSSID" 行，把 MAC 当成 SSID
+      const m = stdout && /^[ \t]*SSID[ \t]*:[ \t]*(.+)$/m.exec(stdout);
+      const ssid = m && m[1].trim();
+      if (ssid) {
+        const signal = /信号\s*:\s*(\d+)%|Signal\s*:\s*(\d+)%/.exec(stdout);
+        return done({ connected: true, ssid, signal: signal ? +(signal[1] || signal[2]) : null });
+      }
+      fallback();
+    });
   });
-});
+  return netPending;
+}
 ipcMain.handle('get-network-info', networkInfo);
 
 // ---------- 控制中心：快捷状态 / 音量 / 亮度 ----------
@@ -275,26 +340,40 @@ const ps = (args, timeout = 8000) => new Promise((resolve) => {
   require('child_process').execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', ...args],
     { windowsHide: true, timeout }, (err, stdout) => resolve(err ? null : stdout.trim()));
 });
-let quickCache = null, quickCacheTs = 0;
-async function computeQuick() {
-  const [net, bt, vol, bri] = await Promise.all([
-    networkInfo(),
-    ps(['-Command', "(Get-PnpDevice -Class Bluetooth -Status OK -ErrorAction SilentlyContinue | Measure-Object).Count"]),
-    ps(['-File', path.join(__dirname, 'scripts', 'audio.ps1'), '-Action', 'get']),
-    ps(['-Command', "(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness -ErrorAction SilentlyContinue).CurrentBrightness"]),
-  ]);
-  quickCache = {
-    net,
-    bt: bt != null && +bt > 0,
-    volume: vol != null && /^d+$/.test(vol) ? +vol : null,
-    brightness: bri != null && /^d+$/.test(bri) ? +bri : null,
-  };
-  quickCacheTs = Date.now();
-  return quickCache;
+let quickCache = null, quickCacheTs = 0, quickPending = null;
+function computeQuick() {
+  if (quickPending) return quickPending; // 并发请求合并：一次刷新只跑一轮子进程
+  quickPending = (async () => {
+    const [net, bt, vol, bri] = await Promise.all([
+      networkInfo(),
+      ps(['-Command', "(Get-PnpDevice -Class Bluetooth -Status OK -ErrorAction SilentlyContinue | Measure-Object).Count"]),
+      ps(['-File', path.join(__dirname, 'scripts', 'audio.ps1'), '-Action', 'get']),
+      ps(['-Command', "(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness -ErrorAction SilentlyContinue).CurrentBrightness"]),
+    ]);
+    quickCache = {
+      net,
+      bt: bt != null && +bt > 0,
+      // 注意 \d：PowerShell 输出的是数字，之前写成 /^d+$/ 永远匹配失败
+      volume: vol != null && /^\d+$/.test(vol) ? +vol : null,
+      brightness: bri != null && /^\d+$/.test(bri) ? +bri : null,
+    };
+    quickCacheTs = Date.now();
+    quickPending = null;
+    return quickCache;
+  })().catch((e) => { quickPending = null; console.error('[quick]', e); return quickCache; });
+  return quickPending;
 }
 ipcMain.handle('get-quick-state', () => (quickCache && Date.now() - quickCacheTs < 15000) ? quickCache : computeQuick());
-ipcMain.handle('set-volume', (_e, v) => ps(['-File', path.join(__dirname, 'scripts', 'audio.ps1'), '-Action', 'set', '-Value', String(Math.max(0, Math.min(100, v | 0)))]));
-ipcMain.handle('set-brightness', (_e, v) => ps(['-Command', `(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods).WmiSetBrightness(1, ${Math.max(0, Math.min(100, v | 0))})`]));
+ipcMain.handle('set-volume', (_e, v) => {
+  const val = Math.max(0, Math.min(100, v | 0));
+  if (quickCache) quickCache.volume = val; // 立即回写，避免面板轮询拿旧值把滑杆弹回去
+  return ps(['-File', path.join(__dirname, 'scripts', 'audio.ps1'), '-Action', 'set', '-Value', String(val)]);
+});
+ipcMain.handle('set-brightness', (_e, v) => {
+  const val = Math.max(0, Math.min(100, v | 0));
+  if (quickCache) quickCache.brightness = val;
+  return ps(['-Command', `(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods).WmiSetBrightness(1, ${val})`]);
+});
 
 // ---------- 通知中心：事件流持久化 ----------
 ipcMain.handle('push-notification', (_e, n) => {
@@ -322,9 +401,10 @@ if (config.usage) {
   for (const k of Object.keys(config.usage)) if (isScheme(k)) delete config.usage[k];
   saveConfig(config);
 }
-if (!config.usage && config.recent) {
-  config.usage = {};
-  for (const r of config.recent) if (!isScheme(r.path)) config.usage[r.path] = { name: r.name, count: 1, ts: Date.now() };
+if ((!config.usage || !Object.keys(config.usage).length) && config.recent?.length) {
+  config.usage = config.usage || {};
+  // 旧 recent 没有时间戳：ts=0 仅用于迁移，界面不伪造“最近打开”时间
+  for (const r of config.recent) if (!isScheme(r.path) && !config.usage[r.path]) config.usage[r.path] = { name: r.name, count: 1, ts: 0 };
   saveConfig(config);
 }
 ipcMain.handle('record-usage', (_e, u) => {
@@ -347,12 +427,19 @@ ipcMain.handle('remove-usage', (_e, path) => {
   }
 });
 
+// 壁纸整文件 base64 较大（视频可能上百 MB）：按 路径+修改时间+大小 缓存，避免每次设置变更都重读磁盘
+let wallCache = { key: '', value: null };
 ipcMain.handle('get-wallpaper-data', () => {
   if (!config.wallpaper || !fs.existsSync(config.wallpaper)) return null;
+  let st;
+  try { st = fs.statSync(config.wallpaper); } catch { return null; }
+  const key = `${config.wallpaper}|${st.mtimeMs}|${st.size}`;
+  if (wallCache.key === key) return wallCache.value;
   const ext = path.extname(config.wallpaper).toLowerCase();
   const mime = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.mp4': 'video/mp4', '.webm': 'video/webm' }[ext] || 'application/octet-stream';
   const data = fs.readFileSync(config.wallpaper).toString('base64');
-  return { mime, data, isVideo: ext === '.mp4' || ext === '.webm' };
+  wallCache = { key, value: { mime, data, isVideo: ext === '.mp4' || ext === '.webm' } };
+  return wallCache.value;
 });
 
 // ---------- 生命周期 ----------
@@ -367,7 +454,8 @@ if (!gotLock) {
     createTray();
     extractIcons(scanApps());
     computeQuick();
-    setInterval(computeQuick, 30000);
+    // 最小化到任务栏时没人看面板：跳过周期采集，避免后台白跑 PowerShell/netsh
+    setInterval(() => { if (!win || win.isDestroyed() || win.isMinimized()) return; computeQuick(); }, 30000);
     screen.on('display-metrics-changed', resizeAll);
     powerMonitor.on('resume', resizeAll);
     globalShortcut.register('CommandOrControl+Alt+M', () => { if (win) { win.restore(); win.show(); win.focus(); sendToBottom(); } });

@@ -43,6 +43,7 @@ export async function fetchWeather() {
   const [desc, icon] = WMO[r.current.weather_code] || ['未知', '🌡️'];
   return {
     city,
+    code: r.current.weather_code,
     temp: Math.round(r.current.temperature_2m),
     desc, icon,
     hi: Math.round(r.daily.temperature_2m_max[0]),
@@ -117,16 +118,55 @@ const DEFAULT_WALLPAPER = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
 </g>
 </svg>`;
 
+// 壁纸缓存：整幅壁纸（含视频 base64）只从主进程取一次，
+// 壁纸层与设置缩略图共用，避免每次打开设置/配置变更都重复传大体积数据
+let wallpaperCache = null;
+export const getWallpaperCache = () => wallpaperCache;
+
 export async function loadWallpaper(container) {
-  const data = await window.desktop.getWallpaperData();
-  applyWallpaper(container, data);
-  window.desktop.onWallpaperChanged(async () => {
-    applyWallpaper(container, await window.desktop.getWallpaperData());
+  const sync = (data) => {
+    wallpaperCache = data;
+    applyWallpaper(container, data);
+    window.dispatchEvent(new Event('wallpaper-ready')); // 通知设置面板刷新缩略图
+  };
+  sync(await window.desktop.getWallpaperData());
+  window.desktop.onWallpaperChanged(async () => sync(await window.desktop.getWallpaperData()));
+  // 最小化到任务栏时暂停动态壁纸，避免后台持续解码/合成占用 CPU/GPU
+  document.addEventListener('visibilitychange', () => {
+    const vids = document.querySelectorAll('#wallpaper video');
+    if (!vids.length) return;
+    vids.forEach(v => { if (document.hidden) v.pause(); else v.play().catch(() => {}); });
   });
 }
 
 
-// 壁纸平均亮度 → body.wall-light（通透玻璃上的文字自适应）
+// 壁纸主色 → 环境色：取采样中最饱和的颜色，统一成淡彩（低饱和壁纸保留默认紫调）
+function accentOf(r, g, b) {
+  const R = r / 255, G = g / 255, B = b / 255;
+  const mx = Math.max(R, G, B), mn = Math.min(R, G, B), d = mx - mn;
+  if (d < 0.08) return null; // 近似灰阶
+  let h = 0;
+  if (mx === R) h = ((G - B) / d) % 6;
+  else if (mx === G) h = (B - R) / d + 2;
+  else h = (R - G) / d + 4;
+  h *= 60;
+  if (h < 0) h += 360;
+  // 固定淡彩：饱和 .5 / 亮度 .66，深色壁纸上也能看到环境光
+  const s = 0.5, l = 0.66;
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs((h / 60) % 2 - 1));
+  const m = l - c / 2;
+  let rr = 0, gg = 0, bb = 0;
+  if (h < 60) { rr = c; gg = x; }
+  else if (h < 120) { rr = x; gg = c; }
+  else if (h < 180) { gg = c; bb = x; }
+  else if (h < 240) { gg = x; bb = c; }
+  else if (h < 300) { rr = x; bb = c; }
+  else { rr = c; bb = x; }
+  return `rgb(${Math.round((rr + m) * 255)}, ${Math.round((gg + m) * 255)}, ${Math.round((bb + m) * 255)})`;
+}
+
+// 壁纸平均亮度 → body.wall-light（通透玻璃上的文字自适应）；同时提取环境主色
 function sampleLuma(container) {
   const finish = (src) => {
     const img = new Image();
@@ -137,40 +177,48 @@ function sampleLuma(container) {
         const g = c.getContext('2d');
         g.drawImage(img, 0, img.naturalHeight * 0.4, img.naturalWidth, img.naturalHeight * 0.6, 0, 0, 32, 18);
         const px = g.getImageData(0, 0, 32, 18).data;
-        let sum = 0;
-        for (let i = 0; i < px.length; i += 4) sum += 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+        let sum = 0, br = 0, bg = 0, bb = 0, bestSat = -1;
+        for (let i = 0; i < px.length; i += 4) {
+          const r = px[i], gr = px[i + 1], b = px[i + 2];
+          sum += 0.2126 * r + 0.7152 * gr + 0.0722 * b;
+          const sat = Math.max(r, gr, b) - Math.min(r, gr, b);
+          if (sat > bestSat) { bestSat = sat; br = r; bg = gr; bb = b; }
+        }
         const l = sum / (px.length / 4) / 255;
         document.body.classList.toggle('wall-light', l > 0.55);
+        document.documentElement.style.setProperty('--wall-accent', accentOf(br, bg, bb) || 'rgb(150, 132, 196)');
       } catch (e) { /* 跨域等失败保持暗色默认 */ }
     };
     img.src = src;
   };
-  const vid = container.querySelector('video');
-  const img = container.querySelector('img');
-  const svg = container.querySelector('svg');
+  const vid = container.matches?.('video') ? container : container.querySelector('video');
+  const img = container.matches?.('img') ? container : container.querySelector('img');
+  const svg = container.matches?.('svg') ? container : container.querySelector('svg');
   if (vid) vid.addEventListener('loadeddata', () => finish(vid.currentSrc || vid.src), { once: true });
   else if (img) finish(img.src);
   else if (svg) finish('data:image/svg+xml;utf8,' + encodeURIComponent(svg.outerHTML));
 }
 
 function applyWallpaper(container, data) {
-  container.innerHTML = '';
+  // 交叉淡入：旧壁纸先留在底层，新壁纸淡入完成后再移除，避免换壁纸闪黑
+  for (const old of [...container.children]) setTimeout(() => old.remove(), 900);
+  container.classList.toggle('wallpaper-default', !data);
+  let node = null;
   if (!data) {
-    container.classList.add('wallpaper-default');
-    container.innerHTML = DEFAULT_WALLPAPER;
-    sampleLuma(container);
-    return;
-  }
-  container.classList.remove('wallpaper-default');
-  const url = `data:${data.mime};base64,${data.data}`;
-  if (data.isVideo) {
-    const v = document.createElement('video');
-    v.src = url; v.autoplay = true; v.loop = true; v.muted = true; v.playsInline = true;
-    container.appendChild(v);
+    const box = document.createElement('div');
+    box.innerHTML = DEFAULT_WALLPAPER;
+    node = box.firstElementChild;
   } else {
-    const img = document.createElement('img');
-    img.src = url;
-    container.appendChild(img);
+    const url = `data:${data.mime};base64,${data.data}`;
+    if (data.isVideo) {
+      node = document.createElement('video');
+      node.src = url; node.autoplay = true; node.loop = true; node.muted = true; node.playsInline = true;
+    } else {
+      node = document.createElement('img');
+      node.src = url;
+    }
   }
-  sampleLuma(container);
+  if (!node) return;
+  container.appendChild(node);
+  sampleLuma(node);
 }
