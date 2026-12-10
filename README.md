@@ -103,8 +103,6 @@ scripts/                     运行时与构建脚本（图标生成、图标提
 tools/                       一次性素材加工脚本（需自备设计资产，不参与运行与打包）
 assets/  build/              托盘 / 应用图标（多尺寸 ICO + PNG）
 docs/screenshots/            当前版本精选截图
-智慧屏-SKETCH/               智慧屏设计参考源文件
-HarmonyOS-Connect-On-Product-UI-Library_sketch/  带屏设备控件参考
 docs/DEVELOPMENT.md          界面还原过程、校准数据与历次重构记录
 LICENSE  NOTICE.md  CONTRIBUTING.md
 ```

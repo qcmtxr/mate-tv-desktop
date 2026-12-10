@@ -5,9 +5,11 @@ out/
 *.log
 logs/
 
-# 开发过程稿（本地保留，不入库）
+# 开发过程稿与第三方设计源文件（本地保留，不入库）
 docs/dev/
 .trae-html-share-packages/
+/HarmonyOS-Connect-On-Product-UI-Library_sketch/
+/智慧屏-SKETCH/
 preview-*.png
 crop-*.png
 *.bak
