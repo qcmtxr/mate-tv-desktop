@@ -1,0 +1,54 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check main process scripts
+        run: |
+          node --check main.js
+          node --check preload.js
+
+      - name: Check renderer scripts
+        shell: pwsh
+        run: |
+          $names = @('app', 'boot', 'data', 'focus', 'hmos-icons')
+          foreach ($name in $names) {
+            $checkFile = Join-Path $env:TEMP "matetv-$name.mjs"
+            Copy-Item "renderer/js/$name.js" $checkFile -Force
+            node --check $checkFile
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Build portable package
+        run: npm run dist
+
+      - name: Upload portable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MateTV-Desktop-portable
+          path: dist/MateTV-Desktop-*-portable.exe
+          if-no-files-found: error
+          retention-days: 7
