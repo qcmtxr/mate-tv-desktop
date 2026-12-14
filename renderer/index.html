@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.open-meteo.com https://ipapi.co; media-src 'self' data:;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: matetv-wallpaper:; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.open-meteo.com https://ipapi.co matetv-wallpaper:; media-src 'self' data: matetv-wallpaper:;" />
   <title>MateTV Desktop</title>
   <link rel="stylesheet" href="css/style.css" />
 </head>
@@ -40,6 +40,7 @@
       <span class="ob-hint">长按图标拖动调整位置 · 松开自动保存</span>
       <span class="ob-spacer"></span>
       <button class="ob-btn" id="ob-cards" title="添加卡片 / 应用"><span class="ob-ico" data-ico="add"></span>卡片</button>
+      <button class="ob-btn" id="ob-dock" title="从全部应用选择常驻 Dock"><span class="ob-ico" data-ico="appstore"></span>常驻 Dock</button>
       <button class="ob-btn" id="ob-wall" title="更换壁纸"><span class="ob-ico" data-ico="folder"></span>壁纸</button>
       <button class="ob-btn ob-done" id="ob-done" title="完成整理 (Esc)"><span class="ob-ico" data-ico="allread"></span>完成</button>
     </div>

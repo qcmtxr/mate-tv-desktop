@@ -1034,6 +1034,15 @@ body.wall-light .hw-title { text-shadow: none; }
 .drawer-app .tile { width: 52px; height: 52px; border-radius: var(--r-icon-lg); }
 .drawer-app span { width: 100%; font-size: var(--fp12); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drawer-app:hover, .drawer-app:focus-visible { background: rgba(255, 255, 255, .6); border-color: var(--ink-line); }
+/* 常驻 Dock 全局多选：点击切换，无需逐次打开抽屉或拖拽 */
+#drawer-grid.dock-picker .drawer-app { position: relative; padding-top: 18px; }
+#drawer-grid.dock-picker .drawer-app::after {
+  content: '+'; position: absolute; right: 8px; top: 8px; width: 22px; height: 22px;
+  display: grid; place-items: center; border-radius: 50%;
+  background: rgba(28, 29, 36, .1); color: var(--ink-2); font-size: 17px; font-weight: 500;
+}
+#drawer-grid.dock-picker .drawer-app.is-dock { background: rgba(38, 110, 251, .12); border-color: rgba(38, 110, 251, .32); }
+#drawer-grid.dock-picker .drawer-app.is-dock::after { content: '✓'; background: var(--accent); color: #fff; font-size: 14px; }
 #drawer-close, #settings-close, .pop-close { color: var(--ink); }
 
 /* ---------- 键盘焦点：不额外描边，表现与鼠标悬停一致 ---------- */

@@ -11,7 +11,7 @@
 ## 特性
 
 - **首页四张内容卡**：影视宽卡、最近使用、华为风音乐卡、3×3 常用文件夹；音乐卡优先打开本机音乐应用，未安装时打开 Windows 音乐库，不显示虚构歌曲信息
-- **双区独立玻璃 Dock**：常用区支持统一整理与拖拽排序；历史 Dock 是独立时间线，显示最近最多 3 个真实使用应用，允许与其他区域重复，悬停可查看最近打开时间
+- **双区独立玻璃 Dock**：常用区支持统一整理与拖拽排序，也可在抽屉的「自定义常驻 Dock」里勾选添加 / 移除；历史 Dock 是独立时间线，显示最近最多 3 个真实使用应用，允许与其他区域重复，悬停可查看最近打开时间
 - **全局搜索**：`Ctrl+K` 唤起，统一检索应用、操作、设置与页面，支持分组、匹配高亮、空态推荐和键盘导航
 - **控制中心与通知**：WLAN SSID、蓝牙/护眼/深色模式快捷入口、亮度与音量滑杆、系统通知列表；弹层与 Dock 使用统一的浅色玻璃材质
 - **TV / PC 统一交互**：800ms 长按对应遥控器 OK 键长按；松开保留菜单，按住直接移动则进入拖拽；方向键空间导航与鼠标 hover 使用一致动效，不显示 TV 专属蓝色焦点环
@@ -51,6 +51,7 @@ node node_modules/electron/install.js
 - `Ctrl+K` 或右上角搜索按钮打开全局搜索；方向键选择，Enter 执行，Esc 关闭
 - 桌面空白处长按 / 右键打开桌面菜单；整理模式下拖动图标排序，Esc 或「完成」退出并保存
 - 设置 →「整理桌面」是 Dock、卡片与文件夹的统一编辑入口，不再使用独立 Dock 编辑态
+- 桌面空白菜单 →「自定义常驻 Dock」在抽屉中勾选常驻应用，添加 / 移除即时生效
 - 右上角控制中心调整亮度 / 音量并进入 Windows 网络、蓝牙等设置；历史 Dock 悬停查看打开时间，右键可「不再显示」
 - PageUp / PageDown 翻页；Enter、Space 长按、ContextMenu 键等价于遥控器确认键 / 菜单键
 - 托盘菜单：显示桌面、选择壁纸（图片/视频）、退出；`Ctrl+Alt+M` 唤出，`Ctrl+Alt+H` 最小化
@@ -64,7 +65,7 @@ npm run dist
 # → dist/MateTV-Desktop-0.1.0-portable.exe （约 138 MB，免安装便携版）
 ```
 
-使用 electron-builder 的 `portable` 目标；`asar: false` 以便字体与脚本按原路径读取。未配置代码签名证书时 EXE 为未签名，首次运行可能被 Windows SmartScreen 拦截。
+使用 electron-builder 的 `portable` 目标；`asar: true`，`koffi` 原生模块与 `scripts/` 通过 `asarUnpack` 外置。未配置代码签名证书时 EXE 为未签名，首次运行可能被 Windows SmartScreen 拦截。打包工具下载受阻时可用镜像：`$env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"`。
 
 > 修改图标资源后先执行 `npm run gen-icon`，重新生成 `assets/tray.ico`、`assets/tray.png`、`build/icon.ico`、`build/icon.png`。
 

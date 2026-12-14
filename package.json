@@ -14,7 +14,8 @@
     "directories": {
       "output": "dist"
     },
-    "asar": false,
+    "asar": true,
+    "asarUnpack": ["node_modules/koffi/**", "scripts/**"],
     "files": [
       "main.js",
       "preload.js",

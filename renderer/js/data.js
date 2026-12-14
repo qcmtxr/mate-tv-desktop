@@ -118,8 +118,8 @@ const DEFAULT_WALLPAPER = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
 </g>
 </svg>`;
 
-// 壁纸缓存：整幅壁纸（含视频 base64）只从主进程取一次，
-// 壁纸层与设置缩略图共用，避免每次打开设置/配置变更都重复传大体积数据
+// 壁纸缓存：只存 {url, isVideo} 元信息，内容经 matetv-wallpaper:// 流式直读，
+// 壁纸层与设置缩略图共用同一 URL，不再有整幅 base64 过手
 let wallpaperCache = null;
 export const getWallpaperCache = () => wallpaperCache;
 
@@ -170,6 +170,7 @@ function accentOf(r, g, b) {
 function sampleLuma(container) {
   const finish = (src) => {
     const img = new Image();
+    img.crossOrigin = 'anonymous'; // matetv-wallpaper:// 响应带 ACAO:*，保证 getImageData 不被污染
     img.onload = () => {
       try {
         const c = document.createElement('canvas');
@@ -209,13 +210,16 @@ function applyWallpaper(container, data) {
     box.innerHTML = DEFAULT_WALLPAPER;
     node = box.firstElementChild;
   } else {
-    const url = `data:${data.mime};base64,${data.data}`;
+    // matetv-wallpaper:// 协议流式加载：不经 IPC base64（视频可能上百 MB）
+    // crossOrigin=anonymous：协议响应带 ACAO:*，sampleLuma 画布取样不被污染
     if (data.isVideo) {
       node = document.createElement('video');
-      node.src = url; node.autoplay = true; node.loop = true; node.muted = true; node.playsInline = true;
+      node.crossOrigin = 'anonymous';
+      node.src = data.url; node.autoplay = true; node.loop = true; node.muted = true; node.playsInline = true;
     } else {
       node = document.createElement('img');
-      node.src = url;
+      node.crossOrigin = 'anonymous';
+      node.src = data.url;
     }
   }
   if (!node) return;

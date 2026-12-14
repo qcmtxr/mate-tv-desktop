@@ -211,6 +211,7 @@ function showBlankMenu(x, y) {
       fn: () => organizing ? exitOrganize() : enterOrganize() },
     { sep: true },
     { label: '添加卡片 / 应用', ico: 'add', fn: () => openDrawer(currentExt() ? 'page' : 'folder') },
+    { label: '自定义常驻 Dock', ico: 'appstore', fn: () => openDrawer('dock') },
     { label: '更换壁纸…', ico: 'folder', fn: () => window.desktop.pickWallpaper() },
     { label: '新建拓展屏', ico: 'appstore', fn: () => addExtPage() },
     { label: '桌面设置', ico: 'settings', fn: () => openSettings() },
@@ -429,8 +430,9 @@ document.addEventListener('pointerdown', (e) => {
   if (!e.target.closest('#ctx-menu')) closeMenu();
   if (!e.target.closest('#mini-prompt')) $('#mini-prompt').hidden = true;
 });
-// 编辑页面工具条：卡片 / 壁纸 / 完成
+// 编辑页面工具条：卡片 / 常驻 Dock / 壁纸 / 完成
 $('#ob-cards').addEventListener('click', () => openDrawer(currentExt() ? 'page' : 'folder'));
+$('#ob-dock').addEventListener('click', () => openDrawer('dock'));
 $('#ob-wall').addEventListener('click', () => window.desktop.pickWallpaper());
 $('#ob-done').addEventListener('click', () => exitOrganize());
 
@@ -821,15 +823,12 @@ function showDockMenu(e, app, zone) {
   const items = [{ label: '打开', ico: 'play', fn: () => launchApp(app) }];
   if (zone === 'freq') {
     items.push(
+      { label: '自定义常驻 Dock', ico: 'add', fn: () => openDrawer('dock') },
+      { sep: true },
       { label: '左移', ico: 'arrow_left', fn: () => { materializeDock(); const i = dockApps.indexOf(app.path); if (i > 0) { dockApps.splice(i, 1); dockApps.splice(i - 1, 0, app.path); saveDock(); buildDock(); } } },
       { label: '右移', ico: 'arrow_right', fn: () => { materializeDock(); const i = dockApps.indexOf(app.path); if (i >= 0 && i < dockApps.length - 1) { dockApps.splice(i, 1); dockApps.splice(i + 1, 0, app.path); saveDock(); buildDock(); } } },
       { sep: true },
-      { label: '从 Dock 移除', ico: 'delete', danger: true, fn: () => {
-        materializeDock();
-        dockApps = dockApps.filter(p => p !== app.path);
-        saveDock(); rebuildDesktop();
-        toast(`已从 Dock 移除「${app.name}」`);
-      } },
+      { label: '从 Dock 移除', ico: 'delete', danger: true, fn: () => removeDockApp(app) },
     );
   } else if (zone === 'usage') {
     items.push({ sep: true }, { label: '不再显示', ico: 'delete', danger: true, fn: () => {
@@ -863,21 +862,43 @@ function buildDock() {
 }
 function addDockApp(app) {
   materializeDock();
-  const location = homeAppLocation(app.path);
-  if (location) return toast(location === 'Dock 常用区' ? '已在 Dock 中' : `「${app.name}」已在${location}，请在整理桌面中移动`);
+  if (dockFreqApps().some(a => a.path === app.path)) { toast('已在常驻 Dock 中'); return false; }
   dockApps = pathsOf(dockFreqApps());
-  if (dockApps.length >= DOCK_MAX) return toast(`常用区最多 ${DOCK_MAX} 个（官方单组≤6）`);
+  if (dockApps.length >= DOCK_MAX) { toast(`常驻 Dock 最多 ${DOCK_MAX} 个，请先移除一个`); return false; }
+  // 全局添加即移动：从其他首页固定区域移除，避免关闭选择器后仍出现重复入口
+  if (folderCurrent().some(a => a.path === app.path)) {
+    materializeFolder();
+    folderList = folderList.filter(p => p !== app.path);
+    window.desktop.setSetting('folderApps', folderList);
+  }
+  if (videoList().some(a => a.path === app.path)) {
+    materializeVideoOrder();
+    videoOrder = videoOrder.filter(p => p !== app.path);
+    window.desktop.setSetting('videoApps', videoOrder);
+  }
   dockApps.push(app.path);
   saveDock(); rebuildDesktop();
-  toast(`已添加「${app.name}」到 Dock`);
+  toast(`已添加「${app.name}」到常驻 Dock`);
+  return true;
+}
+function removeDockApp(app) {
+  materializeDock();
+  dockApps = pathsOf(dockFreqApps()).filter(p => p !== app.path);
+  saveDock(); rebuildDesktop();
+  toast(`已从常驻 Dock 移除「${app.name}」`);
+  return true;
 }
 
 // ---------- 抽屉（搜索 + 三目标添加模式） ----------
 let drawerQuery = '';
 let pickTarget = null; // null | 'page' | 'dock' | 'folder' | 'video'
-const PICK_TITLES = { page: '添加到拓展页', dock: '添加到 Dock 常用区', folder: '添加到常用文件夹', video: '添加到影视宽卡' };
+const PICK_TITLES = { page: '添加到拓展页', dock: '自定义常驻 Dock', folder: '添加到常用文件夹', video: '添加到影视宽卡' };
 function buildDrawer() {
   const grid = $('#drawer-grid');
+  const dockMode = pickTarget === 'dock';
+  const dockSet = new Set(dockMode ? pathsOf(dockFreqApps()) : []);
+  grid.classList.toggle('dock-picker', dockMode);
+  if (dockMode) $('#drawer-title').textContent = `常驻 Dock ${dockSet.size}/${DOCK_MAX}`;
   grid.innerHTML = '';
   const q = drawerQuery.trim().toLowerCase();
   const list = allApps().filter(a => !q || a.name.toLowerCase().includes(q));
@@ -886,6 +907,12 @@ function buildDrawer() {
     b.className = 'drawer-app';
     b.dataset.path = app.path;   // 便于定位/测试与后续扩展
     b.dataset.name = app.name;
+    if (dockMode) {
+      const selected = dockSet.has(app.path);
+      b.classList.toggle('is-dock', selected);
+      b.setAttribute('aria-pressed', String(selected));
+      b.title = selected ? '点击移出常驻 Dock' : '点击加入常驻 Dock';
+    }
     b.appendChild(makeTile(app));
     const s = document.createElement('span');
     s.textContent = app.name;
@@ -893,7 +920,14 @@ function buildDrawer() {
     b.addEventListener('click', () => {
       if (pickTarget === 'page') addAppToPage(app);
       else if (pickTarget === 'video') addVideoApp(app);
-      else if (pickTarget === 'dock') addDockApp(app);
+      else if (dockMode) {
+        const changed = dockSet.has(app.path) ? removeDockApp(app) : addDockApp(app);
+        if (!changed) return;
+        const top = grid.scrollTop;
+        buildDrawer();
+        grid.scrollTop = top;
+        [...grid.querySelectorAll('.drawer-app')].find(el => el.dataset.path === app.path)?.focus({ preventScroll: true });
+      }
       else if (pickTarget === 'folder') addFolderApp(app);
       else { launchApp(app); closeDrawer(); }
     });
@@ -917,16 +951,20 @@ function openDrawer(target) {
   pickTarget = target || null;
   $('#drawer-title').textContent = pickTarget ? PICK_TITLES[pickTarget] : '全部应用';
   $('#drawer').hidden = false;
+  $('#organize-bar').hidden = true; // 抽屉打开时避免整理工具条遮挡标题与搜索栏
   const search = $('#drawer-search');
-  const resetQuery = !!drawerQuery;
-  if (resetQuery) { drawerQuery = ''; search.value = ''; } // 每次打开回到全量列表
-  if (drawerDirty || resetQuery) { drawerDirty = false; buildDrawer(); }
+  search.placeholder = pickTarget === 'dock' ? '搜索全部应用，点击添加或移除…' : '搜索应用…';
+  $('#drawer-close').title = pickTarget === 'dock' ? '完成 (Esc)' : '关闭 (Esc)';
+  if (drawerQuery) { drawerQuery = ''; search.value = ''; } // 每次打开回到全量列表
+  drawerDirty = false;
+  buildDrawer(); // 模式会改变每行的点击行为与选中态，打开时始终重建
   openPanelFocus('#drawer', search, true); // 抽屉始终先聚焦搜索框
 }
 function closeDrawer() {
   if ($('#drawer').hidden) return;
   $('#drawer').hidden = true;
   pickTarget = null;
+  $('#organize-bar').hidden = !organizing;
   closePanelFocus();          // 隐藏后再归还焦点，避免焦点落到 body
 }
 $('#drawer-close').addEventListener('click', closeDrawer);
@@ -1489,7 +1527,7 @@ function refreshThumb() {
   } else if (d.isVideo) {
     thumb.src = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 86 48"><rect width="86" height="48" fill="#1a1b22"/><text x="43" y="30" font-size="18" text-anchor="middle" fill="#fff">🎬</text></svg>');
   } else {
-    thumb.src = `data:${d.mime};base64,${d.data}`;
+    thumb.src = d.url; // matetv-wallpaper:// 流式 URL，与壁纸层同一来源
   }
 }
 $('#set-glass').addEventListener('change', (e) => window.desktop.setSetting('glass', e.target.checked));

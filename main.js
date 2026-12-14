@@ -1,10 +1,14 @@
 // MateTV Desktop - 主进程（单窗口 launcher 架构）
 // 一个不透明窗口置于普通窗口 Z 序最底：壁纸自绘、卡片/Dock 直接可点击；
 // 所有应用窗口在其之上；Win+D / 托盘可回原桌面。无透明合成、无点击穿透状态机。
-const { app, BrowserWindow, Tray, Menu, ipcMain, dialog, screen, shell, nativeImage, globalShortcut, powerMonitor } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, dialog, screen, shell, nativeImage, globalShortcut, powerMonitor, protocol, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { pathToFileURL } = require('url');
 const koffi = require('koffi');
+
+// 壁纸经自定义协议流式加载（注册必须在 app ready 之前）
+protocol.registerSchemesAsPrivileged([{ scheme: 'matetv-wallpaper', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
 
 // ---------- Win32 ----------
 const user32 = koffi.load('user32.dll');
@@ -19,8 +23,18 @@ const configPath = path.join(app.getPath('userData'), 'config.json');
 function loadConfig() {
   try { return JSON.parse(fs.readFileSync(configPath, 'utf8')); } catch { return {}; }
 }
-function saveConfig(cfg) {
-  try { fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2)); } catch (e) { console.error(e); }
+// 落盘合并：翻页/使用记录/通知是高频操作，150ms 防抖合批，退出前强制落盘（见 before-quit）
+let saveTimer = null;
+function saveConfig(cfg) { // cfg 参数保留以兼容调用方；实际写的是最新 config 对象
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => { saveTimer = null; writeConfigNow(); }, 150);
+}
+function writeConfigNow() {
+  const tmp = configPath + '.tmp';
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(config, null, 2));
+    fs.renameSync(tmp, configPath); // Node 在 Windows 上带 REPLACE_EXISTING，可直接覆盖
+  } catch (e) { console.error('[config] save failed', e); }
 }
 let config = loadConfig();
 
@@ -73,7 +87,9 @@ function createWindow() {
 function resizeAll() {
   if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
   const d = screen.getPrimaryDisplay();
-  SetWindowPos(hwndOf(win), null, 0, 0, d.size.width, d.size.height, SWP_NOACTIVATE);
+  // setBounds 走 DIP，由 Electron 换算物理像素；SetWindowPos 收物理像素，
+  // 之前把 DIP 尺寸当物理像素喂它，125% 缩放下窗口只覆盖屏幕 80%
+  win.setBounds({ x: 0, y: 0, width: d.size.width, height: d.size.height });
   sendToBottom();
   win.webContents.send('display-changed', displayInfo());
 }
@@ -202,12 +218,163 @@ function scanApps() {
 ipcMain.handle('get-apps', () => scanApps());
 ipcMain.handle('get-icons', () => iconMap);
 
-// 后台提取真实应用图标（PowerShell + System.Drawing），缓存为 256x256 PNG
-// v2：旧缓存是 32px 源拉伸的 64px 图，必须换目录强制重建，否则清晰度不会变
+// ---------- 应用图标：koffi 直调 Win32，全程零子进程 ----------
+// PrivateExtractIconsW 直接取 256px jumbo 帧（拿不到退 48/32px），.lnk 目标用内置解析器解出；
+// 解不出的再经 SHGetFileInfoW 让 shell 解析关联图标（.chm/.url/IDList→imageres 等），最后 shell 直取小尺寸兑底。
+// HICON→GetDIBits→RGBA→PNG（zlib 手写编码）。缓存沿用 icon-cache-v2 目录与 md5 文件名，旧缓存可直接命中。
 let iconMap = {}; // 供渲染层在错过 icons-ready 广播时主动拉取（如启动极快或窗口重载）
-function extractIcons(apps) {
+
+const gdi32 = koffi.load('gdi32.dll');
+const PrivateExtractIconsW = user32.func('int __stdcall PrivateExtractIconsW(const wchar_t *szFileName, int nIconIndex, int cxIcon, int cyIcon, void *phicon, void *piconid, uint32_t nIcons, uint32_t flags)');
+const DestroyIcon = user32.func('bool __stdcall DestroyIcon(void *hIcon)');
+const GetIconInfo = user32.func('bool __stdcall GetIconInfo(void *hIcon, void *piconinfo)');
+const GetDCw = user32.func('void *__stdcall GetDC(void *hWnd)');
+const ReleaseDCw = user32.func('int __stdcall ReleaseDC(void *hWnd, void *hDC)');
+const GetDIBits = gdi32.func('int __stdcall GetDIBits(void *hDC, void *hbm, uint32_t start, uint32_t lines, void *bits, void *bmi, uint32_t usage)');
+const DeleteObject = gdi32.func('bool __stdcall DeleteObject(void *obj)');
+const shell32 = koffi.load('shell32.dll');
+const kernel32 = koffi.load('kernel32.dll');
+const SHGetFileInfoW = shell32.func('uintptr_t __stdcall SHGetFileInfoW(const wchar_t *pszPath, uint32_t dwFileAttributes, void *psfi, uint32_t cbFileInfo, uint32_t uFlags)');
+const ExpandEnvironmentStringsW = kernel32.func('uint32_t __stdcall ExpandEnvironmentStringsW(const wchar_t *lpSrc, void *lpDst, uint32_t nSize)');
+koffi.struct('ICONINFO', { fIcon: 'int32', xHotspot: 'uint32', yHotspot: 'uint32', hbmMask: 'void *', hbmColor: 'void *' });
+koffi.struct('SHFILEINFOW', { hIcon: 'void *', iIcon: 'int32', dwAttributes: 'uint32', szDisplayName: 'uint16[260]', szTypeName: 'uint16[80]' });
+koffi.struct('BMIH', { biSize: 'uint32', biWidth: 'int32', biHeight: 'int32', biPlanes: 'uint16', biBitCount: 'uint16', biCompression: 'uint32', biSizeImage: 'uint32', biXPelsPerMeter: 'int32', biYPelsPerMeter: 'int32', biClrUsed: 'uint32', biClrImportant: 'uint32' });
+
+// 最小 .lnk 解析：只取 LinkInfo 的本地目标路径（Unicode 优先）；解不出返回 null
+function lnkTarget(p) {
+  try {
+    const b = fs.readFileSync(p);
+    if (b.length < 0x4c || b.readUInt32LE(0) !== 0x4c) return null;
+    const flags = b.readUInt32LE(0x14);
+    let off = 0x4c;
+    if (flags & 0x1) off += 2 + b.readUInt16LE(off); // 跳过 LinkTargetIDList
+    if (!(flags & 0x2)) return null; // 无 LinkInfo
+    const liFlags = b.readUInt32LE(off + 8);
+    if (!(liFlags & 0x1)) return null; // 无本地基路径
+    const lbp = off + b.readUInt32LE(off + 16);
+    if (liFlags & 0x80) { // IsUnicode
+      let e = lbp;
+      while (e + 1 < b.length && b.readUInt16LE(e) !== 0) e += 2;
+      return b.toString('utf16le', lbp, e);
+    }
+    let e = lbp;
+    while (e < b.length && b[e] !== 0) e++;
+    return b.toString('latin1', lbp, e); // ANSI 分支：纯 ASCII 目标正常，含中文的路径可能乱码→走 missing 兕底
+  } catch { return null; }
+}
+
+// RGBA（自上而下）→ PNG：项目零依赖，zlib deflate + 手写 CRC/块
+const CRC_TABLE = (() => {
+  const t = new Int32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c; }
+  return t;
+})();
+function crc32(buf) {
+  let c = -1;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ -1) >>> 0;
+}
+function pngEncode(w, h, rgba) {
+  const zlib = require('zlib');
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++) { raw[y * (w * 4 + 1)] = 0; rgba.copy(raw, y * (w * 4 + 1) + 1, y * w * 4, (y + 1) * w * 4); }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; ihdr[9] = 6; // 8bit RGBA
+  const chunk = (type, data) => {
+    const t = Buffer.from(type, 'latin1');
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length, 0);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(Buffer.concat([t, data])), 0);
+    return Buffer.concat([len, t, data, crc]);
+  };
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+// HICON → PNG Buffer（返回前销毁 HICON）；失败返回 null。GetIconInfo→GetDIBits(32bpp 自上而下)→RGBA→PNG
+function hiconToPng(hicon) {
+  try {
+    const iiBuf = Buffer.alloc(koffi.sizeof('ICONINFO'));
+    if (!GetIconInfo(hicon, iiBuf)) return null;
+    const ii = koffi.decode(iiBuf, 'ICONINFO');
+    if (!ii.hbmColor || !Number(ii.hbmColor)) { if (ii.hbmMask && Number(ii.hbmMask)) DeleteObject(ii.hbmMask); return null; }
+    const hdc = GetDCw(null);
+    let png = null;
+    try {
+      const bmi = Buffer.alloc(64); // BITMAPINFOHEADER + 余量
+      bmi.writeUInt32LE(40, 0);
+      GetDIBits(hdc, ii.hbmColor, 0, 0, null, bmi, 0); // bits=null：回填真实宽高/位深
+      const w = bmi.readInt32LE(4), h = Math.abs(bmi.readInt32LE(8));
+      if (w > 0 && h > 0 && w * h <= 4096 * 4096) {
+        bmi.writeUInt32LE(40, 0);
+        bmi.writeInt32LE(-h, 8);   // 负高度 = 自上而下，免行翻转
+        bmi.writeUInt16LE(32, 14); // 请求 32bpp 输出
+        bmi.writeUInt32LE(0, 16);  // BI_RGB
+        const pix = Buffer.alloc(w * h * 4);
+        if (GetDIBits(hdc, ii.hbmColor, 0, h, pix, bmi, 0) === h) {
+          let alpha = false;
+          for (let i = 0; i < pix.length; i += 4) {
+            const b = pix[i]; pix[i] = pix[i + 2]; pix[i + 2] = b; // BGRA→RGBA
+            if (pix[i + 3] !== 0) alpha = true;
+          }
+          if (!alpha) for (let i = 3; i < pix.length; i += 4) pix[i] = 255; // 无 alpha 通道按不透明处理
+          png = pngEncode(w, h, pix);
+        }
+      }
+    } finally {
+      ReleaseDCw(null, hdc);
+      try { DeleteObject(ii.hbmColor); } catch { /* 已失效 */ }
+      if (ii.hbmMask) { try { DeleteObject(ii.hbmMask); } catch { /* 已失效 */ } }
+    }
+    return png;
+  } finally { DestroyIcon(hicon); }
+}
+
+// 资源文件第 index 帧（负数=资源 ID）→ PNG；256/48/32 逐级降级
+function iconPngFor(file, index = 0) {
+  for (const size of [256, 48, 32]) {
+    const phBuf = Buffer.alloc(8), pidBuf = Buffer.alloc(4);
+    const hicon = PrivateExtractIconsW(file, index, size, size, phBuf, pidBuf, 1, 0) > 0 ? koffi.decode(phBuf, 0, 'void *') : null;
+    if (!hicon || !Number(hicon)) continue;
+    const png = hiconToPng(hicon);
+    if (png) return png;
+  }
+  return null;
+}
+
+// shell 图标解析兑底：SHGetFileInfoW 能解 .lnk/.url 的关联图标（.chm 帮助、IDList-only、
+// imageres 引用等 PrivateExtractIconsW 直抽不到的），先把 shell 实际显示的图标资源定位出来再按帧抽
+const SHGFI_ICON = 0x100, SHGFI_SMALLICON = 0x1, SHGFI_ICONLOCATION = 0x1000;
+const wstrOf = (chars) => { let s = ''; for (const c of chars) { if (!c) break; s += String.fromCharCode(c); } return s; };
+const readW = (buf) => { let s = ''; for (let i = 0; i + 1 < buf.length; i += 2) { const c = buf.readUInt16LE(i); if (!c) break; s += String.fromCharCode(c); } return s; };
+function shellIconLocation(p) { // → { path, index } | null
+  try {
+    const sfi = Buffer.alloc(koffi.sizeof('SHFILEINFOW'));
+    if (!SHGetFileInfoW(p, 0, sfi, sfi.length, SHGFI_ICONLOCATION)) return null;
+    const o = koffi.decode(sfi, 'SHFILEINFOW');
+    let p2 = wstrOf(o.szDisplayName);
+    if (!p2) return null;
+    if (p2.includes('%')) { // IconLocation 可能带未展开的环境变量
+      const out = Buffer.alloc(2084);
+      if (ExpandEnvironmentStringsW(p2, out, 1042) > 0) { const s = readW(out); if (s) p2 = s; }
+    }
+    return { path: p2, index: o.iIcon };
+  } catch { return null; }
+}
+function shellIconPng(p, small) { // shell 直取系统尺寸图标（32/16px），最后兑底
+  try {
+    const sfi = Buffer.alloc(koffi.sizeof('SHFILEINFOW'));
+    if (!SHGetFileInfoW(p, 0, sfi, sfi.length, SHGFI_ICON | (small ? SHGFI_SMALLICON : 0))) return null;
+    const o = koffi.decode(sfi, 'SHFILEINFOW');
+    if (!Number(o.hIcon)) return null;
+    return hiconToPng(o.hIcon); // 内部会销毁 shell 返回的 HICON
+  } catch { return null; }
+}
+
+async function extractIcons(apps) {
   const crypto = require('crypto');
-  const { execFile } = require('child_process');
   const outDir = path.join(app.getPath('userData'), 'icon-cache-v2');
   fs.mkdirSync(outDir, { recursive: true });
   const idOf = (p) => crypto.createHash('md5').update(p).digest('hex').slice(0, 12);
@@ -222,7 +389,7 @@ function extractIcons(apps) {
       const f = path.join(outDir, idOf(a.path) + '.png');
       if (fs.existsSync(f)) icons[a.path] = 'data:image/png;base64,' + fs.readFileSync(f).toString('base64');
       else if (!missing.has(a.path)) return null; // 出现从未提取过的新应用 → 走增量提取
-      // 已确认无法提取图标的快捷方式记入 missing.json，避免每次启动都重跑 PowerShell
+      // 已确认无法提取图标的快捷方式记入 missing.json，避免每次启动都重跑提取
     }
     return icons;
   };
@@ -245,29 +412,31 @@ function extractIcons(apps) {
       app.quit();
     }, 1500);
   };
-  // 缓存命中：直接回传，省掉每次启动编译 C# + COM 的 PowerShell 进程（约 1-3s）
+  // 缓存命中：直接回传；增量部分用 koffi 在主进程内提取（无子进程）
   const cached = readCachedIcons();
   if (cached) return finishIcons(cached, 'cache hit');
-  const listJson = path.join(outDir, 'list.json');
-  fs.writeFileSync(listJson, JSON.stringify(apps.map(a => ({ id: idOf(a.path), path: a.path }))));
-  execFile('powershell.exe', [
-    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-    path.join(__dirname, 'scripts', 'extract-icons.ps1'),
-    '-ListJson', listJson, '-OutDir', outDir,
-  ], { timeout: 180000, windowsHide: true }, (err, stdout) => {
-    if (err) { console.error('[icons] extract failed:', err.message); if (process.env.SMOKE_ICONS) app.quit(); return; }
-    let map;
-    try { map = JSON.parse(stdout); } catch { console.error('[icons] bad output'); return; }
-    const icons = {};
-    for (const a of apps) {
-      const f = map[idOf(a.path)];
-      if (f && fs.existsSync(f)) {
-        icons[a.path] = 'data:image/png;base64,' + fs.readFileSync(f).toString('base64');
-      }
+  const missing = readMissing();
+  const icons = {};
+  for (const a of apps) {
+    const f = path.join(outDir, idOf(a.path) + '.png');
+    if (fs.existsSync(f)) { icons[a.path] = 'data:image/png;base64,' + fs.readFileSync(f).toString('base64'); continue; }
+    if (missing.has(a.path)) continue;
+    const isLnk = /\.lnk$/i.test(a.path);
+    const target = isLnk ? lnkTarget(a.path) : a.path;
+    let png = null;
+    if (target && fs.existsSync(target)) png = iconPngFor(target);
+    if (!png && !isLnk) png = iconPngFor(a.path); // 非快捷方式的资源文件本身
+    if (!png) { // shell 关联兜底：.lnk 的 IconLocation（可能是 .chm/.url/IDList 指向的系统图标库）
+      const loc = shellIconLocation(a.path);
+      if (loc && loc.path && fs.existsSync(loc.path)) png = iconPngFor(loc.path, loc.index);
     }
-    try { fs.writeFileSync(missFile, JSON.stringify(apps.filter(a => !icons[a.path]).map(a => a.path))); } catch { /* 仅缓存用途 */ }
-    finishIcons(icons, 'extracted');
-  });
+    if (!png) png = shellIconPng(a.path, false) || shellIconPng(a.path, true); // 最后兜底：shell 直取 32/16px
+    if (png) { fs.writeFileSync(f, png); icons[a.path] = 'data:image/png;base64,' + png.toString('base64'); }
+    else missing.add(a.path);
+    await new Promise((r) => setImmediate(r)); // 逐个让出事件循环，避免主进程长时间阻塞
+  }
+  try { fs.writeFileSync(missFile, JSON.stringify([...missing])); } catch { /* 仅缓存用途 */ }
+  finishIcons(icons, 'extracted');
 }
 
 ipcMain.handle('launch-app', async (_e, appPath, name) => {
@@ -336,19 +505,61 @@ function networkInfo() {
 ipcMain.handle('get-network-info', networkInfo);
 
 // ---------- 控制中心：快捷状态 / 音量 / 亮度 ----------
-const ps = (args, timeout = 8000) => new Promise((resolve) => {
-  require('child_process').execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', ...args],
-    { windowsHide: true, timeout }, (err, stdout) => resolve(err ? null : stdout.trim()));
-});
+// 一个常驻 PowerShell 通道（scripts/sysinfo.ps1）替代历次 spawn：
+// 冷启动一次（含 Add-Type 编译 COM 声明），此后每条查询/设置只需 stdin 写一行，毫秒级返回；
+// 音量/亮度本质是 COM/WMI，koffi 无法调 vtable，这是不引入子进程风暴的最稳替代。
+const { spawn } = require('child_process');
+const sys = (() => {
+  let proc = null, buf = '', queue = [];
+  const start = () => {
+    proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'scripts', 'sysinfo.ps1').replace('app.asar', 'app.asar.unpacked')], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    proc.stdout.setEncoding('utf8');
+    proc.stdout.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        const job = queue.shift();
+        if (job) { clearTimeout(job.timer); job.resolve(line); }
+      }
+    });
+    proc.stderr.resume(); // 防止警告堆积撑爆管道
+    const drop = () => {
+      const q = queue; queue = []; buf = ''; proc = null;
+      q.forEach((j) => { clearTimeout(j.timer); j.resolve(null); });
+    };
+    proc.on('exit', drop);
+    proc.on('error', drop);
+    return proc;
+  };
+  return {
+    request(cmd, timeout = 8000) {
+      return new Promise((resolve) => {
+        const p = proc || start();
+        const job = { resolve, timer: null };
+        job.timer = setTimeout(() => {
+          const i = queue.indexOf(job);
+          if (i >= 0) queue.splice(i, 1);
+          try { p.kill(); } catch { /* 已退出 */ }
+          resolve(null); // 超时杀掉进程，下次请求自动重启，避免流错位
+        }, timeout);
+        queue.push(job);
+        try { p.stdin.write(cmd + '\n'); } catch { clearTimeout(job.timer); resolve(null); }
+      });
+    },
+    kill() { try { proc && proc.kill(); } catch { /* 已退出 */ } },
+  };
+})();
+
 let quickCache = null, quickCacheTs = 0, quickPending = null;
 function computeQuick() {
-  if (quickPending) return quickPending; // 并发请求合并：一次刷新只跑一轮子进程
+  if (quickPending) return quickPending; // 并发请求合并：一次刷新只跑一轮查询
   quickPending = (async () => {
     const [net, bt, vol, bri] = await Promise.all([
       networkInfo(),
-      ps(['-Command', "(Get-PnpDevice -Class Bluetooth -Status OK -ErrorAction SilentlyContinue | Measure-Object).Count"]),
-      ps(['-File', path.join(__dirname, 'scripts', 'audio.ps1'), '-Action', 'get']),
-      ps(['-Command', "(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness -ErrorAction SilentlyContinue).CurrentBrightness"]),
+      sys.request('bt'),
+      sys.request('vol'),
+      sys.request('bri'),
     ]);
     quickCache = {
       net,
@@ -367,12 +578,12 @@ ipcMain.handle('get-quick-state', () => (quickCache && Date.now() - quickCacheTs
 ipcMain.handle('set-volume', (_e, v) => {
   const val = Math.max(0, Math.min(100, v | 0));
   if (quickCache) quickCache.volume = val; // 立即回写，避免面板轮询拿旧值把滑杆弹回去
-  return ps(['-File', path.join(__dirname, 'scripts', 'audio.ps1'), '-Action', 'set', '-Value', String(val)]);
+  return sys.request('vol! ' + val, 4000);
 });
 ipcMain.handle('set-brightness', (_e, v) => {
   const val = Math.max(0, Math.min(100, v | 0));
   if (quickCache) quickCache.brightness = val;
-  return ps(['-Command', `(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods).WmiSetBrightness(1, ${val})`]);
+  return sys.request('bri! ' + val, 4000);
 });
 
 // ---------- 通知中心：事件流持久化 ----------
@@ -427,20 +638,20 @@ ipcMain.handle('remove-usage', (_e, path) => {
   }
 });
 
-// 壁纸整文件 base64 较大（视频可能上百 MB）：按 路径+修改时间+大小 缓存，避免每次设置变更都重读磁盘
-let wallCache = { key: '', value: null };
-ipcMain.handle('get-wallpaper-data', () => {
+// 壁纸元信息：真正的内容走 matetv-wallpaper:// 协议由 Chromium 流式直读，
+// 不再 readFileSync + base64 + IPC 结构化克隆（视频可能上百 MB，×1.33 膨胀双份驻留内存）
+const WALLPAPER_SCHEME = 'matetv-wallpaper';
+function wallpaperMeta() {
   if (!config.wallpaper || !fs.existsSync(config.wallpaper)) return null;
   let st;
   try { st = fs.statSync(config.wallpaper); } catch { return null; }
-  const key = `${config.wallpaper}|${st.mtimeMs}|${st.size}`;
-  if (wallCache.key === key) return wallCache.value;
   const ext = path.extname(config.wallpaper).toLowerCase();
-  const mime = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.mp4': 'video/mp4', '.webm': 'video/webm' }[ext] || 'application/octet-stream';
-  const data = fs.readFileSync(config.wallpaper).toString('base64');
-  wallCache = { key, value: { mime, data, isVideo: ext === '.mp4' || ext === '.webm' } };
-  return wallCache.value;
-});
+  return {
+    url: `${WALLPAPER_SCHEME}://wp/?p=${encodeURIComponent(config.wallpaper)}&v=${st.mtimeMs}`,
+    isVideo: ext === '.mp4' || ext === '.webm',
+  };
+}
+ipcMain.handle('get-wallpaper-data', wallpaperMeta);
 
 // ---------- 生命周期 ----------
 const gotLock = app.requestSingleInstanceLock();
@@ -450,9 +661,23 @@ if (!gotLock) {
   app.on('second-instance', () => { if (win) { win.restore(); win.show(); sendToBottom(); } });
   app.whenReady().then(() => {
     if (process.env.SMOKE_TEST) config.glass = false; // 自检强制清透态
+    // 壁纸协议：流式响应 + ACAO（渲染层 <img/video crossorigin=anonymous> 画布取样需要）
+    protocol.handle(WALLPAPER_SCHEME, async (req) => {
+      try {
+        const p = decodeURIComponent(new URL(req.url).searchParams.get('p') || '');
+        // 只暴露当前配置的壁纸文件，不开放任意路径读取
+        if (!p || path.normalize(p).toLowerCase() !== path.normalize(config.wallpaper || '').toLowerCase()) {
+          return new Response('forbidden', { status: 403 });
+        }
+        const resp = await net.fetch(pathToFileURL(p).toString());
+        const headers = new Headers(resp.headers);
+        headers.set('Access-Control-Allow-Origin', '*');
+        return new Response(resp.body, { status: resp.status, headers });
+      } catch { return new Response('not found', { status: 404 }); }
+    });
     createWindow();
     createTray();
-    extractIcons(scanApps());
+    extractIcons(scanApps()).catch((e) => console.error('[icons] extract crashed:', e));
     computeQuick();
     // 最小化到任务栏时没人看面板：跳过周期采集，避免后台白跑 PowerShell/netsh
     setInterval(() => { if (!win || win.isDestroyed() || win.isMinimized()) return; computeQuick(); }, 30000);
@@ -465,11 +690,51 @@ if (!gotLock) {
       else win.minimize();
     });
 
-    if (process.env.SMOKE_TEST && process.env.SMOKE_DOCK) {
-      setTimeout(() => { win.webContents.executeJavaScript("document.querySelector('#set-dock-edit').click(); true"); }, 8000);
-      setTimeout(async () => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(path.join(__dirname, 'preview-dockedit.png'), img.toPNG()); } catch (e) {} console.log('[smoke] dock done'); app.quit(); }, 10000);
+    if (process.env.SMOKE_TEST && process.env.SMOKE_WALL) {
+      // 壁纸协议诊断：img 加载状态 + 协议 fetch 状态 + 未处理 rejection 捕获
+      setTimeout(() => { win.webContents.executeJavaScript("window.addEventListener('unhandledrejection',e=>console.error('[diag] rejection:',e.reason&&e.reason.message)); true").catch(() => {}); }, 1000);
+      setTimeout(() => {
+        win.webContents.executeJavaScript(`(async () => {
+          const img = document.querySelector('#wallpaper img');
+          let proto = 'no-src';
+          if (img && img.src) { try { const r = await fetch(img.src); proto = r.status + ' ' + r.headers.get('content-type'); } catch (e) { proto = 'fetch-err ' + e.message; } }
+          return JSON.stringify({ hasImg: !!img, complete: img && img.complete, natural: img && img.naturalWidth, src: img && img.src ? img.src.slice(0, 80) : null, proto });
+        })()`).then((r) => console.log('[smoke-wall]', r)).catch((e) => console.error('[smoke-wall] eval failed:', e.message));
+      }, 6000);
+      setTimeout(() => { console.log('[smoke-wall] done'); app.quit(); }, 9000);
+    } else if (process.env.SMOKE_TEST && process.env.SMOKE_DOCK) {
+      // 常驻 Dock 选择器回归：长按 Dock 图标 → 菜单「自定义常驻 Dock」→ 多选加入/移出，配置自动还原
+      const before = JSON.stringify({ dockApps: config.dockApps ?? null, folderApps: config.folderApps ?? null, videoApps: config.videoApps ?? null });
+      const js = (c) => win.webContents.executeJavaScript(c);
+      const cap = async (name) => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(path.join(__dirname, name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); } };
+      const state = async (tag) => console.log(`[smoke] ${tag}`, await js(
+        "JSON.stringify({drawer:!document.querySelector('#drawer').hidden,title:document.querySelector('#drawer-title').textContent,picked:[...document.querySelectorAll('#drawer-grid .drawer-app.is-dock')].map(e=>e.dataset.name),dock:[...document.querySelectorAll('#dock-freq .dock-item[data-path]')].map(e=>e.dataset.name)})"
+      ));
+      setTimeout(() => js(`(() => {
+        const el=document.querySelector('#dock-freq .dock-item[data-path]'); if(!el) return 'no-item';
+        const r=el.getBoundingClientRect();
+        el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,clientX:r.left+r.width/2,clientY:r.top+r.height/2,button:0,pointerId:1,pointerType:'mouse'}));
+        return 'down'; })()`), 7000);
+      setTimeout(() => js("document.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,clientX:0,clientY:0,button:0,pointerId:1,pointerType:'mouse'})); true"), 8100);
+      setTimeout(() => js(`(() => {
+        const b=[...document.querySelectorAll('#ctx-menu .menu-item')].find(x=>x.textContent.includes('自定义常驻 Dock')); if(!b) return 'no-menu';
+        b.click(); return 'opened'; })()`), 8400);
+      setTimeout(async () => { await state('after-open'); await cap('preview-dockpicker.png'); }, 8800);
+      setTimeout(() => js(`(() => {
+        const g=document.querySelector('#drawer-grid'); if(!g.classList.contains('dock-picker')) return 'not-picker';
+        const t=[...g.querySelectorAll('.drawer-app:not(.is-dock)')]; if(!t.length) return 'none-to-add';
+        t[0].click(); return 'add:' + t[0].dataset.name; })()`), 9200);
+      setTimeout(async () => { await state('after-add'); await cap('preview-dockpicker-add.png'); }, 9600);
+      setTimeout(() => js(`(() => {
+        const t=[...document.querySelectorAll('#drawer-grid .drawer-app.is-dock')]; if(!t.length) return 'none-to-remove';
+        const el=t[t.length-1]; el.click(); return 'remove:' + el.dataset.name; })()`), 10000);
+      setTimeout(async () => {
+        await state('after-remove');
+        Object.assign(config, JSON.parse(before)); saveConfig(config);
+        console.log('[smoke] dock done'); app.quit();
+      }, 10400);
     } else if (process.env.SMOKE_TEST && process.env.SMOKE_CONTROL) {
-      setTimeout(() => { win.webContents.executeJavaScript("document.querySelector('#btn-control').click(); true"); }, 8000);
+      setTimeout(() => { win.webContents.executeJavaScript("document.querySelector('#btn-control').click(); true").catch(() => {}); }, 8000);
       setTimeout(async () => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(path.join(__dirname, 'preview-control.png'), img.toPNG()); } catch (e) {} console.log('[smoke] control done'); app.quit(); }, 10000);
     } else if (process.env.SMOKE_TEST && process.env.SMOKE_ORGANIZE) {
       // 回归自检：800ms 长按 → 整理模式 / 菜单，拖拽排序，桌面空白右键菜单
@@ -529,7 +794,7 @@ if (!gotLock) {
       setTimeout(() => {
         win.webContents.executeJavaScript(
           "const i=document.querySelector('#drawer-search'); i.value='QQ'; i.dispatchEvent(new Event('input')); true"
-        );
+        ).catch(() => {});
       }, 17000); // 抽屉搜索过滤
       setTimeout(() => {
         win.webContents.executeJavaScript("document.querySelectorAll('#scene-bar .scene-dot')[0].click(); document.querySelectorAll('#dock-freq .dock-item')[document.querySelectorAll('#dock-freq .dock-item').length-1].click(); true");
@@ -543,21 +808,21 @@ if (!gotLock) {
       setTimeout(async () => {
         const r = await win.webContents.executeJavaScript(
           "JSON.parse(JSON.stringify(document.querySelector('#drawer-close').getBoundingClientRect()))"
-        );
-        const cx = Math.round(r.x + r.width / 2), cy = Math.round(r.y + r.height / 2);
+        ).catch(() => null);
+        const cx = r ? Math.round(r.x + r.width / 2) : 0, cy = r ? Math.round(r.y + r.height / 2) : 0;
         win.webContents.sendInputEvent({ type: 'mouseMove', x: cx, y: cy });
         win.webContents.sendInputEvent({ type: 'mouseDown', x: cx, y: cy, button: 'left', clickCount: 1 });
         win.webContents.sendInputEvent({ type: 'mouseUp', x: cx, y: cy, button: 'left', clickCount: 1 });
       }, 20000); // 点关闭按钮
       setTimeout(() => win.blur(), 21000); // 失焦沉底路径
-      setTimeout(() => { win.webContents.executeJavaScript("document.querySelector('#btn-settings').click(); true"); }, 21500); // 齿轮 → 设置面板
+      setTimeout(() => { win.webContents.executeJavaScript("document.querySelector('#btn-settings').click(); true").catch(() => {}); }, 21500); // 齿轮 → 设置面板
       setTimeout(async () => {
         try {
           const img = await win.webContents.capturePage();
           fs.writeFileSync(path.join(__dirname, 'preview-control.png'), img.toPNG());
         } catch (e) { console.error(e); }
       }, 22000);
-      setTimeout(() => { win.webContents.executeJavaScript("document.querySelector('#cc-app-settings').click(); true"); }, 22300);
+      setTimeout(() => { win.webContents.executeJavaScript("document.querySelector('#cc-app-settings').click(); true").catch(() => {}); }, 22300);
       setTimeout(async () => {
         try {
           const img = await win.webContents.capturePage();
@@ -567,8 +832,8 @@ if (!gotLock) {
       setTimeout(async () => {
         const r = await win.webContents.executeJavaScript(
           "JSON.parse(JSON.stringify(document.querySelector('#settings-close').getBoundingClientRect()))"
-        );
-        const cx = Math.round(r.x + r.width / 2), cy = Math.round(r.y + r.height / 2);
+        ).catch(() => null);
+        const cx = r ? Math.round(r.x + r.width / 2) : 0, cy = r ? Math.round(r.y + r.height / 2) : 0;
         win.webContents.sendInputEvent({ type: 'mouseMove', x: cx, y: cy });
         win.webContents.sendInputEvent({ type: 'mouseDown', x: cx, y: cy, button: 'left', clickCount: 1 });
         win.webContents.sendInputEvent({ type: 'mouseUp', x: cx, y: cy, button: 'left', clickCount: 1 });
@@ -576,8 +841,8 @@ if (!gotLock) {
       setTimeout(async () => {
         const r = await win.webContents.executeJavaScript(
           "JSON.parse(JSON.stringify(document.querySelector('#scene-add').getBoundingClientRect()))"
-        );
-        const cx = Math.round(r.x + r.width / 2), cy = Math.round(r.y + r.height / 2);
+        ).catch(() => null);
+        const cx = r ? Math.round(r.x + r.width / 2) : 0, cy = r ? Math.round(r.y + r.height / 2) : 0;
         win.webContents.sendInputEvent({ type: 'mouseMove', x: cx, y: cy });
         win.webContents.sendInputEvent({ type: 'mouseDown', x: cx, y: cy, button: 'left', clickCount: 1 });
         win.webContents.sendInputEvent({ type: 'mouseUp', x: cx, y: cy, button: 'left', clickCount: 1 });
@@ -601,5 +866,9 @@ if (!gotLock) {
     }
   });
   app.on('window-all-closed', () => { /* 常驻托盘 */ });
+  app.on('before-quit', () => {
+    sys.kill();
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; writeConfigNow(); }
+  });
   app.on('will-quit', () => globalShortcut.unregisterAll());
 }
