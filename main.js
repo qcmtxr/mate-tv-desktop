@@ -244,34 +244,88 @@ const DeleteObject = gdi32.func('bool __stdcall DeleteObject(void *obj)');
 const shell32 = koffi.load('shell32.dll');
 const kernel32 = koffi.load('kernel32.dll');
 const SHGetFileInfoW = shell32.func('uintptr_t __stdcall SHGetFileInfoW(const wchar_t *pszPath, uint32_t dwFileAttributes, void *psfi, uint32_t cbFileInfo, uint32_t uFlags)');
+const SHGetPathFromIDListW = shell32.func('bool __stdcall SHGetPathFromIDListW(void *pidl, void *pszPath)');
+const SHGetFolderPathW = shell32.func('long __stdcall SHGetFolderPathW(void *hwnd, int csidl, void *hToken, uint32_t dwFlags, void *pszPath)');
 const ExpandEnvironmentStringsW = kernel32.func('uint32_t __stdcall ExpandEnvironmentStringsW(const wchar_t *lpSrc, void *lpDst, uint32_t nSize)');
+const advapi32 = koffi.load('advapi32.dll');
+const RegGetValueW = advapi32.func('long __stdcall RegGetValueW(uintptr_t hkey, const wchar_t *lpSubKey, const wchar_t *lpValue, uint32_t dwFlags, void *pdwType, void *pvData, void *pcbData)');
+const MultiByteToWideChar = kernel32.func('int __stdcall MultiByteToWideChar(uint32_t CodePage, uint32_t dwFlags, void *lpMultiByteStr, int cbMultiByte, void *lpWideCharStr, int cchWideChar)');
 koffi.struct('ICONINFO', { fIcon: 'int32', xHotspot: 'uint32', yHotspot: 'uint32', hbmMask: 'void *', hbmColor: 'void *' });
 koffi.struct('SHFILEINFOW', { hIcon: 'void *', iIcon: 'int32', dwAttributes: 'uint32', szDisplayName: 'uint16[260]', szTypeName: 'uint16[80]' });
 koffi.struct('BMIH', { biSize: 'uint32', biWidth: 'int32', biHeight: 'int32', biPlanes: 'uint16', biBitCount: 'uint16', biCompression: 'uint32', biSizeImage: 'uint32', biXPelsPerMeter: 'int32', biYPelsPerMeter: 'int32', biClrUsed: 'uint32', biClrImportant: 'uint32' });
 
-// 最小 .lnk 解析：只取 LinkInfo 的本地目标路径（Unicode 优先）；解不出返回 null
-function lnkTarget(p) {
+// ANSI 字节 → 系统代码页字符串（中文系统为 CP936/GBK）；API 失败退 latin1
+function ansiToString(buf) {
+  if (!buf || !buf.length) return '';
+  try {
+    const out = Buffer.alloc(buf.length * 2 + 2);
+    const n = MultiByteToWideChar(0, 0, buf, buf.length, out, buf.length + 1);
+    if (n > 0) return out.toString('utf16le', 0, n * 2).replace(/\u0000+$/, '');
+  } catch { /* API 失败走 latin1 */ }
+  return buf.toString('latin1');
+}
+
+// .lnk 解析：LinkInfo 本地目标路径（liFlags 的 IsUnicode 决定编码）+ 内嵌 IconLocation
+// （StringData 的 ICON_LOCATION，声明式纯净图标资源，无快捷方式小箭头）+ LinkTargetIDList
+// 原始 PIDL（IDList-only 快捷方式兜底用）。StringData 字符数有规范（cc 含结尾 null）与老
+// 安装器（cc 不含 null 且不写结束符）两种写法，按「cc-1 位置是否为 u16 0」自适应区分。
+function lnkInfo(p) {
   try {
     const b = fs.readFileSync(p);
     if (b.length < 0x4c || b.readUInt32LE(0) !== 0x4c) return null;
     const flags = b.readUInt32LE(0x14);
+    const uni = !!(flags & 0x80);
+    const r = { target: null, iconPath: null, iconIndex: 0, pidl: null };
     let off = 0x4c;
-    if (flags & 0x1) off += 2 + b.readUInt16LE(off); // 跳过 LinkTargetIDList
-    if (!(flags & 0x2)) return null; // 无 LinkInfo
-    const liFlags = b.readUInt32LE(off + 8);
-    if (!(liFlags & 0x1)) return null; // 无本地基路径
-    const lbp = off + b.readUInt32LE(off + 16);
-    if (liFlags & 0x80) { // IsUnicode
-      let e = lbp;
-      while (e + 1 < b.length && b.readUInt16LE(e) !== 0) e += 2;
-      return b.toString('utf16le', lbp, e);
+    if (flags & 0x1) { // LinkTargetIDList
+      const n = b.readUInt16LE(off);
+      r.pidl = Buffer.from(b.slice(off + 2, Math.min(off + 2 + n, b.length)));
+      off += 2 + n;
     }
-    let e = lbp;
-    while (e < b.length && b[e] !== 0) e++;
-    return b.toString('latin1', lbp, e); // ANSI 分支：纯 ASCII 目标正常，含中文的路径可能乱码→走 missing 兕底
+    if (flags & 0x2) { // LinkInfo：取本地目标路径，然后整块跳过
+      try {
+        const liFlags = b.readUInt32LE(off + 8);
+        if (liFlags & 0x1) {
+          const lbp = off + b.readUInt32LE(off + 16);
+          let e = lbp, s;
+          if (liFlags & 0x80) { while (e + 1 < b.length && b.readUInt16LE(e) !== 0) e += 2; s = b.toString('utf16le', lbp, e); }
+          else { while (e < b.length && b[e] !== 0) e++; s = ansiToString(b.slice(lbp, e)); }
+          if (s) r.target = s;
+        }
+      } catch { /* 目标解不出不致命，继续 IconLocation */ }
+      off += b.readUInt32LE(off); // LinkInfoSize：整块跳过（包括网络路径分支）
+    }
+    const str = () => { // StringData 条目：规范 cc 含结尾 null；老写法 cc 不含 null 且无结束符
+      const cc = b.readUInt16LE(off);
+      if (cc === 0) { off += 2; return ''; }
+      const body = off + 2;
+      if (uni) {
+        const hasNull = body + cc * 2 <= b.length && b.readUInt16LE(body + (cc - 1) * 2) === 0;
+        const end = hasNull ? body + (cc - 1) * 2 : body + cc * 2;
+        off = body + cc * 2;
+        return b.toString('utf16le', body, end);
+      }
+      off = body + cc;
+      return ansiToString(b.slice(body, body + cc));
+    };
+    if (flags & 0x4) str();   // NAME_STRING
+    if (flags & 0x8) str();   // RELATIVE_PATH
+    if (flags & 0x10) str();  // WORKING_DIR
+    if (flags & 0x20) str();  // COMMAND_LINE_ARGUMENTS
+    if (flags & 0x40) {       // ICON_LOCATION："路径[,索引]"
+      const il = str();
+      if (il) {
+        const ci = il.lastIndexOf(',');
+        if (ci > 0) {
+          const n = parseInt(il.slice(ci + 1), 10);
+          if (Number.isFinite(n)) r.iconIndex = n;
+          r.iconPath = il.slice(0, ci);
+        } else r.iconPath = il;
+      }
+    }
+    return r;
   } catch { return null; }
 }
-
 // RGBA（自上而下）→ PNG：项目零依赖，zlib deflate + 手写 CRC/块
 const CRC_TABLE = (() => {
   const t = new Int32Array(256);
@@ -358,6 +412,43 @@ function iconPngFor(file, index = 0) {
 const SHGFI_ICON = 0x100, SHGFI_SMALLICON = 0x1, SHGFI_ICONLOCATION = 0x1000;
 const wstrOf = (chars) => { let s = ''; for (const c of chars) { if (!c) break; s += String.fromCharCode(c); } return s; };
 const readW = (buf) => { let s = ''; for (let i = 0; i + 1 < buf.length; i += 2) { const c = buf.readUInt16LE(i); if (!c) break; s += String.fromCharCode(c); } return s; };
+// 文档扩展名 → 关联图标（HKCR\.ext 默认类 → DefaultIcon，形如 "路径,索引"）
+const DOC_EXTS = ['.pdf', '.chm', '.html', '.htm', '.txt', '.mht', '.rtf', '.msi'];
+function docIconLocation(ext) {
+  try {
+    const cls = Buffer.alloc(520);
+    const n1 = Buffer.alloc(4); n1.writeUInt32LE(520);
+    if (RegGetValueW(0x80000000, ext, '', 6, null, cls, n1) !== 0) return null;
+    const klass = readW(cls);
+    if (!klass) return null;
+    const val = Buffer.alloc(2084);
+    const n2 = Buffer.alloc(4); n2.writeUInt32LE(2084);
+    if (RegGetValueW(0x80000000, klass + '\\DefaultIcon', '', 6, null, val, n2) !== 0) return null;
+    return readW(val) || null;
+  } catch { return null; }
+}
+// 展开 %env%；进程环境缺常见 shell 目录变量（如 ProgramFiles(x86)）时用 SHGetFolderPathW 兜底；
+// 仍解不开返回 null（该候选不可用）
+function expandIconPath(p) {
+  if (!p.includes('%')) return p;
+  try {
+    const out = Buffer.alloc(2084);
+    if (ExpandEnvironmentStringsW(p, out, 1042) > 0) { const s = readW(out); if (s) p = s; }
+    if (p.includes('%')) {
+      const folders = { '%programfiles(x86)%': 42, '%programfiles%': 38, '%systemroot%': 36, '%windir%': 36, '%system%': 37 };
+      for (const [name, csidl] of Object.entries(folders)) {
+        if (!p.toLowerCase().includes(name)) continue;
+        const buf = Buffer.alloc(520);
+        if (SHGetFolderPathW(null, csidl, null, 0, buf) === 0) {
+          const dir = readW(buf);
+          if (dir) p = p.replace(new RegExp(name.replace(/[()]/g, '\\$&'), 'gi'), dir);
+        }
+      }
+    }
+    if (p.includes('%')) return null;
+    return p;
+  } catch { return null; }
+}
 function shellIconLocation(p) { // → { path, index } | null
   try {
     const sfi = Buffer.alloc(koffi.sizeof('SHFILEINFOW'));
@@ -431,15 +522,45 @@ async function extractIcons(apps) {
     if (fs.existsSync(f)) { icons[a.path] = 'data:image/png;base64,' + fs.readFileSync(f).toString('base64'); continue; }
     if (missing.has(a.path)) continue;
     const isLnk = /\.lnk$/i.test(a.path);
-    const target = isLnk ? lnkTarget(a.path) : a.path;
-    let png = null;
-    if (target && fs.existsSync(target)) png = iconPngFor(target);
-    if (!png && !isLnk) png = iconPngFor(a.path); // 非快捷方式的资源文件本身
-    if (!png) { // shell 关联兜底：.lnk 的 IconLocation（可能是 .chm/.url/IDList 指向的系统图标库）
-      const loc = shellIconLocation(a.path);
-      if (loc && loc.path && fs.existsSync(loc.path)) png = iconPngFor(loc.path, loc.index);
+    const info = isLnk ? lnkInfo(a.path) : null;
+    let effTarget = info && info.target;
+    if (!effTarget && info && info.pidl && info.pidl.length > 6) { // IDList-only 快捷方式：SHGetPathFromIDListW 解 PIDL
+      const out = Buffer.alloc(2084);
+      if (SHGetPathFromIDListW(info.pidl, out)) { const s = readW(out); if (s) effTarget = s; }
     }
-    if (!png) png = shellIconPng(a.path, false) || shellIconPng(a.path, true); // 最后兜底：shell 直取 32/16px
+    let png = null;
+    if (info && info.iconPath) { // ① 内嵌 IconLocation：声明式纯净图标，无快捷方式箭头
+      const ipx = expandIconPath(info.iconPath);
+      if (ipx) {
+        let ip = ipx;
+        if (!fs.existsSync(ip) && effTarget && !path.isAbsolute(ip)) ip = path.join(path.dirname(effTarget), ip); // 相对路径按目标目录解析
+        if (fs.existsSync(ip)) png = iconPngFor(ip, info.iconIndex);
+      }
+    }
+    if (!png && effTarget && fs.existsSync(effTarget)) png = iconPngFor(effTarget); // ② 快捷方式目标
+    if (!png && !isLnk) png = iconPngFor(a.path); // 非快捷方式的资源文件本身
+    if (!png) { // ④ 关联图标：文档类目标（.pdf/.chm/.html/.txt）走注册表 DefaultIcon，再退 shell ICONLOCATION
+      const cands = [];
+      const ext = effTarget ? path.extname(effTarget).toLowerCase() : '';
+      if (effTarget && fs.existsSync(effTarget) && DOC_EXTS.includes(ext)) {
+        const di = docIconLocation(ext);
+        if (di) cands.push(di);
+      }
+      if (effTarget && fs.existsSync(effTarget)) { const l = shellIconLocation(effTarget); if (l && l.path) cands.push(l.path + (l.index ? ',' + l.index : '')); }
+      { const l = shellIconLocation(a.path); if (l && l.path) cands.push(l.path + (l.index ? ',' + l.index : '')); }
+      for (const cand of cands) {
+        let ip = cand, idx = 0;
+        const ci = ip.lastIndexOf(',');
+        if (ci > 0) { const nn = parseInt(ip.slice(ci + 1), 10); if (Number.isFinite(nn)) { idx = nn; ip = ip.slice(0, ci); } }
+        ip = ip.replace(/^"|"$/g, '');
+        ip = expandIconPath(ip);
+        if (!ip) continue;
+        if (!fs.existsSync(ip) && !path.isAbsolute(ip)) ip = path.join('C:\\Windows\\System32', ip);
+        if (fs.existsSync(ip)) { png = iconPngFor(ip, idx); if (png) break; }
+      }
+    }
+    if (!png && effTarget && fs.existsSync(effTarget)) png = shellIconPng(effTarget, false) || shellIconPng(effTarget, true); // ⑤ 目标文件的 shell 图标（exe/dll 直取不加箭头）
+    if (!png) png = shellIconPng(a.path, false) || shellIconPng(a.path, true); // ⑥ 最后兑底：shell 直取（此路会烤入快捷方式小箭头）
     if (png) { fs.writeFileSync(f, png); icons[a.path] = 'data:image/png;base64,' + png.toString('base64'); }
     else missing.add(a.path);
     await new Promise((r) => setImmediate(r)); // 逐个让出事件循环，避免主进程长时间阻塞
