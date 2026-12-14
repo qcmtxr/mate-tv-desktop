@@ -76,11 +76,20 @@ function createWindow() {
   });
   // 离开（焦点给应用窗口）时沉回底层；使用中不抢 Z 序，避免激活-置底消息打架
   win.on('blur', sendToBottom);
-  // 兜底：渲染进程若失去响应自动恢复，不再需要任务管理器
+  // 点击桌面激活后立即沉底，否则桌面窗口会盖住其他应用窗口（如浏览器）
+  win.on('focus', sendToBottom);
+  // 兜底：渲染进程若失去响应自动恢复；限制重载次数，避免卡死页循环重载
+  let unresponsiveReloads = 0;
   win.on('unresponsive', () => {
+    if (unresponsiveReloads >= 2) {
+      console.error('[desktop] renderer unresponsive repeatedly, giving up reload');
+      return;
+    }
+    unresponsiveReloads += 1;
     console.log('[desktop] renderer unresponsive, reloading');
     win.webContents.reload();
   });
+  win.webContents.on('did-finish-load', () => { unresponsiveReloads = 0; });
   win.on('closed', () => { win = null; });
 }
 
@@ -455,51 +464,28 @@ ipcMain.handle('open-videos', () => { require('child_process').exec('explorer.ex
 ipcMain.handle('open-music', () => { require('child_process').exec('explorer.exe shell:My Music'); });
 ipcMain.handle('get-device-info', () => ({ hostname: require('os').hostname(), username: require('os').userInfo().username }));
 
-// 实时网络状态：netsh 需位置权限，失败回退无线网卡 + Get-NetConnectionProfile（NLA 免权限）
-// 状态栏与快捷面板都会周期查询：30s 内复用结果 + 合并并发请求，避免重复起子进程
-let netCache = null, netCacheTs = 0, netPending = null, netSkipNetshUntil = 0;
+// 实时网络状态：走常驻 sysinfo 通道的 net 命令（Get-NetConnectionProfile 免权限），
+// 不再每 30 秒 spawn 一次 PowerShell；30s 内复用结果 + 合并并发请求
+let netCache = null, netCacheTs = 0, netPending = null;
 function networkInfo() {
   if (netCache && Date.now() - netCacheTs < 30000) return Promise.resolve(netCache);
   if (netPending) return netPending;
-  netPending = new Promise((resolve) => {
-    const done = (r) => {
-      // 权限或超时造成的瞬时失败，不覆盖最后一次有效连接
-      if (r.unknown && netCache?.connected) r = { ...netCache, stale: true };
-      netCache = r; netCacheTs = Date.now(); netPending = null; resolve(r);
-    };
-    const { execFile } = require('child_process');
-    const fallback = () => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
-      $a = Get-NetAdapter -Physical -ErrorAction SilentlyContinue |
-        Where-Object { $_.InterfaceDescription -match 'Wireless|Wi-?Fi|WLAN|802' } |
-        Select-Object -First 1
-      if ($null -eq $a) { exit 0 }
-      $p = Get-NetConnectionProfile -InterfaceAlias $a.Name -ErrorAction SilentlyContinue | Select-Object -First 1
-      $name = if ($p) { [string]$p.Name } else { $null }
-      [pscustomobject]@{
-        present = $true
-        connected = ($a.Status -eq 'Up' -or $null -ne $p)
-        name = $name
-      } | ConvertTo-Json -Compress
-    `], { windowsHide: true, timeout: 12000 }, (e2, out2) => {
-      let info = null;
-      try { info = JSON.parse(out2); } catch { /* 查询失败时保留最后有效状态 */ }
-      if (info?.present) return done({ connected: !!info.connected, ssid: info.name || null, signal: null });
-      done({ connected: false, unknown: true });
-    });
-    // 系统禁用位置权限时 netsh 每次都会失败：记住 5 分钟，期间直接走免权限回退
-    if (Date.now() < netSkipNetshUntil) return fallback();
-    execFile('netsh', ['wlan', 'show', 'interfaces'], { windowsHide: true, timeout: 5000 }, (err, stdout) => {
-      if (err) { netSkipNetshUntil = Date.now() + 5 * 60 * 1000; return fallback(); }
-      // 行首锚定：否则 /SSID:/ 会命中 "BSSID" 行，把 MAC 当成 SSID
-      const m = stdout && /^[ \t]*SSID[ \t]*:[ \t]*(.+)$/m.exec(stdout);
-      const ssid = m && m[1].trim();
-      if (ssid) {
-        const signal = /信号\s*:\s*(\d+)%|Signal\s*:\s*(\d+)%/.exec(stdout);
-        return done({ connected: true, ssid, signal: signal ? +(signal[1] || signal[2]) : null });
-      }
-      fallback();
-    });
-  });
+  netPending = (async () => {
+    let r = { connected: false, unknown: true };
+    const raw = await sys.request('net', 12000);
+    if (raw) {
+      try {
+        const info = JSON.parse(raw);
+        if (info && typeof info.connected === 'boolean') {
+          r = { connected: info.connected, ssid: info.ssid || null, signal: null };
+        }
+      } catch { /* 解析失败时保留 unknown */ }
+    }
+    // 瞬时失败不覆盖最后一次有效连接
+    if (r.unknown && netCache?.connected) r = { ...netCache, stale: true };
+    netCache = r; netCacheTs = Date.now(); netPending = null;
+    return r;
+  })();
   return netPending;
 }
 ipcMain.handle('get-network-info', networkInfo);
@@ -521,6 +507,8 @@ const sys = (() => {
         const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
         const job = queue.shift();
         if (job) { clearTimeout(job.timer); job.resolve(line); }
+        const next = queue[0];
+        if (next) next.arm(); // 下一条等到真正轮到它才开始计时
       }
     });
     proc.stderr.resume(); // 防止警告堆积撑爆管道
@@ -537,14 +525,27 @@ const sys = (() => {
       return new Promise((resolve) => {
         const p = proc || start();
         const job = { resolve, timer: null };
-        job.timer = setTimeout(() => {
+        // 超时只在轮到队首时才开始计时：排队等待不消耗 timeout，
+        // 否则慢查询（net/bt 各 ~6-8s）会把后面 vol/bri 的 8s 定时器耗光并误杀整个进程
+        job.arm = () => {
+          if (job.timer) return;
+          job.timer = setTimeout(() => {
+            const i = queue.indexOf(job);
+            if (i >= 0) queue.splice(i, 1);
+            try { p.kill(); } catch { /* 已退出 */ }
+            resolve(null); // 超时杀掉进程，下次请求自动重启，避免流错位
+          }, timeout);
+        };
+        queue.push(job);
+        if (queue.length === 1) job.arm(); // 只有队首开始计时
+        try { p.stdin.write(cmd + '\n'); } catch {
           const i = queue.indexOf(job);
           if (i >= 0) queue.splice(i, 1);
-          try { p.kill(); } catch { /* 已退出 */ }
-          resolve(null); // 超时杀掉进程，下次请求自动重启，避免流错位
-        }, timeout);
-        queue.push(job);
-        try { p.stdin.write(cmd + '\n'); } catch { clearTimeout(job.timer); resolve(null); }
+          clearTimeout(job.timer);
+          resolve(null);
+          const next = queue[0];
+          if (next) next.arm();
+        }
       });
     },
     kill() { try { proc && proc.kill(); } catch { /* 已退出 */ } },
@@ -557,7 +558,7 @@ function computeQuick() {
   quickPending = (async () => {
     const [net, bt, vol, bri] = await Promise.all([
       networkInfo(),
-      sys.request('bt'),
+      sys.request('bt', 15000),
       sys.request('vol'),
       sys.request('bri'),
     ]);
@@ -664,7 +665,7 @@ if (!gotLock) {
     // 壁纸协议：流式响应 + ACAO（渲染层 <img/video crossorigin=anonymous> 画布取样需要）
     protocol.handle(WALLPAPER_SCHEME, async (req) => {
       try {
-        const p = decodeURIComponent(new URL(req.url).searchParams.get('p') || '');
+        const p = new URL(req.url).searchParams.get('p') || '';
         // 只暴露当前配置的壁纸文件，不开放任意路径读取
         if (!p || path.normalize(p).toLowerCase() !== path.normalize(config.wallpaper || '').toLowerCase()) {
           return new Response('forbidden', { status: 403 });
@@ -683,12 +684,16 @@ if (!gotLock) {
     setInterval(() => { if (!win || win.isDestroyed() || win.isMinimized()) return; computeQuick(); }, 30000);
     screen.on('display-metrics-changed', resizeAll);
     powerMonitor.on('resume', resizeAll);
-    globalShortcut.register('CommandOrControl+Alt+M', () => { if (win) { win.restore(); win.show(); win.focus(); sendToBottom(); } });
-    globalShortcut.register('CommandOrControl+Alt+H', () => {
+    if (!globalShortcut.register('CommandOrControl+Alt+M', () => { if (win) { win.restore(); win.show(); win.focus(); sendToBottom(); } })) {
+      console.warn('[shortcut] failed to register CommandOrControl+Alt+M');
+    }
+    if (!globalShortcut.register('CommandOrControl+Alt+H', () => {
       if (!win) return;
       if (win.isMinimized() || !win.isVisible()) { win.restore(); win.show(); sendToBottom(); }
       else win.minimize();
-    });
+    })) {
+      console.warn('[shortcut] failed to register CommandOrControl+Alt+H');
+    }
 
     if (process.env.SMOKE_TEST && process.env.SMOKE_WALL) {
       // 壁纸协议诊断：img 加载状态 + 协议 fetch 状态 + 未处理 rejection 捕获

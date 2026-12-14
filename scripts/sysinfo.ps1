@@ -14,7 +14,6 @@ public interface IAudioEndpointVolume {
 }
 [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 public interface IMMDevice {
-  int q(); int w(); int e();
   int Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object aud);
 }
 [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -44,14 +43,39 @@ while ($true) {
   $sp = $line.IndexOf(' ')
   if ($sp -lt 0) { $cmd = $line; $arg = '' } else { $cmd = $line.Substring(0, $sp); $arg = $line.Substring($sp + 1) }
   switch ($cmd) {
-    'vol'  { [Audio]::GetVolume() }
-    'vol!' { [Audio]::SetVolume([int]$arg); 'ok' }
+    'vol'  { try { [Audio]::GetVolume() } catch { 'null' } }
+    'vol!' { try { [Audio]::SetVolume([int]$arg); 'ok' } catch { 'err' } }
     'bri'  {
-      $b = (Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness -ErrorAction SilentlyContinue).CurrentBrightness
-      if ($null -eq $b) { 'null' } else { "$b" }
+      try {
+        $b = @(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness -ErrorAction Stop) | Select-Object -First 1
+        if ($null -eq $b) { 'null' } else { "$($b.CurrentBrightness)" }
+      } catch { 'null' }
     }
-    'bri!' { (Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods -ErrorAction SilentlyContinue).WmiSetBrightness(1, [int]$arg) | Out-Null; 'ok' }
-    'bt'   { @(Get-PnpDevice -Class Bluetooth -Status OK -ErrorAction SilentlyContinue).Count }
+    'bri!' {
+      try {
+        @(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop) |
+          Select-Object -First 1 | ForEach-Object { $_.WmiSetBrightness(1, [int]$arg) } | Out-Null
+        'ok'
+      } catch { 'err' }
+    }
+    'bt'   { try { @(Get-PnpDevice -Class Bluetooth -Status OK -ErrorAction Stop).Count } catch { 'null' } }
+    'net'  {
+      try {
+        $a = Get-NetAdapter -Physical -ErrorAction Stop |
+          Where-Object { $_.InterfaceDescription -match 'Wireless|Wi-?Fi|WLAN|802' } |
+          Select-Object -First 1
+        if ($null -eq $a) { 'null' }
+        else {
+          $p = Get-NetConnectionProfile -InterfaceAlias $a.Name -ErrorAction SilentlyContinue | Select-Object -First 1
+          $name = if ($p) { [string]$p.Name } else { $null }
+          [pscustomobject]@{
+            connected = ($a.Status -eq 'Up' -or $null -ne $p)
+            ssid = $name
+          } | ConvertTo-Json -Compress
+        }
+      } catch { 'null' }
+    }
     'quit' { break }
+    default { 'null' }
   }
 }
