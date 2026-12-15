@@ -39,7 +39,7 @@ node --input-type=module --check < renderer/js/app.js
 npm run gen-icon                      # 图标资源变更后重新生成多尺寸 ICO
 env -u ELECTRON_RUN_AS_NODE SMOKE_TEST=1 SMOKE_ORGANIZE=1 electron .   # 交互回归
 env -u ELECTRON_RUN_AS_NODE SMOKE_TEST=1 SMOKE_ICONS=1 electron .      # 图标全量提取与截图
-npm run dist                         # Windows 便携版 EXE
+npm run dist                         # Windows 免安装目录版（dist/win-unpacked）
 ```
 
 > 本机环境若设置了 `ELECTRON_RUN_AS_NODE=1`，运行 Electron 前必须清除，否则不会启动 GUI。

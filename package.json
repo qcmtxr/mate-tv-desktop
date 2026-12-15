@@ -6,7 +6,7 @@
   "scripts": {
     "start": "electron .",
     "gen-icon": "node scripts/gen-icon.js",
-    "dist": "electron-builder --win portable"
+    "dist": "electron-builder"
   },
   "build": {
     "appId": "com.zzzai.matetvdesktop",
@@ -26,11 +26,8 @@
       "package.json"
     ],
     "win": {
-      "target": "portable",
+      "target": "dir",
       "icon": "build/icon.ico"
-    },
-    "portable": {
-      "artifactName": "MateTV-Desktop-${version}-portable.exe"
     }
   },
   "keywords": [

@@ -62,10 +62,10 @@ node node_modules/electron/install.js
 
 ```bash
 npm run dist
-# → dist/MateTV-Desktop-0.1.0-portable.exe （约 138 MB，免安装便携版）
+# → dist/win-unpacked/MateTV Desktop.exe （免安装目录版，整个目录约 384 MB；直接运行，约 1 秒启动）
 ```
 
-使用 electron-builder 的 `portable` 目标；`asar: true`，`koffi` 原生模块与 `scripts/` 通过 `asarUnpack` 外置。未配置代码签名证书时 EXE 为未签名，首次运行可能被 Windows SmartScreen 拦截。打包工具下载受阻时可用镜像：`$env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"`。
+使用 electron-builder 的 `dir` 目标，把 `dist/win-unpacked` 整个目录拷走即可运行，无需安装。若需要分发的单文件包，可在 `build.win.target` 中加入 `zip` 或 `nsis` 后重新构建（不建议默认用 `portable`：每次启动都会把约 384 MB 自解压到 `%TEMP%`，启动需十几秒）。`asar: true`，`koffi` 原生模块与 `scripts/` 通过 `asarUnpack` 外置。未配置代码签名证书时 EXE 为未签名，首次运行可能被 Windows SmartScreen 拦截。打包工具下载受阻时可用镜像：`$env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"`。
 
 > 修改图标资源后先执行 `npm run gen-icon`，重新生成 `assets/tray.ico`、`assets/tray.png`、`build/icon.ico`、`build/icon.png`。
 
