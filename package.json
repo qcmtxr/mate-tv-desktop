@@ -15,6 +15,7 @@
       "output": "dist"
     },
     "asar": true,
+    "artifactName": "MateTV-Desktop-${version}-${os}.${ext}",
     "asarUnpack": ["node_modules/koffi/**", "scripts/**"],
     "files": [
       "main.js",
@@ -26,8 +27,15 @@
       "package.json"
     ],
     "win": {
-      "target": "dir",
+      "target": ["dir", "zip", "nsis"],
       "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "artifactName": "MateTV-Desktop-${version}-setup.exe"
     }
   },
   "keywords": [

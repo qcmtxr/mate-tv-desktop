@@ -42,13 +42,21 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
-      - name: Build unpacked app
+      - name: Build packages
         run: npm run dist
 
-      - name: Upload unpacked app directory
+      - name: Upload zip package
         uses: actions/upload-artifact@v4
         with:
-          name: MateTV-Desktop-win-unpacked
-          path: dist/win-unpacked
+          name: MateTV-Desktop-win-zip
+          path: dist/MateTV-Desktop-*-win.zip
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload nsis installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: MateTV-Desktop-win-setup
+          path: dist/MateTV-Desktop-*-setup.exe
           if-no-files-found: error
           retention-days: 7
