@@ -197,3 +197,16 @@ appstore/close/add/folder 九枚为 `renderer/js/hmos-icons.js`（currentColor �
 - 舞台 `zoom` 修正：ghost 提到 body 层、占位符尺寸反缩放，避免 1920×1080@125% 下 fixed 坐标二次缩放
 - 菜单改为 90% 白底 + 弱模糊（小面积层仍保留清透偏好），亮壁纸上文字清晰；全局屏蔽 Chromium 原生右键菜单；桌面空白菜单含整理桌面 / 添加卡片 / 壁纸 / 新建拓展屏 / 设置 / 恢复卡片 / 原桌面
 - 回归自检：`env -u ELECTRON_RUN_AS_NODE SMOKE_TEST=1 SMOKE_ORGANIZE=1 electron .`（Windows 下用 `node_modules/electron/dist/electron.exe`），产出 `preview-organize.png`、`preview-organize-drag.png`、`preview-blankmenu.png`；日志校验 800ms 长按进整理、拖拽后 Dock 顺序变化、空白菜单出现，退出前自动还原测试前的布局配置
+
+## 音乐卡按 Service Widget 2×2 模板复核（2026-12-16）
+
+素材实测：`HarmonyOS Service Widget library.sketch` 2×2 模板 140×140 / 圆角 24 / 安全区 12（×1.7 ≈ 238 卡的 20）；示例 `2*2 card+image_*` 底部蒙版矩形 y=70、高 70（50%），`#000000` 0→60%；`2*2 card_grid 1` 单图位 80×80；`Button/image button/big40` 40×40 + 24×24 图标，`small32` 32×32 + 18×18 图标；字阶 18fp/Bold、14fp/Medium、12fp、10fp。
+
+据此调整音乐卡：
+- 底部 scrim：`height 50%` + `rgba(0,0,0,0) → rgba(0,0,0,.6)`（此前 62%/.45）；`body.wall-light` 下所有 `.home-square` 统一关闭暗角
+- 标题 `.music-head` 字重 600 → 700（18fp/Bold）
+- 主体尺寸：专辑封面/音符封面统一 112×112 圆角 20（占卡宽 47%，与封面态同尺寸避免切歌/播放态跳动）；已绑定应用图标 72 → 80（模板单图位 80/140）；主体垂直居中于「标题底 → 底部操作行顶」内容区（top 46.5%）
+- 切歌键取 small32：32×32 圆钮 + 18×18 图标；播放键维持 big40（40×40 + 24 图标）
+- 状态 pill 底色 `rgba(14,16,22,.42)` → `.6` + 顶部内高光，保证亮壁纸上 12fp 白字对比；会话 `canPlayPause=false` 时按钮 `disabled` 且命令层拦截；封面 data URL 加载失败回退应用图标/音符封面；按压 `:active` 缩放反馈
+- SMTC 缩略图在 PS 5.1 返回不可投影的 `__ComObject`：需反射调用 `WindowsRuntimeStreamExtensions.AsStreamForRead(IInputStream)` 读流（直接 `$stream.Size`/`GetInputStreamAt` 均失败，导致真实播放器封面一直为 null）；已在真实网易云音乐会话上取到 5.4KB JPEG 封面
+- `SMOKE_USERDATA=<dir>` 让自检使用独立 userData，不抢占单实例锁、不读写真实配置；`SMOKE_NO_MEDIA=1` 可屏蔽 SMTC 工作进程测试启动器态

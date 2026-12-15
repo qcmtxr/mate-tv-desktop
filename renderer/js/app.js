@@ -687,6 +687,7 @@ function mediaActive() {
 }
 function sendMediaCommand(cmd) {
   if (!media || !media.has) return;
+  if (cmd === 'toggle' && media.canPlayPause === false) return; // 会话不支持播放/暂停：不假装可切换
   window.desktop.mediaCommand(cmd);
   // 播放/暂停先乐观更新，不等下一轮 SMTC 轮询；随后到达的真实状态会覆盖纠正
   if (cmd === 'toggle' && (media.status === 'playing' || media.status === 'paused')) {
@@ -716,6 +717,13 @@ function renderMusicCard() {
       ico.alt = '';
       ico.dataset.src = artSrc;
       ico.src = artSrc;
+      // 专辑封面加载失败（损坏的 data URL 等）：丢弃该封面回到应用图标/音符封面，不显示破图
+      ico.addEventListener('error', () => {
+        if (media && media.thumb && ico.dataset.src === media.thumb) {
+          media = { ...media, thumb: '' };
+          renderMusicCard();
+        }
+      });
       mArt.appendChild(ico);
     }
   } else {
@@ -751,6 +759,7 @@ function renderMusicCard() {
   const playTitle = mode === 'pause' ? '暂停' : mode === 'play' ? '播放' : (musicApp ? `打开 ${musicApp.name}` : '打开 Windows 音乐库');
   playBtn.title = playTitle;
   playBtn.setAttribute('aria-label', playTitle);
+  playBtn.disabled = active && media.canPlayPause === false;
 
   const prevBtn = $('#music-prev'), nextBtn = $('#music-next');
   if (prevBtn) prevBtn.hidden = !(active && media.canPrev);

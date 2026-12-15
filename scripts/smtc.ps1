@@ -18,6 +18,11 @@ function Await($op, [Type]$type) {
 
 $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
 $null = [Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType = WindowsRuntime]
+# Thumbnail streams come back as opaque WinRT __ComObject (no PS projection): invoke AsStreamForRead via reflection
+# so the runtime COM QI handles the IInputStream cast (direct PS cast fails on __ComObject).
+$script:asStreamForRead = [System.IO.WindowsRuntimeStreamExtensions].GetMethods() | Where-Object {
+  $_.Name -eq 'AsStreamForRead' -and $_.GetParameters().Count -eq 1
+} | Select-Object -First 1
 
 # Console.In.ReadLineAsync blocks on redirected stdin in Windows PowerShell 5.1 (SyncTextReader),
 # which would stall the polling loop until the first command; pump stdin on a background thread instead.
@@ -94,13 +99,20 @@ function Select-Session {
 
 function Get-ThumbFromStream($stream) {
   if ($null -eq $stream) { return $null }
-  $size = [int64]$stream.Size
-  if ($size -le 0 -or $size -gt 4MB) { return $null }
   $net = $null; $ms = $null
   try {
-    $net = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($stream.GetInputStreamAt(0))
+    $net = $script:asStreamForRead.Invoke($null, @($stream))
+    if ($null -eq $net) { return $null }
     $ms = New-Object System.IO.MemoryStream
-    $net.CopyTo($ms)
+    $buf = New-Object byte[] 16384
+    $total = 0
+    while ($true) {
+      $n = $net.Read($buf, 0, $buf.Length)
+      if ($n -le 0) { break }
+      $ms.Write($buf, 0, $n)
+      $total += $n
+      if ($total -gt 4MB) { return $null }
+    }
     $bytes = $ms.ToArray()
     if ($bytes.Length -eq 0) { return $null }
     $mime = 'image/png'
@@ -126,6 +138,7 @@ function Get-Thumb($ref) {
   } catch { return $null }
   finally { if ($stream) { try { $stream.Dispose() } catch {} } }
 }
+# NOTE: for opaque __ComObject WinRT streams, $stream.Dispose() throws (caught above) and the RCW finalizer releases it.
 
 function Get-MediaState {
   $sel = Select-Session

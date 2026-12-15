@@ -21,8 +21,10 @@ const HWND_BOTTOM = 1;
 const SWP_NOACTIVATE = 0x0010, SWP_SHOWWINDOW = 0x0040, SWP_NOMOVE = 0x0001, SWP_NOSIZE = 0x0002;
 
 // ---------- 配置 ----------
-// 开发态与打包态共用同一 userData，壁纸/最近应用/图标缓存不丢
-app.setPath('userData', path.join(app.getPath('appData'), 'mate-tv-desktop'));
+// 开发态与打包态共用同一 userData，壁纸/最近应用/图标缓存不丢；
+// 自检可通过 SMOKE_USERDATA 指定独立目录：不打扰正在运行的真实实例，也不读写真实配置与图标缓存
+if (process.env.SMOKE_TEST && process.env.SMOKE_USERDATA) app.setPath('userData', process.env.SMOKE_USERDATA);
+else app.setPath('userData', path.join(app.getPath('appData'), 'mate-tv-desktop'));
 const configPath = path.join(app.getPath('userData'), 'config.json');
 function loadConfig() {
   try { return JSON.parse(fs.readFileSync(configPath, 'utf8')); } catch { return {}; }
@@ -929,7 +931,7 @@ if (!gotLock) {
     extractIcons(scanApps()).catch((e) => console.error('[icons] extract crashed:', e));
     // 首次采集延后：避免登录瞬间窗口绘制、图标缓存与 PowerShell 启动/Add-Type 编译同时抢 CPU
     setTimeout(() => computeQuick(), 4000);
-    if (!MEDIA_MOCK) setTimeout(() => smtc.start(), 5000); // 音乐卡 SMTC 媒体会话：再晚 1s，错开冷启动
+    if (!MEDIA_MOCK && !process.env.SMOKE_NO_MEDIA) setTimeout(() => smtc.start(), 5000); // 音乐卡 SMTC 媒体会话：再晚 1s，错开冷启动
     // 最小化到任务栏时没人看面板：跳过周期采集，避免后台白跑 PowerShell/netsh
     // 状态面板只在看得见时才有意义：聚焦 30s 一轮，失焦/最小化降为 3min 一轮；聚焦瞬间立即刷新
     const POLL_ACTIVE = 30000, POLL_IDLE = 3 * 60 * 1000;
@@ -1077,9 +1079,12 @@ if (!gotLock) {
           icoCover: !!ico && ico.classList.contains('is-cover'),
           icoSrc: ico ? ico.getAttribute('src').slice(0, 22) : '',
           playMode: q('#music-play').dataset.mode, playTitle: q('#music-play').title,
+          playDisabled: q('#music-play').disabled,
           prevHidden: q('#music-prev').hidden, nextHidden: q('#music-next').hidden,
-          prevBox: (() => { const r = q('#music-prev').getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y)].join(','); })(),
-          nextBox: (() => { const r = q('#music-next').getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y)].join(','); })(),
+          prevBox: (() => { const r = q('#music-prev').getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width)].join(','); })(),
+          nextBox: (() => { const r = q('#music-next').getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width)].join(','); })(),
+          artTop: getComputedStyle(q('#music-art')).top,
+          scrim: (() => { const c = getComputedStyle(q('#home-music'), '::after'); return c.height + ' ' + c.backgroundImage.replace(/\s+/g, ' ').slice(0, 120); })(),
           cover: !!q('#music-art .music-cover'),
           aria: q('#home-music').getAttribute('aria-label'),
         });
