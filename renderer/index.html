@@ -28,9 +28,9 @@
         <button class="status-btn" id="btn-control" title="控制中心">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2.2"/><circle cx="8" cy="16" r="2.2"/></svg>
         </button>
-        <!-- 消息：圆角气泡 + 三点，结构上闭合无任何外凸（官方字形的尾尖在 20px 下会读成"小凸起"），与状态栏其它线性图标一致 -->
+        <!-- 消息：官方 HarmonyOSIcons ic_public_comments_filled（华为原厂实心气泡 + 三点），与 applyIcons 注入同一图形 -->
         <button class="status-btn" id="btn-notif" title="通知中心" aria-label="通知中心">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="13.5" rx="4.5"/><circle cx="8.25" cy="11.25" r=".95" fill="currentColor" stroke="none"/><circle cx="12" cy="11.25" r=".95" fill="currentColor" stroke="none"/><circle cx="15.75" cy="11.25" r=".95" fill="currentColor" stroke="none"/></svg>
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M15 2C19.14 2 22.5 5.36 22.5 9.5C22.5 13.64 19.14 17 15 17L13.99 17L9.7 21.17C8.99 21.86 7.85 21.21 8.02 20.29L8.04 20.18L8.06 20.14C8.35 19.27 8.57 18.53 8.73 17.93L8.73 17.93L8.78 17.71L8.78 17.71L8.82 17.54C8.86 17.39 8.91 17.17 8.95 17L8.5 17C4.36 17 1 13.64 1 9.5C1 5.36 4.36 2 8.5 2L15 2ZM6.75 11C7.44 11 8 10.44 8 9.75C8 9.06 7.44 8.5 6.75 8.5C6.06 8.5 5.5 9.06 5.5 9.75C5.5 10.44 6.06 11 6.75 11ZM11.75 11C12.44 11 13 10.44 13 9.75C13 9.06 12.44 8.5 11.75 8.5C11.06 8.5 10.5 9.06 10.5 9.75C10.5 10.44 11.06 11 11.75 11ZM16.75 11C17.44 11 18 10.44 18 9.75C18 9.06 17.44 8.5 16.75 8.5C16.06 8.5 15.5 9.06 15.5 9.75C15.5 10.44 16.06 11 16.75 11Z"/></svg>
         </button>
         <button id="avatar" class="avatar" title="Windows 账户" aria-label="Windows 账户"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-4.2 3.4-6.3 7-6.3s6.2 2.1 7 6.3"/></svg></button>
       </div>
