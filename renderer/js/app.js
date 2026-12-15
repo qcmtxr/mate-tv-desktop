@@ -692,7 +692,20 @@ function buildHome() {
   }
 
   // ---- 音乐卡：真实音乐应用优先；未安装时打开 Windows 音乐库 ----
+  // 占位态对齐 Sketch 规范：已匹配 → 真实应用图标 48×48；未匹配 → 音符封面
   const musicApp = folderApps('music')[0] || null;
+  const mArt = $('#music-art');
+  if (musicApp) {
+    mArt.innerHTML = '';
+    const ico = document.createElement('img');
+    ico.className = 'music-app-ico';
+    ico.src = icons[musicApp.path] || '';
+    ico.alt = '';
+    mArt.appendChild(ico);
+  } else if (!mArt.querySelector('.music-cover')) {
+    mArt.innerHTML = '<span class="music-cover"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l10-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="16" r="3"/></svg></span>';
+  }
+  $('#music-tag').textContent = musicApp ? '已就绪' : '本地音乐';
   $('#music-name').textContent = musicApp ? musicApp.name : '音乐库';
   $('#music-sub').textContent = musicApp ? '点击打开音乐应用' : '浏览本地音乐';
   $('#music-play').title = musicApp ? `打开 ${musicApp.name}` : '打开 Windows 音乐库';

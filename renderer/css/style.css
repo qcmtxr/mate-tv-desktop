@@ -159,33 +159,35 @@ svg { display: block; }
 body.wall-light .home-wide-text { background: none; border: none; }
 .hw-title { font-size: var(--fp18); font-weight: 600; color: rgba(255, 255, 255, .96); text-shadow: 0 1px 4px rgba(0, 0, 0, .75), 0 2px 12px rgba(0, 0, 0, .55); }
 
-.hs-row { position: absolute; left: 14px; right: 12px; bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.hs-row { position: absolute; left: 20px; right: 20px; bottom: 20px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .hs-text { font-size: var(--fp14); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 1px 6px rgba(0, 0, 0, .6); }
 .hs-play {
-  flex: none; width: 34px; height: 34px; border-radius: 50%;
+  flex: none; width: 40px; height: 40px; border-radius: 50%;
   background: rgba(20, 20, 26, .6); border: none; color: #fff; cursor: pointer;
   display: flex; align-items: center; justify-content: center;
   transition: all .18s;
 }
-.hs-play svg { width: 15px; height: 15px; }
+.hs-play svg { width: 24px; height: 24px; }
 .hs-play:hover { background: rgba(60, 60, 68, .8); transform: scale(1.08); }
 .hs-play:focus-visible { outline: none; }
-/* 音乐卡：华为服务卡片式专辑封面、黑胶与底部播放键 */
+/* 音乐卡：对齐 Service Widget 2×2 模板 —— 安全区四边 20 / 状态标签 / 主体图标 / 底部操作
+   字色档位：主文案 100% / 副文案 80%，底部渐变 scrim 代替大面积 text-shadow（+image 模板惯例） */
+.home-music::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 62%; z-index: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0), rgba(0, 0, 0, .45));
+  pointer-events: none;
+}
+body.wall-light .home-music::after { content: none; }
 .music-head {
-  position: absolute; left: 18px; top: 18px; z-index: 1;
+  position: absolute; left: 20px; top: 20px; z-index: 1;
   font-size: var(--fp18); font-weight: 600; color: rgba(255, 255, 255, .96);
-  text-shadow: 0 1px 4px rgba(0, 0, 0, .75), 0 2px 12px rgba(0, 0, 0, .55);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .45);
 }
-.music-art { position: absolute; left: 50%; top: 52px; width: 92px; height: 92px; transform: translateX(-50%); }
-.music-disc {
-  position: absolute; left: 34px; top: 5px; width: 86px; height: 86px; border-radius: 50%;
-  background: repeating-radial-gradient(circle, #242630 0 2px, #3b3e49 3px 4px, #20222b 5px 7px);
-  box-shadow: 0 8px 18px rgba(0, 0, 0, .25);
+.music-tag {
+  position: absolute; right: 20px; top: 23px; z-index: 1;
+  font-size: var(--fp12); font-weight: 500; color: var(--accent); letter-spacing: .02em;
 }
-.music-disc::after {
-  content: ''; position: absolute; inset: 32px; border-radius: 50%;
-  background: #ed718b; box-shadow: inset 0 0 0 5px rgba(255, 255, 255, .22);
-}
+.music-art { position: absolute; left: 50%; top: 52%; transform: translate(-50%, -50%); z-index: 1; }
 .music-cover {
   position: relative; width: 92px; height: 92px; border-radius: 20px;
   display: flex; align-items: center; justify-content: center; color: #fff;
@@ -193,14 +195,17 @@ body.wall-light .home-wide-text { background: none; border: none; }
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .42), 0 10px 22px rgba(66, 48, 120, .28);
 }
 .music-cover svg { width: 42px; height: 42px; filter: drop-shadow(0 2px 4px rgba(0, 0, 0, .18)); }
+/* 已匹配音乐应用的占位态：真实应用图标 48×48（带图标列表规范） */
+.music-app-ico { display: block; width: 48px; height: 48px; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, .25)); }
 .music-row { z-index: 1; }
 .music-meta { min-width: 0; }
-.music-meta .hs-text { display: block; }
+.music-meta .hs-text { display: block; line-height: 1.36; }
 .music-sub {
-  margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: var(--fp12); color: rgba(255, 255, 255, .62);
+  margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--fp12); font-weight: 400; line-height: 1.34; color: rgba(255, 255, 255, .8);
 }
 body.wall-light .music-head { color: var(--ink); text-shadow: none; }
+body.wall-light .music-tag { color: var(--accent); }
 body.wall-light .music-sub { color: var(--ink-2); }
 /* 大文件夹：灰玻璃 + 官方内部网格（gap = 单元×10.7%） */
 .home-folder {
