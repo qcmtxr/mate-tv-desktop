@@ -218,9 +218,9 @@ function showBlankMenu(x, y) {
       fn: () => organizing ? exitOrganize() : enterOrganize() },
     { sep: true },
     { label: '添加卡片 / 应用', ico: 'add', fn: () => openDrawer(currentExt() ? 'page' : 'folder') },
-    { label: '自定义常驻 Dock', ico: 'appstore', fn: () => openDrawer('dock') },
+    { label: '自定义常驻 Dock', ico: 'view_grid', fn: () => openDrawer('dock') },
     { label: '更换壁纸…', ico: 'folder', fn: () => window.desktop.pickWallpaper() },
-    { label: '新建拓展屏', ico: 'appstore', fn: () => addExtPage() },
+    { label: '新建拓展屏', ico: 'view_grid', fn: () => addExtPage() },
     { label: '桌面设置', ico: 'settings', fn: () => openSettings() },
   ];
   if (removedCards.length) items.push({ sep: true }, { label: '恢复已删卡片', ico: 'refresh', fn: restoreAllCards });
@@ -848,7 +848,7 @@ function buildHome() {
     { sep: true },
     { label: '不再显示', ico: 'delete', danger: true, fn: () => dropRecent(recents[0]) },
   ])));
-  else { const d = document.createElement('div'); d.className = 'tile'; d.innerHTML = icon('appstore'); hi.appendChild(d); }
+  else { const d = document.createElement('div'); d.className = 'tile'; d.innerHTML = icon('view_grid'); hi.appendChild(d); }
   const hl = $('#hs-list');
   hl.innerHTML = '';
   for (const app of recents.slice(1, 3)) hl.appendChild(miniIconButton(app, app.name, (e) => {
@@ -1029,7 +1029,7 @@ function showDockMenu(e, app, zone) {
       toast(`已从历史移除「${app.name}」`);
     } });
   } else {
-    items.push({ label: '浏览全部应用', ico: 'appstore', fn: () => openDrawer(false) });
+    items.push({ label: '浏览全部应用', ico: 'view_grid', fn: () => openDrawer(false) });
   }
   showMenu(e.clientX, e.clientY, items);
 }
@@ -1040,7 +1040,7 @@ function buildDock() {
   const all = document.createElement('button');
   all.className = 'dock-item';
   all.dataset.name = '全部应用';
-  all.innerHTML = icon('appstore');
+  all.innerHTML = icon('view_grid');
   all.addEventListener('click', () => openDrawer(false));
   freq.appendChild(all);
 
@@ -1692,7 +1692,7 @@ $$('.card, [data-home]').forEach(card => {
       const m = currentMusicApp();
       items.push(
         { label: m ? `打开 ${m.name}` : '打开 Windows 音乐库', ico: 'play', fn: openMusicHome },
-        { label: '更换音乐应用…', ico: 'appstore', fn: () => openDrawer('music') },
+        { label: '更换音乐应用…', ico: 'view_grid', fn: () => openDrawer('music') },
       );
       if (musicApps && musicApps.length) items.push({ label: '恢复自动匹配', ico: 'refresh', fn: clearMusicApp });
       items.push({ sep: true });

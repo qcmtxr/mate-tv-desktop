@@ -20,6 +20,7 @@ const WANT = {
   comments_filled: 'ic_public_comments_filled', // 官方「消息」气泡实心款（状态栏通知中心按钮）
   play: 'ic_public_play',
   appstore: 'ic_public_appstore',
+  view_grid: 'ic_public_view_grid', // 官方「全部应用」宫格字形（2×2 圆角方块）
   close: 'ic_public_close',
   add: 'ic_public_add',
   folder: 'ic_public_folder',
