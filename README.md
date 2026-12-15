@@ -56,7 +56,7 @@ node node_modules/electron/install.js
 - PageUp / PageDown 翻页；Enter、Space 长按、ContextMenu 键等价于遥控器确认键 / 菜单键
 - 托盘菜单：显示桌面、选择壁纸（图片/视频）、退出；`Ctrl+Alt+M` 唤出，`Ctrl+Alt+H` 最小化
 
-配置与图标缓存位于 `%APPDATA%/mate-tv-desktop/`（`config.json`、`icon-cache-v2/`），不随仓库分发。
+配置与图标缓存位于 `%APPDATA%/mate-tv-desktop/`（`config.json`、`icon-cache-v<算法版本>/`，当前 v3；目录名与缓存文件名的 hash 都含提取算法版本，改图标链路时整体失效重建），不随仓库分发。
 
 ## 打包
 

@@ -230,7 +230,7 @@ ipcMain.handle('get-icons', () => iconMap);
 // ---------- 应用图标：koffi 直调 Win32，全程零子进程 ----------
 // PrivateExtractIconsW 直接取 256px jumbo 帧（拿不到退 48/32px），.lnk 目标用内置解析器解出；
 // 解不出的再经 SHGetFileInfoW 让 shell 解析关联图标（.chm/.url/IDList→imageres 等），最后 shell 直取小尺寸兑底。
-// HICON→GetDIBits→RGBA→PNG（zlib 手写编码）。缓存沿用 icon-cache-v2 目录与 md5 文件名，旧缓存可直接命中。
+// HICON→GetDIBits→RGBA→PNG（zlib 手写编码）。缓存目录 icon-cache-v<算法版本>，文件名 md5(版本|路径)，改算法升版本即整体失效。
 let iconMap = {}; // 供渲染层在错过 icons-ready 广播时主动拉取（如启动极快或窗口重载）
 
 const gdi32 = koffi.load('gdi32.dll');
@@ -473,11 +473,15 @@ function shellIconPng(p, small) { // shell 直取系统尺寸图标（32/16px）
   } catch { return null; }
 }
 
+// 冒烟截图落盘目录：源码运行写仓库根（便于文档引用）；打包(asar)运行 __dirname 只读，改写 userData
+const smokeShotPath = (name) => path.join(__dirname.includes('app.asar') ? app.getPath('userData') : __dirname, name);
 async function extractIcons(apps) {
   const crypto = require('crypto');
-  const outDir = path.join(app.getPath('userData'), 'icon-cache-v2');
+  // 提取算法版本：改图标链路（lnkInfo/关联解析/尺寸策略等）时 +1，目录与 hash 同时变化，旧缓存整体失效
+  const ICON_CACHE_VER = 3;
+  const outDir = path.join(app.getPath('userData'), `icon-cache-v${ICON_CACHE_VER}`);
   fs.mkdirSync(outDir, { recursive: true });
-  const idOf = (p) => crypto.createHash('md5').update(p).digest('hex').slice(0, 12);
+  const idOf = (p) => crypto.createHash('md5').update(`${ICON_CACHE_VER}|${p}`).digest('hex').slice(0, 12);
   const missFile = path.join(outDir, 'missing.json');
   const readMissing = () => {
     try { return new Set(JSON.parse(fs.readFileSync(missFile, 'utf8'))); } catch { return new Set(); }
@@ -506,7 +510,7 @@ async function extractIcons(apps) {
     if (process.env.SMOKE_ICONS) setTimeout(async () => {
       try {
         const img = await win.webContents.capturePage();
-        fs.writeFileSync(path.join(__dirname, 'preview-icons.png'), img.toPNG());
+        fs.writeFileSync(smokeShotPath('preview-icons.png'), img.toPNG());
       } catch (e) { console.error('[smoke] icon capture failed', e); }
       console.log('[smoke] icons done');
       app.quit();
@@ -832,7 +836,7 @@ if (!gotLock) {
       // 常驻 Dock 选择器回归：长按 Dock 图标 → 菜单「自定义常驻 Dock」→ 多选加入/移出，配置自动还原
       const before = JSON.stringify({ dockApps: config.dockApps ?? null, folderApps: config.folderApps ?? null, videoApps: config.videoApps ?? null });
       const js = (c) => win.webContents.executeJavaScript(c);
-      const cap = async (name) => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(path.join(__dirname, name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); } };
+      const cap = async (name) => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); } };
       const state = async (tag) => console.log(`[smoke] ${tag}`, await js(
         "JSON.stringify({drawer:!document.querySelector('#drawer').hidden,title:document.querySelector('#drawer-title').textContent,picked:[...document.querySelectorAll('#drawer-grid .drawer-app.is-dock')].map(e=>e.dataset.name),dock:[...document.querySelectorAll('#dock-freq .dock-item[data-path]')].map(e=>e.dataset.name)})"
       ));
@@ -861,13 +865,13 @@ if (!gotLock) {
       }, 10400);
     } else if (process.env.SMOKE_TEST && process.env.SMOKE_CONTROL) {
       setTimeout(() => { win.webContents.executeJavaScript("document.querySelector('#btn-control').click(); true").catch(() => {}); }, 8000);
-      setTimeout(async () => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(path.join(__dirname, 'preview-control.png'), img.toPNG()); } catch (e) {} console.log('[smoke] control done'); app.quit(); }, 10000);
+      setTimeout(async () => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath('preview-control.png'), img.toPNG()); } catch (e) {} console.log('[smoke] control done'); app.quit(); }, 10000);
     } else if (process.env.SMOKE_TEST && process.env.SMOKE_ORGANIZE) {
       // 回归自检：800ms 长按 → 整理模式 / 菜单，拖拽排序，桌面空白右键菜单
       const before = JSON.stringify({ dockApps: config.dockApps ?? null, folderApps: config.folderApps ?? null, videoApps: config.videoApps ?? null });
       const js = (c) => win.webContents.executeJavaScript(c);
       const cap = async (name) => {
-        try { const img = await win.webContents.capturePage(); fs.writeFileSync(path.join(__dirname, name), img.toPNG()); }
+        try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath(name), img.toPNG()); }
         catch (e) { console.error('[smoke] capture failed', e); }
       };
       const state = async (tag) => console.log(`[smoke] ${tag}`, await js(
@@ -912,7 +916,7 @@ if (!gotLock) {
         win.webContents.sendInputEvent({ type: 'mouseMove', x: x2, y });
         win.webContents.sendInputEvent({ type: 'mouseUp', x: x2, y, button: 'left', clickCount: 1 });
       };
-      setTimeout(async () => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(path.join(__dirname, 'preview-home.png'), img.toPNG()); } catch (e) {} }, 8000);
+      setTimeout(async () => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath('preview-home.png'), img.toPNG()); } catch (e) {} }, 8000);
       setTimeout(() => drag(0.5, 0.2, 0.78), 11000); // 左滑 → 下一页
       setTimeout(() => drag(0.2, 0.5, 0.78), 12000); // 右滑 → 回首页
       setTimeout(() => win.focus(), 13000); // 真实激活路径
@@ -928,7 +932,7 @@ if (!gotLock) {
       setTimeout(async () => {
         try {
           const img = await win.webContents.capturePage();
-          fs.writeFileSync(path.join(__dirname, 'preview-drawer.png'), img.toPNG());
+          fs.writeFileSync(smokeShotPath('preview-drawer.png'), img.toPNG());
         } catch (e) { console.error(e); }
       }, 19000); // 抽屉开着的状态
       setTimeout(async () => {
@@ -945,14 +949,14 @@ if (!gotLock) {
       setTimeout(async () => {
         try {
           const img = await win.webContents.capturePage();
-          fs.writeFileSync(path.join(__dirname, 'preview-control.png'), img.toPNG());
+          fs.writeFileSync(smokeShotPath('preview-control.png'), img.toPNG());
         } catch (e) { console.error(e); }
       }, 22000);
       setTimeout(() => { win.webContents.executeJavaScript("document.querySelector('#cc-app-settings').click(); true").catch(() => {}); }, 22300);
       setTimeout(async () => {
         try {
           const img = await win.webContents.capturePage();
-          fs.writeFileSync(path.join(__dirname, 'preview-settings.png'), img.toPNG());
+          fs.writeFileSync(smokeShotPath('preview-settings.png'), img.toPNG());
         } catch (e) { console.error(e); }
       }, 23000);
       setTimeout(async () => {
@@ -976,14 +980,14 @@ if (!gotLock) {
       setTimeout(async () => {
         try {
           const img = await win.webContents.capturePage();
-          fs.writeFileSync(path.join(__dirname, 'preview-ext.png'), img.toPNG());
+          fs.writeFileSync(smokeShotPath('preview-ext.png'), img.toPNG());
         } catch (e) { console.error(e); }
       }, 25000);
       setTimeout(() => { config.pages = JSON.parse(pagesBefore); saveConfig(config); }, 25500);
       setTimeout(async () => {
         try {
           const img = await win.webContents.capturePage();
-          fs.writeFileSync(path.join(__dirname, 'preview.png'), img.toPNG());
+          fs.writeFileSync(smokeShotPath('preview.png'), img.toPNG());
           console.log('[smoke] previews saved');
         } catch (e) { console.error('[smoke] capture failed', e); }
         console.log('[smoke] done');
