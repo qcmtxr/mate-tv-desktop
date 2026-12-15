@@ -6,6 +6,8 @@ import { moveFocus, markOpener, openPanelFocus, closePanelFocus, anyPanelOpen, s
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const icon = (n) => HMOS_ICONS[n] || '';
+// 状态栏消息按钮：无尾圆角气泡（官方 message 符号的尾尖在 20px 下像一处小凸起，按钮改用干净的线性气泡；通知面板标题仍保留官方符号）
+const NOTIF_BUBBLE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="13.5" rx="4.5"/><circle cx="8.25" cy="11.25" r=".95" fill="currentColor" stroke="none"/><circle cx="12" cy="11.25" r=".95" fill="currentColor" stroke="none"/><circle cx="15.75" cy="11.25" r=".95" fill="currentColor" stroke="none"/></svg>';
 
 // 官方图标注入（HarmonyOSIcons.sketch 提取）
 function applyIcons() {
@@ -15,7 +17,7 @@ function applyIcons() {
   const ctl = $('#btn-control');
   if (ctl) ctl.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2.2"/><circle cx="8" cy="16" r="2.2"/></svg>';
   const nf = $('#btn-notif');
-  if (nf) nf.innerHTML = icon('message') + '<span id="notif-badge" class="badge" hidden></span>';
+  if (nf) nf.innerHTML = NOTIF_BUBBLE_SVG + '<span id="notif-badge" class="badge" hidden></span>';
   set('#hs-play', 'play');
   set('#drawer-close', 'close');
   set('#settings-close', 'close');
