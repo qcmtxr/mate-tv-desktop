@@ -63,8 +63,8 @@ node node_modules/electron/install.js
 ```bash
 npm run dist
 # → dist/win-unpacked/MateTV Desktop.exe （免安装目录版，整个目录约 384 MB；直接运行，约 1 秒启动）
-# → dist/MateTV-Desktop-0.1.0-win.zip （同内容的压缩包，约 119 MB；解压一次后运行，约 1 秒启动）
-# → dist/MateTV-Desktop-0.1.0-setup.exe （NSIS 安装版，约 119 MB；安装一次，从开始菜单 / 桌面启动）
+# → dist/MateTV-Desktop-0.1.1-win.zip （同内容的压缩包，约 163 MB；解压一次后运行，约 1 秒启动）
+# → dist/MateTV-Desktop-0.1.1-setup.exe （NSIS 安装版，约 131 MB；安装一次，从开始菜单 / 桌面启动）
 ```
 
 `dir` 目标输出免安装目录，`zip` 与 `nsis` 是给分发的单文件：zip 解压一次即可运行，安装版装一次即可，两者都不会像已移除的 `portable` 那样每次启动都把约 384 MB 自解压到 `%TEMP%`（那会让启动慢十几秒）。`asar: true`，`koffi` 原生模块与 `scripts/` 通过 `asarUnpack` 外置。未配置代码签名证书时 EXE 为未签名，首次运行可能被 Windows SmartScreen 拦截。打包工具下载受阻时可用镜像：`$env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"`。

@@ -1,6 +1,6 @@
 {
   "name": "mate-tv-desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MateTV 风格的 Windows 桌面美化程序（壁纸层嵌入 + 卡片式 Launcher）",
   "main": "main.js",
   "scripts": {
@@ -16,7 +16,10 @@
     },
     "asar": true,
     "artifactName": "MateTV-Desktop-${version}-${os}.${ext}",
-    "asarUnpack": ["node_modules/koffi/**", "scripts/**"],
+    "asarUnpack": [
+      "node_modules/koffi/**",
+      "scripts/**"
+    ],
     "files": [
       "main.js",
       "preload.js",
@@ -27,7 +30,11 @@
       "package.json"
     ],
     "win": {
-      "target": ["dir", "zip", "nsis"],
+      "target": [
+        "dir",
+        "zip",
+        "nsis"
+      ],
       "icon": "build/icon.ico"
     },
     "nsis": {
@@ -50,7 +57,9 @@
   "author": "MateTV Desktop contributors",
   "license": "MIT",
   "type": "commonjs",
-  "engines": { "node": ">=18" },
+  "engines": {
+    "node": ">=18"
+  },
   "devDependencies": {
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0"
