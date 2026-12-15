@@ -698,15 +698,20 @@ const MEDIA_MOCK = (process.env.SMOKE_TEST && process.env.SMOKE_MEDIA) ? (() => 
     const o = (y * 24 + x) * 4;
     px[o] = 90 + x * 6; px[o + 1] = 70 + y * 4; px[o + 2] = 190; px[o + 3] = 255;
   }
-  return {
+  const noThumb = !!process.env.SMOKE_MEDIA_NO_THUMB; // 模拟无封面、无歌手的通用播放器（如浏览器视频）
+  return noThumb ? {
+    has: true, status: 'playing', title: '示例视频标题', artist: '', album: '',
+    app: 'chrome.exe', canNext: true, canPrev: true, canPlayPause: true, thumb: '',
+  } : {
     has: true, status: 'playing', title: '测试歌曲·起风了', artist: '测试歌手', album: '测试专辑',
     app: 'MockPlayer', canNext: true, canPrev: true, canPlayPause: true,
     thumb: 'data:image/png;base64,' + pngEncode(24, 24, px).toString('base64'),
   };
 })() : null;
+let mediaMockIgnoreOnce = false;
 const mediaState = { has: false };
 const smtc = (() => {
-  let proc = null, buf = '', stopped = false, restartTimer = null;
+  let proc = null, buf = '', stopped = false, restartTimer = null, apiUnsupported = false;
   const send = (s) => {
     if (win && !win.isDestroyed() && !win.webContents.isDestroyed() && !win.webContents.isLoading()) win.webContents.send('media-state', s);
   };
@@ -717,7 +722,7 @@ const smtc = (() => {
     if (had) send(mediaState);
   };
   const start = () => {
-    if (proc || stopped) return;
+    if (proc || stopped || apiUnsupported) return;
     let p;
     try {
       p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'scripts', 'smtc.ps1').replace('app.asar', 'app.asar.unpacked')], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -734,6 +739,10 @@ const smtc = (() => {
         if (!line || line[0] !== '{') continue;
         let s;
         try { s = JSON.parse(line); } catch { continue; }
+        if (s && s.unsupported) { // Windows 10 <1809 等无 SMTC API：不再重启工作进程，卡片保持启动器态
+          apiUnsupported = true;
+          console.log('[smtc] Windows SMTC API unavailable; music card stays in launcher state');
+        }
         Object.keys(mediaState).forEach((k) => delete mediaState[k]);
         Object.assign(mediaState, s && typeof s === 'object' ? s : { has: false });
         if (process.env.SMOKE_TEST) console.log('[smtc] state', mediaState.has, mediaState.status || '-', mediaState.title || '-');
@@ -750,7 +759,7 @@ const smtc = (() => {
       if (!exited) { exited = true; if (errTail.trim() && !stopped) console.error('[smtc] worker stderr:', errTail.trim()); }
       proc = null; buf = '';
       reset();
-      if (!stopped) restartTimer = setTimeout(start, 4000); // 子进程异常退出：延迟重启
+      if (!stopped && !apiUnsupported) restartTimer = setTimeout(start, 4000); // 子进程异常退出：延迟重启
     };
     p.on('exit', drop);
     p.on('error', (e) => { errTail += ' spawn-error: ' + e.message; drop(); });
@@ -772,6 +781,10 @@ const smtc = (() => {
 ipcMain.handle('get-media-state', () => MEDIA_MOCK || smtc.state());
 ipcMain.handle('media-command', (_e, cmd) => {
   if (!MEDIA_MOCK) return smtc.command(cmd);
+  if (cmd === 'toggle' && process.env.SMOKE_MEDIA_IGNORE_ONCE && !mediaMockIgnoreOnce) {
+    mediaMockIgnoreOnce = true; // 模拟忽略命令、不刷新状态的播放器：验证乐观更新会被回执校验纠正
+    return true;
+  }
   if (cmd === 'toggle') MEDIA_MOCK.status = MEDIA_MOCK.status === 'playing' ? 'paused' : 'playing';
   else if (cmd === 'play') MEDIA_MOCK.status = 'playing';
   else if (cmd === 'pause') MEDIA_MOCK.status = 'paused';
@@ -1095,10 +1108,17 @@ if (!gotLock) {
       })()`));
       setTimeout(async () => {
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const ignoreOnce = !!process.env.SMOKE_MEDIA_IGNORE_ONCE;
         await state('playing'); await capCard('preview-music-media-playing.png');
         console.log('[smoke] action pause', await js("(() => { document.querySelector('#music-play').click(); return 'clicked'; })()"));
-        await wait(450);
-        await state('paused'); await capCard('preview-music-media-paused.png');
+        await wait(350);
+        await state('toggle-optimistic'); // 乐观更新：应显示「已暂停」
+        if (ignoreOnce) {
+          await wait(1600);
+          await state('toggle-reconciled'); // 播放器未响应：超时后用主进程真实状态纠正回「播放中」
+          console.log('[smoke] media done'); app.quit(); return;
+        }
+        await capCard('preview-music-media-paused.png');
         console.log('[smoke] action next', await js("(() => { document.querySelector('#music-next').click(); return 'clicked'; })()"));
         await wait(450);
         await state('next'); await capCard('preview-music-media-next.png');

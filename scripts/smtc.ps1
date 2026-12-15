@@ -16,8 +16,17 @@ function Await($op, [Type]$type) {
   return $task.Result
 }
 
-$null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
-$null = [Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType = WindowsRuntime]
+# Windows 10 1809+ exposes the SMTC session manager; older builds fail here and stay on the launcher card.
+$script:apiOk = $true
+try {
+  $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
+  $null = [Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType = WindowsRuntime]
+} catch { $script:apiOk = $false }
+if (-not $script:apiOk) {
+  [Console]::Out.WriteLine('{"has":false,"unsupported":true}')
+  [Console]::Out.Flush()
+  exit 0
+}
 # Thumbnail streams come back as opaque WinRT __ComObject (no PS projection): invoke AsStreamForRead via reflection
 # so the runtime COM QI handles the IInputStream cast (direct PS cast fails on __ComObject).
 $script:asStreamForRead = [System.IO.WindowsRuntimeStreamExtensions].GetMethods() | Where-Object {
@@ -125,7 +134,7 @@ function Get-ThumbFromStream($stream) {
     if ($bytes.Length -eq 0) { return $null }
     $mime = 'image/png'
     if ($bytes.Length -gt 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xD8) { $mime = 'image/jpeg' }
-    elseif ($bytes.Length -gt 8 -and $bytes[4] -eq 0x66 -and $bytes[5] -eq 0x74 -and $bytes[6] -eq 0x79 -and $bytes[7] -eq 0x70) { $mime = 'image/webp' }
+    elseif ($bytes.Length -gt 2 -and $bytes[0] -eq 0x42 -and $bytes[1] -eq 0x4D) { $mime = 'image/bmp' }
     elseif ($bytes.Length -gt 3 -and $bytes[0] -eq 0x47 -and $bytes[1] -eq 0x49 -and $bytes[2] -eq 0x46) { $mime = 'image/gif' }
     return "data:$mime;base64,$([Convert]::ToBase64String($bytes))"
   } catch {
@@ -180,6 +189,13 @@ function Get-MediaState {
   }
   $appId = ''
   try { $appId = [string]$s.SourceAppUserModelId } catch {}
+  $canNext = $false; $canPrev = $false; $canPlayPause = $false
+  try {
+    $c = $info.Controls
+    $canNext = [bool]$c.IsNextEnabled
+    $canPrev = [bool]$c.IsPreviousEnabled
+    $canPlayPause = [bool]$c.IsPlayPauseToggleEnabled
+  } catch {}
 
   $state = [pscustomobject]@{
     has     = $true
@@ -188,9 +204,9 @@ function Get-MediaState {
     artist  = $artist
     album   = $album
     app     = $appId
-    canNext = [bool]$info.Controls.IsNextEnabled
-    canPrev = [bool]$info.Controls.IsPreviousEnabled
-    canPlayPause = [bool]$info.Controls.IsPlayPauseToggleEnabled
+    canNext = $canNext
+    canPrev = $canPrev
+    canPlayPause = $canPlayPause
     thumb   = $thumb
   }
   try { return (ConvertTo-Json -InputObject $state -Compress -Depth 3) } catch { return '{"has":false}' }
@@ -199,10 +215,17 @@ function Get-MediaState {
 function Invoke-Action([string]$cmd) {
   $sel = Select-Session
   if ($null -eq $sel) { return }
-  $s = $sel.session; $c = $sel.info.Controls
+  $s = $sel.session; $info = $sel.info
+  $c = $null
+  try { $c = $info.Controls } catch { return }
+  if ($null -eq $c) { return }
   try {
     switch ($cmd) {
-      'toggle' { if ($c.IsPlayPauseToggleEnabled) { $null = $s.TryTogglePlayPauseAsync() } }
+      'toggle' {
+        if ($c.IsPlayPauseToggleEnabled) { $null = $s.TryTogglePlayPauseAsync() }
+        elseif ([int]$info.PlaybackStatus -eq 4) { if ($c.IsPauseEnabled) { $null = $s.TryPauseAsync() } }
+        elseif ($c.IsPlayEnabled) { $null = $s.TryPlayAsync() }
+      }
       'play'   { if ($c.IsPlayEnabled) { $null = $s.TryPlayAsync() } }
       'pause'  { if ($c.IsPauseEnabled) { $null = $s.TryPauseAsync() } }
       'next'   { if ($c.IsNextEnabled) { $null = $s.TrySkipNextAsync() } }
@@ -224,7 +247,8 @@ while (-not $script:eof) {
     if ($cmd) { Invoke-Action $cmd; $handled = $true }
   }
   if ($script:eof) { break }
-  $json = Get-MediaState
+  $json = '{"has":false}'
+  try { $json = Get-MediaState } catch { $json = '{"has":false}' } # one bad session must not kill the worker
   if ($json -ne $script:lastJson) {
     $script:lastJson = $json
     [Console]::Out.WriteLine($json)

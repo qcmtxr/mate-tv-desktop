@@ -212,3 +212,10 @@ appstore/close/add/folder 九枚为 `renderer/js/hmos-icons.js`（currentColor �
 - `SMOKE_USERDATA=<dir>` 让自检使用独立 userData，不抢占单实例锁、不读写真实配置；`SMOKE_NO_MEDIA=1` 可屏蔽 SMTC 工作进程测试启动器态；`SMOKE_SMTC_READONLY=1` 只读观察真实会话，不向播放器发送切歌/暂停命令
 - 浅色壁纸（`body.wall-light`）实测：音乐卡与最近使用卡 `::after` 均为 `content: none`，文字切 ink、状态 pill 仍深底白字、切歌/播放圆钮切浅壁纸半透明底；会话选择优先“当前会话且正在播放”，其次任意播放中会话，再回退暂停/切换中
 - 遥控器焦点：`.hs-play.tv-focus` 与鼠标 hover 同样式（放大 + 深底），不显示蓝色焦点环
+- 通用播放器兼容（不绑定特定品牌）：
+  - 自动匹配词表扩至桌面/商店/本地播放器（网易云、QQ/酷狗/酷我/咪咕/汽水/千千/喜马拉雅、Spotify、Apple Music、iTunes、YouTube Music、Tidal、Amazon Music、Deezer、SoundCloud、MusicBee、foobar2000、AIMP、Winamp、Clementine、Strawberry、VLC、Media Player、Groove、Zune、通用 Music），匹配仍为名称子串、最长 4 个候选取首个
+  - 播放态无封面一律显示中性音符封面（不再拿已绑定的无关音乐应用图标）；无歌名/无歌手时显示「正在播放」
+  - 乐观切换回执校验：点击播放/暂停后 1.3s 内未收到真实状态推送，则读取主进程最新媒体状态回滚图标，兼容接受命令却不刷新/不支持切换的播放器；`SMOKE_MEDIA_IGNORE_ONCE=1` 可模拟忽略命令回归（先「已暂停」再回「播放中」）
+  - 命令回退：`IsPlayPauseToggleEnabled=false` 时按当前状态调用 `TryPauseAsync/TryPlayAsync`；控制位读取与每轮轮询均有 try/catch，单个异常会话不会杀死工作进程
+  - Win10 <1809 无 `Windows.Media.Control` 时脚本输出 `{"has":false,"unsupported":true}` 后退出，主进程不再循环重启，卡片保持启动器态；封面识别补 BMP
+  - `SMOKE_MEDIA_NO_THUMB=1` 用 `chrome.exe` 假会话（无封面/无歌手）验证中性封面与通用文案

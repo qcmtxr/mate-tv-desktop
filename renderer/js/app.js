@@ -520,6 +520,8 @@ let folderList = null;       // null = 自动（历史+Dock+全部）
 let videoOrder = null;       // null = 自动匹配影视应用；数组 = 整理模式保存的顺序
 let musicApps = null;        // null = 自动匹配音乐应用；数组 = 用户指定（取第一个仍已安装的）
 let media = { has: false };  // SMTC 当前媒体会话（主进程推送；has:false = 无播放态）
+let mediaEpoch = 0;          // 媒体状态版本号：用于校验乐观切换是否收到真实回执
+let toggleTimer = 0;
 function materializeVideoOrder() {
   if (!videoOrder) videoOrder = folderApps('video').map(a => a.path);
 }
@@ -692,7 +694,19 @@ function sendMediaCommand(cmd) {
   // 播放/暂停先乐观更新，不等下一轮 SMTC 轮询；随后到达的真实状态会覆盖纠正
   if (cmd === 'toggle' && (media.status === 'playing' || media.status === 'paused')) {
     media = { ...media, status: media.status === 'playing' ? 'paused' : 'playing' };
+    const epoch = ++mediaEpoch;
     renderMusicCard();
+    clearTimeout(toggleTimer);
+    // 通用播放器兼容：部分软件接受命令但不刷新 SMTC / 不支持切换，超时用主进程最新真实状态回滚，避免图标卡在乐观态
+    toggleTimer = setTimeout(async () => {
+      if (epoch !== mediaEpoch) return;
+      try {
+        const s = await window.desktop.getMediaState();
+        if (epoch !== mediaEpoch || !s) return;
+        media = s.has ? s : { has: false };
+        renderMusicCard();
+      } catch { /* 忽略：下一轮状态推送会纠正 */ }
+    }, 1300);
   }
 }
 // 音乐卡唯一渲染入口：launcher 态（打开应用/音乐库）与 SMTC 播放态共用同一批节点，只做增量更新
@@ -700,10 +714,12 @@ function renderMusicCard() {
   const musicApp = currentMusicApp();
   const active = mediaActive();
   const mArt = $('#music-art');
-  // 主体：播放态有封面 → 92px 封面；否则已绑定/匹配到应用 → 72px 图标；再否则音符封面
+  // 主体：播放态有封面 → 112 封面；播放态无封面 → 中性音符封面（不借用可能无关的已绑定应用图标）；
+  // 启动器态 → 已绑定/匹配到应用则 80 图标，否则音符封面
   let artSrc = '', isCover = false;
-  if (active && media.thumb) { artSrc = media.thumb; isCover = true; }
-  else if (musicApp) artSrc = icons[musicApp.path] || '';
+  if (active) {
+    if (media.thumb) { artSrc = media.thumb; isCover = true; }
+  } else if (musicApp) artSrc = icons[musicApp.path] || '';
   const curIco = mArt.querySelector('img.music-app-ico');
   if (artSrc) {
     mArt.querySelector('.music-cover')?.remove();
@@ -743,9 +759,9 @@ function renderMusicCard() {
     tag.title = musicApp ? '' : '未匹配到音乐应用，将打开 Windows 音乐库';
   }
 
-  const name = active ? (media.title || (musicApp ? musicApp.name : '正在播放')) : (musicApp ? musicApp.name : '音乐库');
+  const name = active ? (media.title || '正在播放') : (musicApp ? musicApp.name : '音乐库');
   const sub = active
-    ? ([media.artist, media.album].filter(Boolean).join(' · ') || (musicApp ? musicApp.name : '点击打开音乐应用'))
+    ? ([media.artist, media.album].filter(Boolean).join(' · ') || '正在播放')
     : (musicApp ? '点击打开音乐应用' : '浏览本地音乐');
   $('#music-name').textContent = name;
   $('#music-sub').textContent = sub;
@@ -909,7 +925,12 @@ $('#music-play').addEventListener('click', (e) => {
 $('#music-prev').addEventListener('click', (e) => { e.stopPropagation(); sendMediaCommand('prev'); });
 $('#music-next').addEventListener('click', (e) => { e.stopPropagation(); sendMediaCommand('next'); });
 // SMTC 状态由主进程推送：播放态切换成歌曲信息 + 封面 + 播放/暂停/切歌，空态回落到 launcher 态
-window.desktop.onMediaState((s) => { media = (s && s.has) ? s : { has: false }; renderMusicCard(); });
+window.desktop.onMediaState((s) => {
+  mediaEpoch++;
+  clearTimeout(toggleTimer);
+  media = (s && s.has) ? s : { has: false };
+  renderMusicCard();
+});
 window.desktop.getMediaState().then((s) => { if (s && s.has && !media.has) { media = s; renderMusicCard(); } }).catch(() => {});
 window.desktop.getDeviceInfo().then(info => {
   if (info?.username) {
@@ -1400,7 +1421,12 @@ function addFolderApp(app) {
 // ---------- 图标矩阵卡 ----------
 const FOLDERS = {
   video: { title: '影视', max: 4, backfill: false, match: ['PotPlayer', 'VLC', '爱奇艺', '腾讯视频', '芒果', '哔哩哔哩', 'bilibili', '优酷', 'KMPlayer'] },
-  music: { title: '音乐', max: 4, backfill: false, match: ['网易云', 'QQ音乐', '酷狗', 'Spotify', 'Music', '喜马拉雅'] },
+  // 覆盖常见桌面/商店/网页封装的流媒体与本地播放器（findApp 为不区分大小写的名称子串匹配）
+  music: { title: '音乐', max: 4, backfill: false, match: [
+    '网易云', 'QQ音乐', '酷狗', '酷我', '咪咕音乐', '汽水音乐', '千千', '喜马拉雅',
+    'Spotify', 'Apple Music', 'iTunes', 'YouTube Music', 'Tidal', 'Amazon Music', 'Deezer', 'SoundCloud',
+    'MusicBee', 'foobar2000', 'AIMP', 'Winamp', 'Clementine', 'Strawberry', 'VLC', 'Media Player', 'Groove', 'Zune', 'Music',
+  ] },
   office: { title: '办公', max: 4, match: ['Word', 'Excel', 'PowerPoint', 'OneNote', 'Outlook', 'WPS'] },
   games: { title: '游戏', max: 4, match: ['Steam', 'Epic', 'Xbox', 'WeGame', 'Battle.net', '米哈游', '原神'] },
 };
