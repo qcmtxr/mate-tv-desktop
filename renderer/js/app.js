@@ -6,7 +6,9 @@ import { moveFocus, markOpener, openPanelFocus, closePanelFocus, anyPanelOpen, s
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const icon = (n) => HMOS_ICONS[n] || '';
-// 状态栏消息按钮：无尾圆角气泡（官方 message 符号的尾尖在 20px 下像一处小凸起，按钮改用干净的线性气泡；通知面板标题仍保留官方符号）
+// 状态栏消息按钮图形：圆角气泡 + 三点。官方 ic_public_message 的尾尖、ic_public_comments 的斜尖尾
+// 在 20px 下都会读成一处"小凸起"，裁剪官方字形又会在气泡底部留缺口，故这里用结构上闭合的线性气泡，
+// 与状态栏其它线性图标（放大镜 / WLAN / 控制中心）保持一致
 const NOTIF_BUBBLE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="13.5" rx="4.5"/><circle cx="8.25" cy="11.25" r=".95" fill="currentColor" stroke="none"/><circle cx="12" cy="11.25" r=".95" fill="currentColor" stroke="none"/><circle cx="15.75" cy="11.25" r=".95" fill="currentColor" stroke="none"/></svg>';
 
 // 官方图标注入（HarmonyOSIcons.sketch 提取）
@@ -16,6 +18,7 @@ function applyIcons() {
   // WLAN 保留 HTML 里的线性图标，避免替换成实心图标后与其它状态图标不一致
   const ctl = $('#btn-control');
   if (ctl) ctl.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2.2"/><circle cx="8" cy="16" r="2.2"/></svg>';
+  // 消息按钮：圆角气泡 + 三点，结构上没有任何外凸
   const nf = $('#btn-notif');
   if (nf) nf.innerHTML = NOTIF_BUBBLE_SVG + '<span id="notif-badge" class="badge" hidden></span>';
   set('#hs-play', 'play');
