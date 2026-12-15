@@ -686,6 +686,100 @@ const sys = (() => {
   };
 })();
 
+// ---------- 音乐卡：Windows SMTC 媒体会话（scripts/smtc.ps1 常驻通道） ----------
+// 与 sysinfo 通道分开：net/bt 查询可能排队数秒，不能拖慢播放/暂停/切歌按钮的响应。
+// 子进程按 700ms 轮询会话，仅在状态变化时输出一行 JSON；命令经 stdin 写入一行。
+// SMOKE_MEDIA：用可控假数据验证播放态 UI 与命令链路，不启动真实子进程
+const MEDIA_MOCK = (process.env.SMOKE_TEST && process.env.SMOKE_MEDIA) ? (() => {
+  const px = Buffer.alloc(24 * 24 * 4);
+  for (let y = 0; y < 24; y++) for (let x = 0; x < 24; x++) {
+    const o = (y * 24 + x) * 4;
+    px[o] = 90 + x * 6; px[o + 1] = 70 + y * 4; px[o + 2] = 190; px[o + 3] = 255;
+  }
+  return {
+    has: true, status: 'playing', title: '测试歌曲·起风了', artist: '测试歌手', album: '测试专辑',
+    app: 'MockPlayer', canNext: true, canPrev: true, canPlayPause: true,
+    thumb: 'data:image/png;base64,' + pngEncode(24, 24, px).toString('base64'),
+  };
+})() : null;
+const mediaState = { has: false };
+const smtc = (() => {
+  let proc = null, buf = '', stopped = false, restartTimer = null;
+  const send = (s) => {
+    if (win && !win.isDestroyed() && !win.webContents.isDestroyed() && !win.webContents.isLoading()) win.webContents.send('media-state', s);
+  };
+  const reset = () => {
+    const had = mediaState.has;
+    Object.keys(mediaState).forEach((k) => delete mediaState[k]);
+    mediaState.has = false;
+    if (had) send(mediaState);
+  };
+  const start = () => {
+    if (proc || stopped) return;
+    let p;
+    try {
+      p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'scripts', 'smtc.ps1').replace('app.asar', 'app.asar.unpacked')], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    } catch (e) { console.error('[smtc] spawn failed:', e.message); return; }
+    proc = p;
+    if (process.env.SMOKE_TEST) console.log('[smtc] spawned pid=' + p.pid);
+    p.stdout.setEncoding('utf8');
+    p.stdout.on('data', (d) => {
+      if (proc !== p) return;
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (!line || line[0] !== '{') continue;
+        let s;
+        try { s = JSON.parse(line); } catch { continue; }
+        Object.keys(mediaState).forEach((k) => delete mediaState[k]);
+        Object.assign(mediaState, s && typeof s === 'object' ? s : { has: false });
+        if (process.env.SMOKE_TEST) console.log('[smtc] state', mediaState.has, mediaState.status || '-', mediaState.title || '-');
+        send(mediaState);
+      }
+    });
+    let errTail = '';
+    p.stderr.setEncoding('utf8');
+    p.stderr.on('data', (d) => { errTail = (errTail + d).slice(-500); });
+    p.stdin.on('error', () => {});
+    let exited = false;
+    const drop = () => {
+      if (proc !== p) return;
+      if (!exited) { exited = true; if (errTail.trim() && !stopped) console.error('[smtc] worker stderr:', errTail.trim()); }
+      proc = null; buf = '';
+      reset();
+      if (!stopped) restartTimer = setTimeout(start, 4000); // 子进程异常退出：延迟重启
+    };
+    p.on('exit', drop);
+    p.on('error', (e) => { errTail += ' spawn-error: ' + e.message; drop(); });
+  };
+  return {
+    start() { if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; } start(); },
+    state() { return mediaState; },
+    command(cmd) {
+      if (!proc || !['toggle', 'play', 'pause', 'next', 'prev'].includes(cmd)) return false;
+      try { proc.stdin.write(cmd + '\n'); return true; } catch { return false; }
+    },
+    kill() {
+      stopped = true;
+      if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; }
+      try { if (proc) { proc.stdin.write('quit\n'); proc.kill(); } } catch { /* 已退出 */ }
+    },
+  };
+})();
+ipcMain.handle('get-media-state', () => MEDIA_MOCK || smtc.state());
+ipcMain.handle('media-command', (_e, cmd) => {
+  if (!MEDIA_MOCK) return smtc.command(cmd);
+  if (cmd === 'toggle') MEDIA_MOCK.status = MEDIA_MOCK.status === 'playing' ? 'paused' : 'playing';
+  else if (cmd === 'play') MEDIA_MOCK.status = 'playing';
+  else if (cmd === 'pause') MEDIA_MOCK.status = 'paused';
+  else if (cmd === 'next') { MEDIA_MOCK.title = '第二首测试曲'; MEDIA_MOCK.artist = '另一个歌手'; MEDIA_MOCK.status = 'playing'; }
+  else if (cmd === 'prev') { MEDIA_MOCK.title = '测试歌曲·起风了'; MEDIA_MOCK.artist = '测试歌手'; MEDIA_MOCK.status = 'playing'; }
+  else return false;
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('media-state', { ...MEDIA_MOCK });
+  return true;
+});
+
 let quickCache = null, quickCacheTs = 0, quickPending = null;
 function computeQuick() {
   if (quickPending) return quickPending; // 并发请求合并：一次刷新只跑一轮查询
@@ -835,6 +929,7 @@ if (!gotLock) {
     extractIcons(scanApps()).catch((e) => console.error('[icons] extract crashed:', e));
     // 首次采集延后：避免登录瞬间窗口绘制、图标缓存与 PowerShell 启动/Add-Type 编译同时抢 CPU
     setTimeout(() => computeQuick(), 4000);
+    if (!MEDIA_MOCK) setTimeout(() => smtc.start(), 5000); // 音乐卡 SMTC 媒体会话：再晚 1s，错开冷启动
     // 最小化到任务栏时没人看面板：跳过周期采集，避免后台白跑 PowerShell/netsh
     // 状态面板只在看得见时才有意义：聚焦 30s 一轮，失焦/最小化降为 3min 一轮；聚焦瞬间立即刷新
     const POLL_ACTIVE = 30000, POLL_IDLE = 3 * 60 * 1000;
@@ -937,6 +1032,72 @@ if (!gotLock) {
       setTimeout(() => js("document.querySelector('#wallpaper').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:280,clientY:620})); true"), 9800);
       setTimeout(async () => { await state('after-blankmenu'); await cap('preview-blankmenu.png'); }, 10300);
       setTimeout(() => { Object.assign(config, JSON.parse(before)); saveConfig(config); console.log('[smoke] organize done'); app.quit(); }, 11000);
+    } else if (process.env.SMOKE_TEST && process.env.SMOKE_SMTC) {
+      // 真实 SMTC 端到端回归（需外部媒体正在播放，如 Edge）：状态推送 → 卡片渲染 → 切歌/暂停命令
+      const js = (c) => win.webContents.executeJavaScript(c);
+      const capCard = async (name) => {
+        const r = JSON.parse(await js("(() => { const r=document.querySelector('#home-music').getBoundingClientRect(); return JSON.stringify({x:Math.round(r.left-24),y:Math.round(r.top-24),width:Math.round(r.width+48),height:Math.round(r.height+48)}); })()"));
+        try { const img = await win.webContents.capturePage(r); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); }
+      };
+      const state = async (tag) => console.log(`[smoke] ${tag}`, await js(`(() => {
+        const q = (s) => document.querySelector(s);
+        const ico = q('#music-art img.music-app-ico');
+        return JSON.stringify({
+          tag: q('#music-tag').textContent, name: q('#music-name').textContent, sub: q('#music-sub').textContent,
+          cover: !!q('#music-art .music-cover'), ico: ico ? Math.round(ico.getBoundingClientRect().width) : 0,
+          playMode: q('#music-play').dataset.mode, playTitle: q('#music-play').title,
+          prevHidden: q('#music-prev').hidden, nextHidden: q('#music-next').hidden,
+          aria: q('#home-music').getAttribute('aria-label'),
+        });
+      })()`));
+      setTimeout(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const click = async (sel) => console.log('[smoke] action', sel, await js(`(() => { document.querySelector('${sel}').click(); return 'clicked'; })()`));
+        await state('initial'); await capCard('preview-music-smtc.png');
+        await click('#music-next'); await wait(1800); await state('after-next');
+        await click('#music-play'); await wait(1800); await state('after-pause');
+        await click('#music-play'); await wait(1800); await state('after-resume');
+        await click('#music-prev'); await wait(1800); await state('after-prev');
+        console.log('[smoke] smtc done'); app.quit();
+      }, 14000);
+    } else if (process.env.SMOKE_TEST && process.env.SMOKE_MEDIA) {
+      // 音乐卡 SMTC 播放态回归（MEDIA_MOCK 假数据）：封面 / 歌名 / 状态标签 / 暂停 / 下一首
+      const js = (c) => win.webContents.executeJavaScript(c);
+      const capCard = async (name) => {
+        const r = JSON.parse(await js("(() => { const r=document.querySelector('#home-music').getBoundingClientRect(); return JSON.stringify({x:Math.round(r.left-24),y:Math.round(r.top-24),width:Math.round(r.width+48),height:Math.round(r.height+48)}); })()"));
+        try { const img = await win.webContents.capturePage(r); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); }
+      };
+      const state = async (tag) => console.log(`[smoke] ${tag}`, await js(`(() => {
+        const q = (s) => document.querySelector(s);
+        const ico = q('#music-art img.music-app-ico');
+        return JSON.stringify({
+          tag: q('#music-tag').textContent, tagShown: getComputedStyle(q('#music-tag')).display !== 'none',
+          name: q('#music-name').textContent, sub: q('#music-sub').textContent,
+          ico: ico ? Math.round(ico.getBoundingClientRect().width) : 0,
+          icoCover: !!ico && ico.classList.contains('is-cover'),
+          icoSrc: ico ? ico.getAttribute('src').slice(0, 22) : '',
+          playMode: q('#music-play').dataset.mode, playTitle: q('#music-play').title,
+          prevHidden: q('#music-prev').hidden, nextHidden: q('#music-next').hidden,
+          prevBox: (() => { const r = q('#music-prev').getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y)].join(','); })(),
+          nextBox: (() => { const r = q('#music-next').getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y)].join(','); })(),
+          cover: !!q('#music-art .music-cover'),
+          aria: q('#home-music').getAttribute('aria-label'),
+        });
+      })()`));
+      setTimeout(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        await state('playing'); await capCard('preview-music-media-playing.png');
+        console.log('[smoke] action pause', await js("(() => { document.querySelector('#music-play').click(); return 'clicked'; })()"));
+        await wait(450);
+        await state('paused'); await capCard('preview-music-media-paused.png');
+        console.log('[smoke] action next', await js("(() => { document.querySelector('#music-next').click(); return 'clicked'; })()"));
+        await wait(450);
+        await state('next'); await capCard('preview-music-media-next.png');
+        console.log('[smoke] action toggle', await js("(() => { document.querySelector('#music-play').click(); return 'clicked'; })()"));
+        await wait(450);
+        await state('toggled');
+        console.log('[smoke] media done'); app.quit();
+      }, 9000);
     } else if (process.env.SMOKE_TEST && process.env.SMOKE_MUSIC) {
       // 音乐卡回归：长按菜单入口 → 更换音乐应用抽屉（单选）→ 卡片与配置同步（结束后还原配置）
       const before = config.musicApps ?? null;
@@ -1115,6 +1276,7 @@ if (!gotLock) {
   app.on('window-all-closed', () => { /* 常驻托盘 */ });
   app.on('before-quit', () => {
     sys.kill();
+    smtc.kill();
     if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; writeConfigNow(); }
   });
   app.on('will-quit', () => globalShortcut.unregisterAll());

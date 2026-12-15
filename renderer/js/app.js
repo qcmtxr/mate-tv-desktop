@@ -519,6 +519,7 @@ let dockApps = null;         // null = 自动优先列表
 let folderList = null;       // null = 自动（历史+Dock+全部）
 let videoOrder = null;       // null = 自动匹配影视应用；数组 = 整理模式保存的顺序
 let musicApps = null;        // null = 自动匹配音乐应用；数组 = 用户指定（取第一个仍已安装的）
+let media = { has: false };  // SMTC 当前媒体会话（主进程推送；has:false = 无播放态）
 function materializeVideoOrder() {
   if (!videoOrder) videoOrder = folderApps('video').map(a => a.path);
 }
@@ -678,6 +679,89 @@ function miniIconButton(app, label, onMenu) {
   return b;
 }
 const MUSIC_COVER_HTML = '<span class="music-cover"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l10-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="16" r="3"/></svg></span>';
+const ICO_MUSIC_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 16L16 8M9.5 8H16v6.5"/></svg>';
+const ICO_MUSIC_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
+const ICO_MUSIC_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h3.4v14H7zM13.6 5H17v14h-3.4z"/></svg>';
+function mediaActive() {
+  return !!(media && media.has && (media.status === 'playing' || media.status === 'paused' || media.status === 'changing'));
+}
+function sendMediaCommand(cmd) {
+  if (!media || !media.has) return;
+  window.desktop.mediaCommand(cmd);
+  // 播放/暂停先乐观更新，不等下一轮 SMTC 轮询；随后到达的真实状态会覆盖纠正
+  if (cmd === 'toggle' && (media.status === 'playing' || media.status === 'paused')) {
+    media = { ...media, status: media.status === 'playing' ? 'paused' : 'playing' };
+    renderMusicCard();
+  }
+}
+// 音乐卡唯一渲染入口：launcher 态（打开应用/音乐库）与 SMTC 播放态共用同一批节点，只做增量更新
+function renderMusicCard() {
+  const musicApp = currentMusicApp();
+  const active = mediaActive();
+  const mArt = $('#music-art');
+  // 主体：播放态有封面 → 92px 封面；否则已绑定/匹配到应用 → 72px 图标；再否则音符封面
+  let artSrc = '', isCover = false;
+  if (active && media.thumb) { artSrc = media.thumb; isCover = true; }
+  else if (musicApp) artSrc = icons[musicApp.path] || '';
+  const curIco = mArt.querySelector('img.music-app-ico');
+  if (artSrc) {
+    mArt.querySelector('.music-cover')?.remove();
+    if (curIco) {
+      // 仅在地址变化时替换 src，避免每次刷新重建 <img> 造成重复请求与闪烁
+      if (curIco.dataset.src !== artSrc) { curIco.src = artSrc; curIco.dataset.src = artSrc; }
+      curIco.classList.toggle('is-cover', isCover);
+    } else {
+      const ico = document.createElement('img');
+      ico.className = 'music-app-ico' + (isCover ? ' is-cover' : '');
+      ico.alt = '';
+      ico.dataset.src = artSrc;
+      ico.src = artSrc;
+      mArt.appendChild(ico);
+    }
+  } else {
+    curIco?.remove();
+    if (!mArt.querySelector('.music-cover')) mArt.innerHTML = MUSIC_COVER_HTML;
+  }
+
+  // 状态标签：播放态显示真实 SMTC 状态；launcher 态仅在未绑定应用时提示回退
+  const tag = $('#music-tag');
+  let statusText = '';
+  if (active) statusText = media.status === 'playing' ? '播放中' : media.status === 'paused' ? '已暂停' : '切换中';
+  if (active) {
+    tag.textContent = statusText;
+    tag.title = '';
+  } else {
+    tag.textContent = musicApp ? '' : '未绑定';
+    tag.title = musicApp ? '' : '未匹配到音乐应用，将打开 Windows 音乐库';
+  }
+
+  const name = active ? (media.title || (musicApp ? musicApp.name : '正在播放')) : (musicApp ? musicApp.name : '音乐库');
+  const sub = active
+    ? ([media.artist, media.album].filter(Boolean).join(' · ') || (musicApp ? musicApp.name : '点击打开音乐应用'))
+    : (musicApp ? '点击打开音乐应用' : '浏览本地音乐');
+  $('#music-name').textContent = name;
+  $('#music-sub').textContent = sub;
+
+  const playBtn = $('#music-play');
+  const mode = active ? (media.status === 'playing' ? 'pause' : 'play') : 'open';
+  if (playBtn.dataset.mode !== mode) {
+    playBtn.dataset.mode = mode;
+    playBtn.innerHTML = mode === 'pause' ? ICO_MUSIC_PAUSE : mode === 'play' ? ICO_MUSIC_PLAY : ICO_MUSIC_OPEN;
+  }
+  const playTitle = mode === 'pause' ? '暂停' : mode === 'play' ? '播放' : (musicApp ? `打开 ${musicApp.name}` : '打开 Windows 音乐库');
+  playBtn.title = playTitle;
+  playBtn.setAttribute('aria-label', playTitle);
+
+  const prevBtn = $('#music-prev'), nextBtn = $('#music-next');
+  if (prevBtn) prevBtn.hidden = !(active && media.canPrev);
+  if (nextBtn) nextBtn.hidden = !(active && media.canNext);
+
+  const card = $('#home-music');
+  const aria = active
+    ? `音乐 · ${statusText}：${name}${media.artist ? ' - ' + media.artist : ''}`
+    : (musicApp ? `音乐 · ${musicApp.name}` : '音乐 · 未绑定');
+  if (card.getAttribute('aria-label') !== aria) card.setAttribute('aria-label', aria);
+}
 function buildHome() {
   // ---- 影视宽卡：自定义列表优先，否则按开始菜单自动匹配 ----
   const videoApps = videoList();
@@ -711,39 +795,8 @@ function buildHome() {
     wi.appendChild(tip);
   }
 
-  // ---- 音乐卡：用户指定 / 自动匹配的真实音乐应用优先；未安装时打开 Windows 音乐库 ----
-  // 占位态：已匹配 → 真实应用图标 72×72；未匹配 → 音符封面
-  const musicApp = currentMusicApp();
-  const mArt = $('#music-art');
-  const musicIcon = musicApp ? (icons[musicApp.path] || '') : '';
-  const curIco = mArt.querySelector('img.music-app-ico');
-  if (musicIcon) {
-    mArt.querySelector('.music-cover')?.remove();
-    if (curIco) {
-      // 仅在图标地址变化时替换 src，避免每次 buildHome 重建 <img> 造成重复请求与闪烁
-      if (curIco.getAttribute('src') !== musicIcon) curIco.src = musicIcon;
-    } else {
-      const ico = document.createElement('img');
-      ico.className = 'music-app-ico';
-      ico.alt = '';
-      ico.src = musicIcon;
-      mArt.appendChild(ico);
-    }
-  } else {
-    curIco?.remove();
-    if (!mArt.querySelector('.music-cover')) mArt.innerHTML = MUSIC_COVER_HTML;
-  }
-  // 状态标签：未接入播放状态前不自造“已就绪”，仅在无可用应用时标出回退态
-  const tag = $('#music-tag');
-  tag.textContent = musicApp ? '' : '未绑定';
-  tag.title = musicApp ? '' : '未匹配到音乐应用，将打开 Windows 音乐库';
-  $('#music-name').textContent = musicApp ? musicApp.name : '音乐库';
-  $('#music-sub').textContent = musicApp ? '点击打开音乐应用' : '浏览本地音乐';
-  const playTitle = musicApp ? `打开 ${musicApp.name}` : '打开 Windows 音乐库';
-  const playBtn = $('#music-play');
-  playBtn.title = playTitle;
-  playBtn.setAttribute('aria-label', playTitle);
-  $('#home-music').setAttribute('aria-label', musicApp ? `音乐 · ${musicApp.name}` : '音乐 · 未绑定');
+  // ---- 音乐卡：launcher 态 / SMTC 播放态统一由 renderMusicCard() 增量渲染 ----
+  renderMusicCard();
 
   // ---- 最近使用方卡：历史列表（3）+ 播放键 + 空态 ----
   const recents = recentApps(3);
@@ -833,12 +886,22 @@ function openMusicHome() {
   if (app) launchApp(app); else window.desktop.openMusic();
 }
 $('#home-music').addEventListener('click', (e) => {
-  if (!e.target.closest('.hs-play')) openMusicHome();
+  if (!e.target.closest('.hs-play, .music-skip')) openMusicHome();
 });
 $('#home-music').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMusicHome(); }
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  if (e.target.closest('button')) return; // 卡内按钮由自身 click 处理（播放/暂停/切歌/打开）
+  e.preventDefault(); openMusicHome();
 });
-$('#music-play').addEventListener('click', (e) => { e.stopPropagation(); openMusicHome(); });
+$('#music-play').addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (mediaActive()) sendMediaCommand('toggle'); else openMusicHome();
+});
+$('#music-prev').addEventListener('click', (e) => { e.stopPropagation(); sendMediaCommand('prev'); });
+$('#music-next').addEventListener('click', (e) => { e.stopPropagation(); sendMediaCommand('next'); });
+// SMTC 状态由主进程推送：播放态切换成歌曲信息 + 封面 + 播放/暂停/切歌，空态回落到 launcher 态
+window.desktop.onMediaState((s) => { media = (s && s.has) ? s : { has: false }; renderMusicCard(); });
+window.desktop.getMediaState().then((s) => { if (s && s.has && !media.has) { media = s; renderMusicCard(); } }).catch(() => {});
 window.desktop.getDeviceInfo().then(info => {
   if (info?.username) {
     $('#avatar').title = `Windows 账户：${info.username}`;
@@ -1570,7 +1633,7 @@ function applyRemovedCards() {
   });
 }
 $$('.card, [data-home]').forEach(card => {
-  bindLongPress(card, (e) => {
+  const openCardMenu = (e) => {
     if (e.target.closest('.mini-btn')) return; // 图标有自己的菜单
     const key = card.dataset.action || card.dataset.home;
     if (!key) return;
@@ -1597,7 +1660,15 @@ $$('.card, [data-home]').forEach(card => {
     if (card.dataset.home === 'folder') items.push({ sep: true }, { label: '管理文件夹应用', ico: 'add', fn: () => openDrawer('folder') });
     if (card.dataset.home === 'wide') items.push({ sep: true }, { label: '添加影视应用', ico: 'add', fn: () => openDrawer('video') });
     showMenu(e.clientX, e.clientY, items);
-  });
+  };
+  bindLongPress(card, openCardMenu);
+  // 音乐卡的播放/暂停/切歌按钮共用卡片长按菜单，同时获得遥控器短按激活语义
+  if (card.dataset.home === 'music') {
+    for (const sel of ['#music-play', '#music-prev', '#music-next']) {
+      const btn = card.querySelector(sel);
+      if (btn) bindLongPress(btn, openCardMenu);
+    }
+  }
   if (card.classList.contains('card')) {
     card.addEventListener('click', () => CARD_ACTIONS[card.dataset.action]?.());
     card.addEventListener('keydown', (e) => {

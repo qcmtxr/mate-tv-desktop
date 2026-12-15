@@ -38,4 +38,8 @@ contextBridge.exposeInMainWorld('desktop', {
   getWallpaperData: () => ipcRenderer.invoke('get-wallpaper-data'),
   onWallpaperChanged: (cb) => ipcRenderer.on('wallpaper-changed', (_e, p) => cb(p)),
   onIconsReady: (cb) => ipcRenderer.on('icons-ready', (_e, icons) => cb(icons)),
+  // 音乐卡：Windows SMTC 媒体会话（当前播放/暂停/切歌）
+  getMediaState: () => ipcRenderer.invoke('get-media-state'),
+  onMediaState: (cb) => ipcRenderer.on('media-state', (_e, s) => cb(s)),
+  mediaCommand: (cmd) => ipcRenderer.invoke('media-command', cmd),
 });
