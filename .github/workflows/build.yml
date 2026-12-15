@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 jobs:
-  portable:
+  windows:
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -34,7 +34,7 @@ jobs:
       - name: Check renderer scripts
         shell: pwsh
         run: |
-          $names = @('app', 'boot', 'data', 'focus', 'hmos-icons')
+          $names = @('app', 'boot', 'data', 'focus', 'hmos-icons', 'lunar')
           foreach ($name in $names) {
             $checkFile = Join-Path $env:TEMP "matetv-$name.mjs"
             Copy-Item "renderer/js/$name.js" $checkFile -Force
@@ -42,13 +42,13 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
-      - name: Build portable package
+      - name: Build unpacked app
         run: npm run dist
 
-      - name: Upload portable artifact
+      - name: Upload unpacked app directory
         uses: actions/upload-artifact@v4
         with:
-          name: MateTV-Desktop-portable
-          path: dist/MateTV-Desktop-*-portable.exe
+          name: MateTV-Desktop-win-unpacked
+          path: dist/win-unpacked
           if-no-files-found: error
           retention-days: 7
