@@ -6,6 +6,10 @@ import { moveFocus, markOpener, openPanelFocus, closePanelFocus, anyPanelOpen, s
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const icon = (n) => HMOS_ICONS[n] || '';
+// 状态栏消息按钮图形：圆角气泡 + 三点 + 左下宽楔尾。官方 ic_public_message 的回勾细尾、
+// ic_public_comments(_filled) 的斜尖尾在 20px 下都会读成一处"小凸起"，这里改用自绘字形，
+// 尾部是成形的宽楔形，与状态栏其它线性图标（放大镜 / WLAN / 控制中心）风格一致
+const NOTIF_BUBBLE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 4.5H16.5A4.5 4.5 0 0 1 21 9v2a4.5 4.5 0 0 1-4.5 4.5H9.9L6.3 19.3v-3.8h.2A4.5 4.5 0 0 1 3 11V9a4.5 4.5 0 0 1 4.5-4.5Z"/><circle cx="8.25" cy="10.2" r=".95" fill="currentColor" stroke="none"/><circle cx="12" cy="10.2" r=".95" fill="currentColor" stroke="none"/><circle cx="15.75" cy="10.2" r=".95" fill="currentColor" stroke="none"/></svg>';
 
 // 官方图标注入（HarmonyOSIcons.sketch 提取）
 function applyIcons() {
@@ -14,9 +18,9 @@ function applyIcons() {
   // WLAN 保留 HTML 里的线性图标，避免替换成实心图标后与其它状态图标不一致
   const ctl = $('#btn-control');
   if (ctl) ctl.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2.2"/><circle cx="8" cy="16" r="2.2"/></svg>';
-  // 消息按钮：官方 ic_public_comments_filled（实心气泡 + 三点）
+  // 消息按钮：自绘宽尾气泡 + 三点（与 index.html 内联图形一致）
   const nf = $('#btn-notif');
-  if (nf) nf.innerHTML = icon('comments_filled') + '<span id="notif-badge" class="badge" hidden></span>';
+  if (nf) nf.innerHTML = NOTIF_BUBBLE_SVG + '<span id="notif-badge" class="badge" hidden></span>';
   set('#hs-play', 'play');
   set('#drawer-close', 'close');
   set('#settings-close', 'close');
