@@ -16,6 +16,7 @@ const WANT = {
   wlan: 'ic_public_wlan',
   settings: 'ic_public_settings',
   message: 'ic_public_message',
+  contacts: 'ic_public_contacts', // 官方「个人」人形（状态栏头像按钮）
   comments_filled: 'ic_public_comments_filled', // 官方「消息」气泡实心款（状态栏通知中心按钮）
   play: 'ic_public_play',
   appstore: 'ic_public_appstore',

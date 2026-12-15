@@ -18,6 +18,8 @@ function applyIcons() {
   // WLAN 保留 HTML 里的线性图标，避免替换成实心图标后与其它状态图标不一致
   const ctl = $('#btn-control');
   if (ctl) ctl.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2.2"/><circle cx="8" cy="16" r="2.2"/></svg>';
+  // 个人中心（Windows 账户）按钮：官方 ic_public_contacts 人形
+  set('#avatar', 'contacts');
   // 消息按钮：自绘宽尾气泡 + 三点（与 index.html 内联图形一致）
   const nf = $('#btn-notif');
   if (nf) nf.innerHTML = NOTIF_BUBBLE_SVG + '<span id="notif-badge" class="badge" hidden></span>';
