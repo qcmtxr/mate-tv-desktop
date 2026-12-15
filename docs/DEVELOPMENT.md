@@ -209,4 +209,6 @@ appstore/close/add/folder 九枚为 `renderer/js/hmos-icons.js`（currentColor �
 - 切歌键取 small32：32×32 圆钮 + 18×18 图标；播放键维持 big40（40×40 + 24 图标）
 - 状态 pill 底色 `rgba(14,16,22,.42)` → `.6` + 顶部内高光，保证亮壁纸上 12fp 白字对比；会话 `canPlayPause=false` 时按钮 `disabled` 且命令层拦截；封面 data URL 加载失败回退应用图标/音符封面；按压 `:active` 缩放反馈
 - SMTC 缩略图在 PS 5.1 返回不可投影的 `__ComObject`：需反射调用 `WindowsRuntimeStreamExtensions.AsStreamForRead(IInputStream)` 读流（直接 `$stream.Size`/`GetInputStreamAt` 均失败，导致真实播放器封面一直为 null）；已在真实网易云音乐会话上取到 5.4KB JPEG 封面
-- `SMOKE_USERDATA=<dir>` 让自检使用独立 userData，不抢占单实例锁、不读写真实配置；`SMOKE_NO_MEDIA=1` 可屏蔽 SMTC 工作进程测试启动器态
+- `SMOKE_USERDATA=<dir>` 让自检使用独立 userData，不抢占单实例锁、不读写真实配置；`SMOKE_NO_MEDIA=1` 可屏蔽 SMTC 工作进程测试启动器态；`SMOKE_SMTC_READONLY=1` 只读观察真实会话，不向播放器发送切歌/暂停命令
+- 浅色壁纸（`body.wall-light`）实测：音乐卡与最近使用卡 `::after` 均为 `content: none`，文字切 ink、状态 pill 仍深底白字、切歌/播放圆钮切浅壁纸半透明底；会话选择优先“当前会话且正在播放”，其次任意播放中会话，再回退暂停/切换中
+- 遥控器焦点：`.hs-play.tv-focus` 与鼠标 hover 同样式（放大 + 深底），不显示蓝色焦点环

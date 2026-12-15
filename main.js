@@ -1056,6 +1056,9 @@ if (!gotLock) {
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         const click = async (sel) => console.log('[smoke] action', sel, await js(`(() => { document.querySelector('${sel}').click(); return 'clicked'; })()`));
         await state('initial'); await capCard('preview-music-smtc.png');
+        if (process.env.SMOKE_SMTC_READONLY) { // 只读观察（不向真实播放器发送任何控制命令）
+          console.log('[smoke] smtc readonly done'); app.quit(); return;
+        }
         await click('#music-next'); await wait(1800); await state('after-next');
         await click('#music-play'); await wait(1800); await state('after-pause');
         await click('#music-play'); await wait(1800); await state('after-resume');
@@ -1084,7 +1087,8 @@ if (!gotLock) {
           prevBox: (() => { const r = q('#music-prev').getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width)].join(','); })(),
           nextBox: (() => { const r = q('#music-next').getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width)].join(','); })(),
           artTop: getComputedStyle(q('#music-art')).top,
-          scrim: (() => { const c = getComputedStyle(q('#home-music'), '::after'); return c.height + ' ' + c.backgroundImage.replace(/\s+/g, ' ').slice(0, 120); })(),
+          wallLight: document.body.classList.contains('wall-light'),
+          scrim: (() => { const c = getComputedStyle(q('#home-music'), '::after'); return c.content + ' ' + c.height + ' ' + c.backgroundImage.replace(/\s+/g, ' ').slice(0, 100); })(),
           cover: !!q('#music-art .music-cover'),
           aria: q('#home-music').getAttribute('aria-label'),
         });

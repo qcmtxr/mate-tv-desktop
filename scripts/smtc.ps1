@@ -23,6 +23,7 @@ $null = [Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Sto
 $script:asStreamForRead = [System.IO.WindowsRuntimeStreamExtensions].GetMethods() | Where-Object {
   $_.Name -eq 'AsStreamForRead' -and $_.GetParameters().Count -eq 1
 } | Select-Object -First 1
+# NOTE: opaque WinRT streams expose no PS-visible Dispose/Close; their RCW finalizer releases the stream once dropped.
 
 # Console.In.ReadLineAsync blocks on redirected stdin in Windows PowerShell 5.1 (SyncTextReader),
 # which would stall the polling loop until the first command; pump stdin on a background thread instead.
@@ -79,9 +80,16 @@ function Select-Session {
   try { $current = $script:manager.GetCurrentSession() } catch { $current = $null }
 
   $pick = $null; $info = $null
-  foreach ($s in $sessions) {
-    $i = Get-Info $s
-    if ($i -and [int]$i.PlaybackStatus -eq 4) { $pick = $s; $info = $i; break }
+  # Current session first when it is actually playing (most recent user interaction), then any playing session
+  if ($null -ne $current) {
+    $ci = Get-Info $current
+    if ($ci -and [int]$ci.PlaybackStatus -eq 4) { $pick = $current; $info = $ci }
+  }
+  if ($null -eq $pick) {
+    foreach ($s in $sessions) {
+      $i = Get-Info $s
+      if ($i -and [int]$i.PlaybackStatus -eq 4) { $pick = $s; $info = $i; break }
+    }
   }
   if ($null -eq $pick -and $null -ne $current) {
     $i = Get-Info $current
@@ -138,7 +146,6 @@ function Get-Thumb($ref) {
   } catch { return $null }
   finally { if ($stream) { try { $stream.Dispose() } catch {} } }
 }
-# NOTE: for opaque __ComObject WinRT streams, $stream.Dispose() throws (caught above) and the RCW finalizer releases it.
 
 function Get-MediaState {
   $sel = Select-Session
