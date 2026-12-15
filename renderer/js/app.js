@@ -542,10 +542,28 @@ function videoList() {
 }
 function addVideoApp(app) {
   materializeVideoOrder();
-  const location = homeAppLocation(app.path);
-  if (location) return toast(location === '影视宽卡' ? '已在影视宽卡中' : `「${app.name}」已在${location}，请在整理桌面中移动`);
+  if (videoList().some(a => a.path === app.path)) return toast('已在影视宽卡中');
+  const current = videoList();
+  // 已满时列出当前影视应用，选一个替换；取消时不做任何改动
+  if (current.length >= FOLDERS.video.max) {
+    showMenu(innerWidth / 2, innerHeight / 2, [
+      ...current.map((old) => ({
+        label: `替换「${old.name}」`, ico: 'add', fn: () => {
+          detachFromOtherHome(app, 'video');
+          materializeVideoOrder();
+          videoOrder = pathsOf(videoList()).map((p) => p === old.path ? app.path : p);
+          window.desktop.setSetting('videoApps', videoOrder);
+          rebuildDesktop();
+          toast(`已用「${app.name}」替换「${old.name}」`);
+        },
+      })),
+      { label: '取消', ico: 'close', fn: () => {} },
+    ], { title: `影视宽卡已满（${FOLDERS.video.max} 格）`, desc: `选择要替换为「${app.name}」的应用`, organize: false });
+    return;
+  }
+  detachFromOtherHome(app, 'video');
+  materializeVideoOrder();
   videoOrder = pathsOf(videoList());
-  if (videoOrder.length >= FOLDERS.video.max) return toast(`影视宽卡最多 ${FOLDERS.video.max} 个`);
   videoOrder.push(app.path);
   window.desktop.setSetting('videoApps', videoOrder);
   rebuildDesktop();
@@ -605,6 +623,24 @@ function homeAppLocation(path) {
 }
 function materializeFolder() {
   if (!folderList) folderList = folderCurrent().map(a => a.path);
+}
+// 添加即移动：从其他首页固定区域（Dock / 影视 / 常用文件夹）移出，保持不重复入口
+function detachFromOtherHome(app, keep) {
+  if (keep !== 'dock' && dockFreqApps().some(a => a.path === app.path)) {
+    materializeDock();
+    dockApps = pathsOf(dockFreqApps()).filter(p => p !== app.path);
+    saveDock();
+  }
+  if (keep !== 'video' && videoList().some(a => a.path === app.path)) {
+    materializeVideoOrder();
+    videoOrder = pathsOf(videoList()).filter(p => p !== app.path);
+    window.desktop.setSetting('videoApps', videoOrder);
+  }
+  if (keep !== 'folder' && folderCurrent().some(a => a.path === app.path)) {
+    materializeFolder();
+    folderList = folderList.filter(p => p !== app.path);
+    window.desktop.setSetting('folderApps', folderList);
+  }
 }
 function miniIconButton(app, label, onMenu) {
   const b = document.createElement('button');
@@ -1181,10 +1217,28 @@ $('#search-pop').addEventListener('click', (e) => { if (e.target.id === 'search-
 // ---------- 文件夹自定义 ----------
 function addFolderApp(app) {
   materializeFolder();
-  const location = homeAppLocation(app.path);
-  if (location) return toast(location === '常用文件夹' ? '已在文件夹中' : `「${app.name}」已在${location}，请在整理桌面中移动`);
+  if (folderCurrent().some(a => a.path === app.path)) return toast('已在文件夹中');
+  const current = folderCurrent();
+  // 已满时列出当前文件夹应用，选一个替换；取消时不做任何改动
+  if (current.length >= 9) {
+    showMenu(innerWidth / 2, innerHeight / 2, [
+      ...current.map((old) => ({
+        label: `替换「${old.name}」`, ico: 'add', fn: () => {
+          detachFromOtherHome(app, 'folder');
+          materializeFolder();
+          folderList = pathsOf(folderCurrent()).map((p) => p === old.path ? app.path : p);
+          window.desktop.setSetting('folderApps', folderList);
+          rebuildDesktop();
+          toast(`已用「${app.name}」替换「${old.name}」`);
+        },
+      })),
+      { label: '取消', ico: 'close', fn: () => {} },
+    ], { title: '常用文件夹已满（9 格）', desc: `选择要替换为「${app.name}」的应用`, organize: false });
+    return;
+  }
+  detachFromOtherHome(app, 'folder');
+  materializeFolder();
   folderList = pathsOf(folderCurrent()); // 隐藏重复项与卸载残留不占 9 格
-  if (folderList.length >= 9) return toast('文件夹已满（9 格），长按 / 右键图标可移除');
   folderList.push(app.path);
   window.desktop.setSetting('folderApps', folderList);
   rebuildDesktop();

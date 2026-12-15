@@ -53,9 +53,14 @@ while ($true) {
     }
     'bri!' {
       try {
-        @(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop) |
-          Select-Object -First 1 | ForEach-Object { $_.WmiSetBrightness(1, [int]$arg) } | Out-Null
-        'ok'
+        $m = @(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop) | Select-Object -First 1
+        if ($null -eq $m) { 'err' }
+        else {
+          $v = [Math]::Max(0, [Math]::Min(100, [int]$arg))
+          # Get-CimInstance 返回的 CimInstance 没有可直接调用的 WmiSetBrightness 方法（PS 5.1），必须走 Invoke-CimMethod
+          $res = Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{ Timeout = [uint32]1; Brightness = [byte]$v }
+          if ($null -ne $res -and $null -ne $res.ReturnValue -and [int]$res.ReturnValue -ne 0) { 'err' } else { 'ok' }
+        }
       } catch { 'err' }
     }
     'bt'   { try { @(Get-PnpDevice -Class Bluetooth -Status OK -ErrorAction Stop).Count } catch { 'null' } }
