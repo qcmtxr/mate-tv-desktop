@@ -6,7 +6,7 @@
   "scripts": {
     "start": "electron .",
     "gen-icon": "node scripts/gen-icon.js",
-    "dist": "electron-builder"
+    "dist": "electron-builder --publish never"
   },
   "build": {
     "appId": "com.zzzai.matetvdesktop",
