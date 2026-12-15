@@ -544,10 +544,21 @@ function currentMusicApp() {
   return folderApps('music')[0] || null;
 }
 function setMusicApp(app) {
+  // 已显式指定同一应用：视为无变化，不重复写配置也不弹提示
+  if (musicApps && musicApps.length === 1 && musicApps[0] === app.path) return false;
   musicApps = [app.path];
   window.desktop.setSetting('musicApps', musicApps);
   rebuildDesktop();
   toast(`音乐卡已切换为「${app.name}」`);
+  return true;
+}
+function clearMusicApp() {
+  if (!musicApps) return false;
+  musicApps = null;
+  window.desktop.setSetting('musicApps', null);
+  rebuildDesktop();
+  toast('音乐卡已恢复自动匹配');
+  return true;
 }
 // 影视宽卡唯一数据源：自定义顺序优先，并排除已在 Dock 常驻区显示的应用
 function videoList() {
@@ -732,6 +743,7 @@ function buildHome() {
   const playBtn = $('#music-play');
   playBtn.title = playTitle;
   playBtn.setAttribute('aria-label', playTitle);
+  $('#home-music').setAttribute('aria-label', musicApp ? `音乐 · ${musicApp.name}` : '音乐 · 未绑定');
 
   // ---- 最近使用方卡：历史列表（3）+ 播放键 + 空态 ----
   const recents = recentApps(3);
@@ -977,11 +989,30 @@ function buildDrawer() {
   const dockMode = pickTarget === 'dock';
   const musicMode = pickTarget === 'music';
   const dockSet = new Set(dockMode ? pathsOf(dockFreqApps()) : []);
-  const pickedMusic = musicMode ? currentMusicApp()?.path : null;
+  // 显式指定且仍已安装的应用算“已选中”；未指定时高亮落在「自动匹配」行
+  const explicitMusic = !!(musicApps && musicApps.length);
+  const pickedMusic = musicMode && explicitMusic
+    ? ((musicApps || []).find(p => p && knownPaths().has(p)) || null)
+    : null;
   grid.classList.toggle('dock-picker', dockMode);
   grid.classList.toggle('music-picker', musicMode);
   if (dockMode) $('#drawer-title').textContent = `常驻 Dock ${dockSet.size}/${DOCK_MAX}`;
   grid.innerHTML = '';
+  if (musicMode) {
+    const autoApp = folderApps('music')[0] || null;
+    const autoOn = !explicitMusic;
+    const auto = document.createElement('button');
+    auto.type = 'button';
+    auto.className = 'drawer-auto' + (autoOn ? ' is-picked' : '');
+    auto.title = autoOn ? '当前为自动匹配' : '取消指定应用，恢复按内置顺序自动匹配';
+    auto.setAttribute('aria-pressed', String(autoOn));
+    auto.innerHTML = `<span class="drawer-auto-ico">${icon('refresh')}</span><span class="drawer-auto-main"><span class="drawer-auto-title">自动匹配</span><span class="drawer-auto-sub"></span></span><span class="drawer-auto-check">✓</span>`;
+    auto.querySelector('.drawer-auto-sub').textContent = autoApp
+      ? `按内置顺序匹配，当前匹配到：${autoApp.name}`
+      : '按内置顺序匹配；当前未找到音乐应用，将打开 Windows 音乐库';
+    auto.addEventListener('click', () => { if (autoOn) return; closeDrawer(); clearMusicApp(); });
+    grid.appendChild(auto);
+  }
   const q = drawerQuery.trim().toLowerCase();
   const list = allApps().filter(a => !q || a.name.toLowerCase().includes(q));
   for (const app of list) {
@@ -1016,7 +1047,10 @@ function buildDrawer() {
         [...grid.querySelectorAll('.drawer-app')].find(el => el.dataset.path === app.path)?.focus({ preventScroll: true });
       }
       else if (pickTarget === 'folder') addFolderApp(app);
-      else if (pickTarget === 'music') { closeDrawer(); setMusicApp(app); }
+      else if (pickTarget === 'music') {
+        if (pickedMusic === app.path) return; // 已是当前指定应用：保持抽屉，不重复写配置/提示
+        closeDrawer(); setMusicApp(app);
+      }
       else { launchApp(app); closeDrawer(); }
     });
     grid.appendChild(b);
@@ -1554,8 +1588,9 @@ $$('.card, [data-home]').forEach(card => {
       items.push(
         { label: m ? `打开 ${m.name}` : '打开 Windows 音乐库', ico: 'play', fn: openMusicHome },
         { label: '更换音乐应用…', ico: 'appstore', fn: () => openDrawer('music') },
-        { sep: true },
       );
+      if (musicApps && musicApps.length) items.push({ label: '恢复自动匹配', ico: 'refresh', fn: clearMusicApp });
+      items.push({ sep: true });
     }
     items.push({ label: '删除卡片', ico: 'delete', danger: true, fn: del });
     if (removedCards.length) items.push({ label: '恢复已删卡片', ico: 'refresh', fn: restoreAllCards });

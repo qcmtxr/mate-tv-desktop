@@ -955,7 +955,12 @@ if (!gotLock) {
           tagColor: getComputedStyle(tagEl).color, tagBg: getComputedStyle(tagEl).backgroundColor,
           name: document.querySelector('#music-name').textContent,
           sub: document.querySelector('#music-sub').textContent,
+          aria: document.querySelector('#home-music').getAttribute('aria-label'),
           ico: ico ? Math.round(ico.getBoundingClientRect().width) : 0,
+          autoRow: !!document.querySelector('#drawer-grid .drawer-auto'),
+          autoPicked: !!document.querySelector('#drawer-grid .drawer-auto.is-picked'),
+          autoSub: document.querySelector('#drawer-grid .drawer-auto-sub')?.textContent || '',
+          toast: document.querySelector('#toast').hidden ? '' : document.querySelector('#toast').textContent,
           menu: [...document.querySelectorAll('#ctx-menu .menu-item')].map(e => e.textContent),
           drawer: !document.querySelector('#drawer').hidden,
           drawerTitle: document.querySelector('#drawer-title').textContent,
@@ -980,14 +985,34 @@ if (!gotLock) {
         const el = t.find(x => !x.dataset.name.includes('音乐')) || t[0];
         if (!el) return 'no-other-app'; el.click(); return 'pick:' + el.dataset.name;
       })()`), 10800);
-      setTimeout(async () => { await state('after-pick'); await capCard('preview-music-card-picked.png'); }, 11400);
-      setTimeout(() => js(`(() => { document.querySelector('#home-music').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 600, clientY: 600 })); return 'menu'; })()`), 11600);
-      setTimeout(async () => { await cap('preview-music-menu.png'); }, 12000);
-      setTimeout(() => {
+      // 后续步骤串行执行：截图/渲染是异步的，固定时间点容易互相踩踏
+      setTimeout(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        await state('after-pick'); await capCard('preview-music-card-picked.png');
+        await js(`(() => { document.querySelector('#home-music').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 600, clientY: 600 })); return 'menu'; })()`);
+        await wait(300);
+        await cap('preview-music-menu.png');
+        await js(`(() => {
+          const b = [...document.querySelectorAll('#ctx-menu .menu-item')].find(x => x.textContent.includes('更换音乐应用'));
+          if (!b) return 'no-item'; b.click(); return 'open-picker'; })()`);
+        await wait(300);
+        await state('picker-explicit'); await cap('preview-music-picker.png');
+        // 再次点击当前已选应用：不应重复写配置或弹“已切换”提示
+        console.log('[smoke] action', await js(`(() => {
+          const el = document.querySelector('#drawer-grid .drawer-app.is-picked'); if (!el) return 'no-picked';
+          el.click(); return 'reclick:' + el.dataset.name; })()`));
+        await wait(250);
+        await state('reclick-same');
+        // 点击「自动匹配」行 → 清空 musicApps，回到自动匹配
+        console.log('[smoke] action', await js(`(() => {
+          const el = document.querySelector('#drawer-grid .drawer-auto'); if (!el) return 'no-auto';
+          el.click(); return 'auto'; })()`));
+        await wait(350);
+        await state('after-auto'); await capCard('preview-music-card-auto.png');
         if (before) config.musicApps = before; else delete config.musicApps;
         saveConfig(config);
         console.log('[smoke] music done'); app.quit();
-      }, 12600);
+      }, 11400);
     } else if (process.env.SMOKE_TEST && process.env.SMOKE_ICONS) {
       // 只跑图标全量提取 + 截图（由 extractIcons 回调收尾）
     } else if (process.env.SMOKE_TEST) {

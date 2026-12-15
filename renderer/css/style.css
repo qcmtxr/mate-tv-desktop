@@ -1058,6 +1058,29 @@ body.wall-light .hw-title { text-shadow: none; }
   display: grid; place-items: center; border-radius: 50%;
   background: var(--accent); color: #fff; font-size: 14px; font-weight: 500;
 }
+/* 「自动匹配」行：跨满整行，取消指定音乐应用 */
+#drawer-grid.music-picker .drawer-auto {
+  grid-column: 1 / -1; display: flex; align-items: center; gap: 12px;
+  padding: 12px 14px; border-radius: 16px; border: 1px solid transparent;
+  background: rgba(255, 255, 255, .35); color: var(--ink);
+  cursor: pointer; text-align: left; outline: none; transition: all .18s;
+}
+#drawer-grid.music-picker .drawer-auto:hover,
+#drawer-grid.music-picker .drawer-auto:focus-visible { background: rgba(255, 255, 255, .6); border-color: var(--ink-line); }
+#drawer-grid.music-picker .drawer-auto.is-picked { background: rgba(38, 110, 251, .12); border-color: rgba(38, 110, 251, .32); cursor: default; }
+.drawer-auto-ico {
+  flex: none; width: 44px; height: 44px; border-radius: 14px;
+  display: grid; place-items: center; background: rgba(28, 29, 36, .07); color: var(--ink);
+}
+.drawer-auto-ico svg { width: 22px; height: 22px; }
+.drawer-auto-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.drawer-auto-title { font-size: var(--fp16); font-weight: 500; color: var(--ink); }
+.drawer-auto-sub { font-size: var(--fp12); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drawer-auto-check {
+  flex: none; width: 22px; height: 22px; border-radius: 50%;
+  display: grid; place-items: center; font-size: 14px; font-weight: 500; color: transparent;
+}
+#drawer-grid.music-picker .drawer-auto.is-picked .drawer-auto-check { background: var(--accent); color: #fff; }
 #drawer-close, #settings-close, .pop-close { color: var(--ink); }
 
 /* ---------- 键盘焦点：不额外描边，表现与鼠标悬停一致 ---------- */
