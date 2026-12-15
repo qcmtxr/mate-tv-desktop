@@ -128,11 +128,12 @@ function currentSettings() {
     dockApps: config.dockApps || null,
     folderApps: config.folderApps || null,
     videoApps: config.videoApps || null,
+    musicApps: config.musicApps || null,
   };
 }
 function setSetting(key, val) {
   if (key === 'autostart') app.setLoginItemSettings({ openAtLogin: !!val });
-  else if (['glass', 'glow', 'defaultScene', 'aiAgent', 'removedCards', 'lastPage', 'dockApps', 'folderApps', 'videoApps'].includes(key)) { config[key] = val; saveConfig(config); }
+  else if (['glass', 'glow', 'defaultScene', 'aiAgent', 'removedCards', 'lastPage', 'dockApps', 'folderApps', 'videoApps', 'musicApps'].includes(key)) { config[key] = val; saveConfig(config); }
   // 切页是高频操作：只落盘，不广播 settings-changed、也不重建托盘菜单
   if (key === 'lastPage') return currentSettings();
   const s = currentSettings();
@@ -874,7 +875,7 @@ if (!gotLock) {
       setTimeout(() => { console.log('[smoke-wall] done'); app.quit(); }, 9000);
     } else if (process.env.SMOKE_TEST && process.env.SMOKE_DOCK) {
       // 常驻 Dock 选择器回归：长按 Dock 图标 → 菜单「自定义常驻 Dock」→ 多选加入/移出，配置自动还原
-      const before = JSON.stringify({ dockApps: config.dockApps ?? null, folderApps: config.folderApps ?? null, videoApps: config.videoApps ?? null });
+      const before = JSON.stringify({ dockApps: config.dockApps ?? null, folderApps: config.folderApps ?? null, videoApps: config.videoApps ?? null, musicApps: config.musicApps ?? null });
       const js = (c) => win.webContents.executeJavaScript(c);
       const cap = async (name) => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); } };
       const state = async (tag) => console.log(`[smoke] ${tag}`, await js(
@@ -908,7 +909,7 @@ if (!gotLock) {
       setTimeout(async () => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath('preview-control.png'), img.toPNG()); } catch (e) {} console.log('[smoke] control done'); app.quit(); }, 10000);
     } else if (process.env.SMOKE_TEST && process.env.SMOKE_ORGANIZE) {
       // 回归自检：800ms 长按 → 整理模式 / 菜单，拖拽排序，桌面空白右键菜单
-      const before = JSON.stringify({ dockApps: config.dockApps ?? null, folderApps: config.folderApps ?? null, videoApps: config.videoApps ?? null });
+      const before = JSON.stringify({ dockApps: config.dockApps ?? null, folderApps: config.folderApps ?? null, videoApps: config.videoApps ?? null, musicApps: config.musicApps ?? null });
       const js = (c) => win.webContents.executeJavaScript(c);
       const cap = async (name) => {
         try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath(name), img.toPNG()); }
@@ -936,6 +937,57 @@ if (!gotLock) {
       setTimeout(() => js("document.querySelector('#wallpaper').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:280,clientY:620})); true"), 9800);
       setTimeout(async () => { await state('after-blankmenu'); await cap('preview-blankmenu.png'); }, 10300);
       setTimeout(() => { Object.assign(config, JSON.parse(before)); saveConfig(config); console.log('[smoke] organize done'); app.quit(); }, 11000);
+    } else if (process.env.SMOKE_TEST && process.env.SMOKE_MUSIC) {
+      // 音乐卡回归：长按菜单入口 → 更换音乐应用抽屉（单选）→ 卡片与配置同步（结束后还原配置）
+      const before = config.musicApps ?? null;
+      const js = (c) => win.webContents.executeJavaScript(c);
+      const cap = async (name, rect) => { try { const img = await win.webContents.capturePage(rect || undefined); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); } };
+      const capCard = async (name) => {
+        const r = JSON.parse(await js("(() => { const r=document.querySelector('#home-music').getBoundingClientRect(); return JSON.stringify({x:Math.round(r.left-24),y:Math.round(r.top-24),width:Math.round(r.width+48),height:Math.round(r.height+48)}); })()"));
+        await cap(name, r);
+      };
+      const state = async (tag) => console.log(`[smoke] ${tag}`, await js(`(async () => {
+        const cfg = await window.desktop.getConfig();
+        const ico = document.querySelector('#music-art img.music-app-ico');
+        const tagEl = document.querySelector('#music-tag');
+        return JSON.stringify({
+          tag: tagEl.textContent, tagShown: getComputedStyle(tagEl).display !== 'none',
+          tagColor: getComputedStyle(tagEl).color, tagBg: getComputedStyle(tagEl).backgroundColor,
+          name: document.querySelector('#music-name').textContent,
+          sub: document.querySelector('#music-sub').textContent,
+          ico: ico ? Math.round(ico.getBoundingClientRect().width) : 0,
+          menu: [...document.querySelectorAll('#ctx-menu .menu-item')].map(e => e.textContent),
+          drawer: !document.querySelector('#drawer').hidden,
+          drawerTitle: document.querySelector('#drawer-title').textContent,
+          picked: [...document.querySelectorAll('#drawer-grid .drawer-app.is-picked')].map(e => e.dataset.name),
+          musicApps: cfg.musicApps || null,
+        });
+      })()`));
+      setTimeout(async () => { await state('initial'); await capCard('preview-music-card.png'); }, 9000);
+      setTimeout(() => js(`(() => {
+        const el = document.querySelector('#home-music'); const r = el.getBoundingClientRect();
+        el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+        return 'menu';
+      })()`), 9400);
+      setTimeout(async () => { await state('menu'); }, 9700);
+      setTimeout(() => js(`(() => {
+        const b = [...document.querySelectorAll('#ctx-menu .menu-item')].find(x => x.textContent.includes('更换音乐应用'));
+        if (!b) return 'no-item'; b.click(); return 'open-picker';
+      })()`), 10000);
+      setTimeout(async () => { await state('picker'); await cap('preview-music-picker.png'); }, 10400);
+      setTimeout(() => js(`(() => {
+        const t = [...document.querySelectorAll('#drawer-grid .drawer-app:not(.is-picked)')];
+        const el = t.find(x => !x.dataset.name.includes('音乐')) || t[0];
+        if (!el) return 'no-other-app'; el.click(); return 'pick:' + el.dataset.name;
+      })()`), 10800);
+      setTimeout(async () => { await state('after-pick'); await capCard('preview-music-card-picked.png'); }, 11400);
+      setTimeout(() => js(`(() => { document.querySelector('#home-music').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 600, clientY: 600 })); return 'menu'; })()`), 11600);
+      setTimeout(async () => { await cap('preview-music-menu.png'); }, 12000);
+      setTimeout(() => {
+        if (before) config.musicApps = before; else delete config.musicApps;
+        saveConfig(config);
+        console.log('[smoke] music done'); app.quit();
+      }, 12600);
     } else if (process.env.SMOKE_TEST && process.env.SMOKE_ICONS) {
       // 只跑图标全量提取 + 截图（由 extractIcons 回调收尾）
     } else if (process.env.SMOKE_TEST) {

@@ -518,6 +518,7 @@ let usageList = [];          // 曾经用过的应用（持久历史，按最近
 let dockApps = null;         // null = 自动优先列表
 let folderList = null;       // null = 自动（历史+Dock+全部）
 let videoOrder = null;       // null = 自动匹配影视应用；数组 = 整理模式保存的顺序
+let musicApps = null;        // null = 自动匹配音乐应用；数组 = 用户指定（取第一个仍已安装的）
 function materializeVideoOrder() {
   if (!videoOrder) videoOrder = folderApps('video').map(a => a.path);
 }
@@ -534,6 +535,19 @@ function uniqueApps(paths, used = new Set(), max = Infinity) {
     used.add(p); out.push(appByPath(p));
   }
   return out;
+}
+// 音乐卡唯一数据源：用户指定（musicApps）优先，失效或未指定时回退到自动匹配
+function currentMusicApp() {
+  for (const p of musicApps || []) {
+    if (p && knownPaths().has(p)) return appByPath(p);
+  }
+  return folderApps('music')[0] || null;
+}
+function setMusicApp(app) {
+  musicApps = [app.path];
+  window.desktop.setSetting('musicApps', musicApps);
+  rebuildDesktop();
+  toast(`音乐卡已切换为「${app.name}」`);
 }
 // 影视宽卡唯一数据源：自定义顺序优先，并排除已在 Dock 常驻区显示的应用
 function videoList() {
@@ -615,12 +629,6 @@ function folderCurrent() {
   const paths = folderList || [...pathsOf(usageList), ...pathsOf(appsData.dock), ...pathsOf(allApps())];
   return uniqueApps(paths, used, 9);
 }
-function homeAppLocation(path) {
-  if (dockFreqApps().some(a => a.path === path)) return 'Dock 常用区';
-  if (videoList().some(a => a.path === path)) return '影视宽卡';
-  if (folderCurrent().some(a => a.path === path)) return '常用文件夹';
-  return '';
-}
 function materializeFolder() {
   if (!folderList) folderList = folderCurrent().map(a => a.path);
 }
@@ -658,6 +666,7 @@ function miniIconButton(app, label, onMenu) {
   bindLongPress(b, (e) => { e.stopPropagation(); menu(e); });
   return b;
 }
+const MUSIC_COVER_HTML = '<span class="music-cover"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l10-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="16" r="3"/></svg></span>';
 function buildHome() {
   // ---- 影视宽卡：自定义列表优先，否则按开始菜单自动匹配 ----
   const videoApps = videoList();
@@ -691,24 +700,38 @@ function buildHome() {
     wi.appendChild(tip);
   }
 
-  // ---- 音乐卡：真实音乐应用优先；未安装时打开 Windows 音乐库 ----
-  // 占位态对齐 Sketch 规范：已匹配 → 真实应用图标 48×48；未匹配 → 音符封面
-  const musicApp = folderApps('music')[0] || null;
+  // ---- 音乐卡：用户指定 / 自动匹配的真实音乐应用优先；未安装时打开 Windows 音乐库 ----
+  // 占位态：已匹配 → 真实应用图标 72×72；未匹配 → 音符封面
+  const musicApp = currentMusicApp();
   const mArt = $('#music-art');
-  if (musicApp) {
-    mArt.innerHTML = '';
-    const ico = document.createElement('img');
-    ico.className = 'music-app-ico';
-    ico.src = icons[musicApp.path] || '';
-    ico.alt = '';
-    mArt.appendChild(ico);
-  } else if (!mArt.querySelector('.music-cover')) {
-    mArt.innerHTML = '<span class="music-cover"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l10-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="16" r="3"/></svg></span>';
+  const musicIcon = musicApp ? (icons[musicApp.path] || '') : '';
+  const curIco = mArt.querySelector('img.music-app-ico');
+  if (musicIcon) {
+    mArt.querySelector('.music-cover')?.remove();
+    if (curIco) {
+      // 仅在图标地址变化时替换 src，避免每次 buildHome 重建 <img> 造成重复请求与闪烁
+      if (curIco.getAttribute('src') !== musicIcon) curIco.src = musicIcon;
+    } else {
+      const ico = document.createElement('img');
+      ico.className = 'music-app-ico';
+      ico.alt = '';
+      ico.src = musicIcon;
+      mArt.appendChild(ico);
+    }
+  } else {
+    curIco?.remove();
+    if (!mArt.querySelector('.music-cover')) mArt.innerHTML = MUSIC_COVER_HTML;
   }
-  $('#music-tag').textContent = musicApp ? '已就绪' : '本地音乐';
+  // 状态标签：未接入播放状态前不自造“已就绪”，仅在无可用应用时标出回退态
+  const tag = $('#music-tag');
+  tag.textContent = musicApp ? '' : '未绑定';
+  tag.title = musicApp ? '' : '未匹配到音乐应用，将打开 Windows 音乐库';
   $('#music-name').textContent = musicApp ? musicApp.name : '音乐库';
   $('#music-sub').textContent = musicApp ? '点击打开音乐应用' : '浏览本地音乐';
-  $('#music-play').title = musicApp ? `打开 ${musicApp.name}` : '打开 Windows 音乐库';
+  const playTitle = musicApp ? `打开 ${musicApp.name}` : '打开 Windows 音乐库';
+  const playBtn = $('#music-play');
+  playBtn.title = playTitle;
+  playBtn.setAttribute('aria-label', playTitle);
 
   // ---- 最近使用方卡：历史列表（3）+ 播放键 + 空态 ----
   const recents = recentApps(3);
@@ -794,7 +817,7 @@ $('#hs-play').addEventListener('click', (e) => {
   if (r) launchApp(r); else openDrawer(false);
 });
 function openMusicHome() {
-  const app = folderApps('music')[0];
+  const app = currentMusicApp();
   if (app) launchApp(app); else window.desktop.openMusic();
 }
 $('#home-music').addEventListener('click', (e) => {
@@ -947,13 +970,16 @@ function removeDockApp(app) {
 
 // ---------- 抽屉（搜索 + 三目标添加模式） ----------
 let drawerQuery = '';
-let pickTarget = null; // null | 'page' | 'dock' | 'folder' | 'video'
-const PICK_TITLES = { page: '添加到拓展页', dock: '自定义常驻 Dock', folder: '添加到常用文件夹', video: '添加到影视宽卡' };
+let pickTarget = null; // null | 'page' | 'dock' | 'folder' | 'video' | 'music'
+const PICK_TITLES = { page: '添加到拓展页', dock: '自定义常驻 Dock', folder: '添加到常用文件夹', video: '添加到影视宽卡', music: '更换音乐应用' };
 function buildDrawer() {
   const grid = $('#drawer-grid');
   const dockMode = pickTarget === 'dock';
+  const musicMode = pickTarget === 'music';
   const dockSet = new Set(dockMode ? pathsOf(dockFreqApps()) : []);
+  const pickedMusic = musicMode ? currentMusicApp()?.path : null;
   grid.classList.toggle('dock-picker', dockMode);
+  grid.classList.toggle('music-picker', musicMode);
   if (dockMode) $('#drawer-title').textContent = `常驻 Dock ${dockSet.size}/${DOCK_MAX}`;
   grid.innerHTML = '';
   const q = drawerQuery.trim().toLowerCase();
@@ -968,6 +994,11 @@ function buildDrawer() {
       b.classList.toggle('is-dock', selected);
       b.setAttribute('aria-pressed', String(selected));
       b.title = selected ? '点击移出常驻 Dock' : '点击加入常驻 Dock';
+    } else if (musicMode) {
+      const selected = pickedMusic === app.path;
+      b.classList.toggle('is-picked', selected);
+      b.setAttribute('aria-pressed', String(selected));
+      b.title = selected ? '当前音乐卡应用' : '设为音乐卡应用';
     }
     b.appendChild(makeTile(app));
     const s = document.createElement('span');
@@ -985,6 +1016,7 @@ function buildDrawer() {
         [...grid.querySelectorAll('.drawer-app')].find(el => el.dataset.path === app.path)?.focus({ preventScroll: true });
       }
       else if (pickTarget === 'folder') addFolderApp(app);
+      else if (pickTarget === 'music') { closeDrawer(); setMusicApp(app); }
       else { launchApp(app); closeDrawer(); }
     });
     grid.appendChild(b);
@@ -1009,8 +1041,9 @@ function openDrawer(target) {
   $('#drawer').hidden = false;
   $('#organize-bar').hidden = true; // 抽屉打开时避免整理工具条遮挡标题与搜索栏
   const search = $('#drawer-search');
-  search.placeholder = pickTarget === 'dock' ? '搜索全部应用，点击添加或移除…' : '搜索应用…';
-  $('#drawer-close').title = pickTarget === 'dock' ? '完成 (Esc)' : '关闭 (Esc)';
+  search.placeholder = pickTarget === 'dock' ? '搜索全部应用，点击添加或移除…'
+    : pickTarget === 'music' ? '搜索应用，点击设为音乐卡应用…' : '搜索应用…';
+  $('#drawer-close').title = pickTarget === 'dock' || pickTarget === 'music' ? '完成 (Esc)' : '关闭 (Esc)';
   if (drawerQuery) { drawerQuery = ''; search.value = ''; } // 每次打开回到全量列表
   drawerDirty = false;
   buildDrawer(); // 模式会改变每行的点击行为与选中态，打开时始终重建
@@ -1515,7 +1548,16 @@ $$('.card, [data-home]').forEach(card => {
       toast(`已删除「${name}」，设置中可恢复`);
       notify(`已删除卡片「${name}」`, 'card');
     };
-    const items = [{ label: '删除卡片', ico: 'delete', danger: true, fn: del }];
+    const items = [];
+    if (card.dataset.home === 'music') {
+      const m = currentMusicApp();
+      items.push(
+        { label: m ? `打开 ${m.name}` : '打开 Windows 音乐库', ico: 'play', fn: openMusicHome },
+        { label: '更换音乐应用…', ico: 'appstore', fn: () => openDrawer('music') },
+        { sep: true },
+      );
+    }
+    items.push({ label: '删除卡片', ico: 'delete', danger: true, fn: del });
     if (removedCards.length) items.push({ label: '恢复已删卡片', ico: 'refresh', fn: restoreAllCards });
     if (card.dataset.home === 'folder') items.push({ sep: true }, { label: '管理文件夹应用', ico: 'add', fn: () => openDrawer('folder') });
     if (card.dataset.home === 'wide') items.push({ sep: true }, { label: '添加影视应用', ico: 'add', fn: () => openDrawer('video') });
@@ -1817,6 +1859,7 @@ document.addEventListener('keyup', (e) => {
   dockApps = cfg.dockApps || null;
   folderList = cfg.folderApps || null;
   videoOrder = cfg.videoApps || null;
+  musicApps = cfg.musicApps || null;
   appsData = await loadApps();
   // 图标提取完成得很快时可能错过 icons-ready 广播：主动拉一次兜底
   const cachedIcons = await window.desktop.getIcons();

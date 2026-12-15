@@ -10,7 +10,7 @@
 
 ## 特性
 
-- **首页四张内容卡**：影视宽卡、最近使用、华为风音乐卡、3×3 常用文件夹；音乐卡优先打开本机音乐应用，未安装时打开 Windows 音乐库，不显示虚构歌曲信息
+- **首页四张内容卡**：影视宽卡、最近使用、华为风音乐卡、3×3 常用文件夹；音乐卡优先打开本机音乐应用（长按 / 右键可「更换音乐应用…」指定任意已安装应用），未安装时打开 Windows 音乐库，不显示虚构歌曲信息
 - **双区独立玻璃 Dock**：常用区支持统一整理与拖拽排序，也可在抽屉的「自定义常驻 Dock」里勾选添加 / 移除；历史 Dock 是独立时间线，显示最近最多 3 个真实使用应用，允许与其他区域重复，悬停可查看最近打开时间
 - **全局搜索**：`Ctrl+K` 唤起，统一检索应用、操作、设置与页面，支持分组、匹配高亮、空态推荐和键盘导航
 - **控制中心与通知**：WLAN SSID、蓝牙/护眼/深色模式快捷入口、亮度与音量滑杆、系统通知列表；弹层与 Dock 使用统一的浅色玻璃材质
@@ -63,8 +63,8 @@ node node_modules/electron/install.js
 ```bash
 npm run dist
 # → dist/win-unpacked/MateTV Desktop.exe （免安装目录版，整个目录约 384 MB；直接运行，约 1 秒启动）
-# → dist/MateTV-Desktop-0.1.1-win.zip （同内容的压缩包，约 163 MB；解压一次后运行，约 1 秒启动）
-# → dist/MateTV-Desktop-0.1.1-setup.exe （NSIS 安装版，约 131 MB；安装一次，从开始菜单 / 桌面启动）
+# → dist/MateTV-Desktop-0.1.2-win.zip （同内容的压缩包，约 163 MB；解压一次后运行，约 1 秒启动）
+# → dist/MateTV-Desktop-0.1.2-setup.exe （NSIS 安装版，约 131 MB；安装一次，从开始菜单 / 桌面启动）
 ```
 
 `dir` 目标输出免安装目录，`zip` 与 `nsis` 是给分发的单文件：zip 解压一次即可运行，安装版装一次即可，两者都不会像已移除的 `portable` 那样每次启动都把约 384 MB 自解压到 `%TEMP%`（那会让启动慢十几秒）。`asar: true`，`koffi` 原生模块与 `scripts/` 通过 `asarUnpack` 外置。未配置代码签名证书时 EXE 为未签名，首次运行可能被 Windows SmartScreen 拦截。打包工具下载受阻时可用镜像：`$env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"`。
