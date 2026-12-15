@@ -8,7 +8,11 @@ const { pathToFileURL } = require('url');
 const koffi = require('koffi');
 
 // 壁纸经自定义协议流式加载（注册必须在 app ready 之前）
-protocol.registerSchemesAsPrivileged([{ scheme: 'matetv-wallpaper', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'matetv-wallpaper', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
+  { scheme: 'matetv-icon', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+]);
+const ICON_SCHEME = 'matetv-icon';
 
 // ---------- Win32 ----------
 const user32 = koffi.load('user32.dll');
@@ -25,7 +29,7 @@ function loadConfig() {
 }
 // 落盘合并：翻页/使用记录/通知是高频操作，150ms 防抖合批，退出前强制落盘（见 before-quit）
 let saveTimer = null;
-function saveConfig(cfg) { // cfg 参数保留以兼容调用方；实际写的是最新 config 对象
+function saveConfig() { // 落盘统一写全局最新 config；调用方可继续传 config 作占位实参，函数不再声明形参
   if (saveTimer) return;
   saveTimer = setTimeout(() => { saveTimer = null; writeConfigNow(); }, 150);
 }
@@ -231,7 +235,8 @@ ipcMain.handle('get-icons', () => iconMap);
 // PrivateExtractIconsW 直接取 256px jumbo 帧（拿不到退 48/32px），.lnk 目标用内置解析器解出；
 // 解不出的再经 SHGetFileInfoW 让 shell 解析关联图标（.chm/.url/IDList→imageres 等），最后 shell 直取小尺寸兑底。
 // HICON→GetDIBits→RGBA→PNG（zlib 手写编码）。缓存目录 icon-cache-v<算法版本>，文件名 md5(版本|路径)，改算法升版本即整体失效。
-let iconMap = {}; // 供渲染层在错过 icons-ready 广播时主动拉取（如启动极快或窗口重载）
+let iconMap = {}; // 路径→matetv-icon:// URL 映射（图标本体不再经 IPC base64 传输）；渲染层错过广播时主动拉取
+let iconCache = null; // { dir, idOf, allowed } — extractIcons 登记，matetv-icon 协议按需供图
 
 const gdi32 = koffi.load('gdi32.dll');
 const PrivateExtractIconsW = user32.func('int __stdcall PrivateExtractIconsW(const wchar_t *szFileName, int nIconIndex, int cxIcon, int cyIcon, void *phicon, void *piconid, uint32_t nIcons, uint32_t flags)');
@@ -312,15 +317,14 @@ function lnkInfo(p) {
     if (flags & 0x8) str();   // RELATIVE_PATH
     if (flags & 0x10) str();  // WORKING_DIR
     if (flags & 0x20) str();  // COMMAND_LINE_ARGUMENTS
-    if (flags & 0x40) {       // ICON_LOCATION："路径[,索引]"
+    if (flags & 0x40) {       // ICON_LOCATION："路径[,索引]"；路径本身可能含逗号，整体存在优先
       const il = str();
       if (il) {
         const ci = il.lastIndexOf(',');
-        if (ci > 0) {
-          const n = parseInt(il.slice(ci + 1), 10);
-          if (Number.isFinite(n)) r.iconIndex = n;
-          r.iconPath = il.slice(0, ci);
-        } else r.iconPath = il;
+        const tail = ci > 0 ? il.slice(ci + 1) : '';
+        const head = ci > 0 ? il.slice(0, ci) : il;
+        if (ci > 0 && !fs.existsSync(head) && /^\d{1,3}$/.test(tail.trim())) { r.iconIndex = parseInt(tail.trim(), 10); r.iconPath = head; }
+        else r.iconPath = il; // 整体当路径：含逗号的真实路径，或索引段由上层展开时再判
       }
     }
     return r;
@@ -482,25 +486,29 @@ async function extractIcons(apps) {
   const outDir = path.join(app.getPath('userData'), `icon-cache-v${ICON_CACHE_VER}`);
   fs.mkdirSync(outDir, { recursive: true });
   const idOf = (p) => crypto.createHash('md5').update(`${ICON_CACHE_VER}|${p}`).digest('hex').slice(0, 12);
+  iconCache = { dir: outDir, idOf, allowed: new Set(apps.map((a) => a.path.toLowerCase())) };
+  const iconUrl = (p) => `${ICON_SCHEME}://icon/?p=${encodeURIComponent(p)}`;
   const missFile = path.join(outDir, 'missing.json');
   const readMissing = () => {
     try { return new Set(JSON.parse(fs.readFileSync(missFile, 'utf8'))); } catch { return new Set(); }
   };
-  const readCachedIcons = () => {
+  // 已确认无法提取图标的快捷方式记入 missing.json，避免每次启动都重跑提取
+  const readCachedIcons = async () => {
     const missing = readMissing();
-    const icons = {};
+    const fresh = [];
     for (const a of apps) {
       const f = path.join(outDir, idOf(a.path) + '.png');
-      if (fs.existsSync(f)) icons[a.path] = 'data:image/png;base64,' + fs.readFileSync(f).toString('base64');
-      else if (!missing.has(a.path)) return null; // 出现从未提取过的新应用 → 走增量提取
-      // 已确认无法提取图标的快捷方式记入 missing.json，避免每次启动都重跑提取
+      if (!fs.existsSync(f)) { if (!missing.has(a.path)) return null; continue; } // 新应用 → 走增量提取
+      fresh.push([a.path, f]);
     }
+    const icons = {};
+    await Promise.all(fresh.map(async ([p2, f]) => { icons[p2] = iconUrl(p2); }));
     return icons;
   };
   const finishIcons = (icons, tag) => {
     iconMap = icons;
-    const sample = Object.values(icons)[0];
-    const dim = sample ? (() => { const b = Buffer.from(sample.split(',')[1], 'base64'); return `${b.readUInt32BE(16)}x${b.readUInt32BE(20)}`; })() : 'n/a';
+    let dim = 'n/a';
+    if (iconCache) { try { const sf0 = apps.map((a) => path.join(iconCache.dir, iconCache.idOf(a.path) + '.png')).find(fs.existsSync); if (sf0) { const b = fs.readFileSync(sf0); dim = `${b.readUInt32BE(16)}x${b.readUInt32BE(20)}`; } } catch { /* 取样失败不致命 */ } }
     console.log(`[icons] ${tag} ${Object.keys(icons).length} @ ${dim}`);
     // 缓存命中是同步完成的，可能早于页面注册监听：等页面加载完再发，否则广播会被丢弃
     const sendIcons = () => { if (win && !win.isDestroyed()) win.webContents.send('icons-ready', icons); };
@@ -517,13 +525,13 @@ async function extractIcons(apps) {
     }, 1500);
   };
   // 缓存命中：直接回传；增量部分用 koffi 在主进程内提取（无子进程）
-  const cached = readCachedIcons();
+  const cached = await readCachedIcons();
   if (cached) return finishIcons(cached, 'cache hit');
   const missing = readMissing();
   const icons = {};
   for (const a of apps) {
     const f = path.join(outDir, idOf(a.path) + '.png');
-    if (fs.existsSync(f)) { icons[a.path] = 'data:image/png;base64,' + fs.readFileSync(f).toString('base64'); continue; }
+    if (fs.existsSync(f)) { icons[a.path] = iconUrl(a.path); continue; }
     if (missing.has(a.path)) continue;
     const isLnk = /\.lnk$/i.test(a.path);
     const info = isLnk ? lnkInfo(a.path) : null;
@@ -565,7 +573,7 @@ async function extractIcons(apps) {
     }
     if (!png && effTarget && fs.existsSync(effTarget)) png = shellIconPng(effTarget, false) || shellIconPng(effTarget, true); // ⑤ 目标文件的 shell 图标（exe/dll 直取不加箭头）
     if (!png) png = shellIconPng(a.path, false) || shellIconPng(a.path, true); // ⑥ 最后兑底：shell 直取（此路会烤入快捷方式小箭头）
-    if (png) { fs.writeFileSync(f, png); icons[a.path] = 'data:image/png;base64,' + png.toString('base64'); }
+    if (png) { fs.writeFileSync(f, png); icons[a.path] = iconUrl(a.path); }
     else missing.add(a.path);
     await new Promise((r) => setImmediate(r)); // 逐个让出事件循环，避免主进程长时间阻塞
   }
@@ -696,11 +704,20 @@ function computeQuick() {
     };
     quickCacheTs = Date.now();
     quickPending = null;
+    // 结果主动推给渲染层，取代渲染层每 30s 轮询 getQuickState()（避免两路轮询叠加触发额外查询）
+    if (win && !win.isDestroyed() && !win.webContents.isDestroyed() && !win.webContents.isLoading()) {
+      win.webContents.send('quick-state', quickCache);
+    }
     return quickCache;
   })().catch((e) => { quickPending = null; console.error('[quick]', e); return quickCache; });
   return quickPending;
 }
-ipcMain.handle('get-quick-state', () => (quickCache && Date.now() - quickCacheTs < 15000) ? quickCache : computeQuick());
+ipcMain.handle('get-quick-state', () => {
+  // 首次启动尚未采集时返回占位值，不在这里触发采集（首次采集已延后，见 whenReady）；
+  // 有过缓存且已过期时才顺带刷新（面板打开时拿到的就是新值）
+  if (!quickCache) return { net: { connected: false, unknown: true }, bt: false, volume: null, brightness: null };
+  return (Date.now() - quickCacheTs < 15000) ? quickCache : computeQuick();
+});
 ipcMain.handle('set-volume', (_e, v) => {
   const val = Math.max(0, Math.min(100, v | 0));
   if (quickCache) quickCache.volume = val; // 立即回写，避免面板轮询拿旧值把滑杆弹回去
@@ -801,12 +818,35 @@ if (!gotLock) {
         return new Response(resp.body, { status: resp.status, headers });
       } catch { return new Response('not found', { status: 404 }); }
     });
+    // 图标协议：渲染层按需加载 PNG（启动时只传路径→URL 映射，不再全量 base64 IPC）
+    protocol.handle(ICON_SCHEME, async (req) => {
+      try {
+        const p = new URL(req.url).searchParams.get('p') || '';
+        if (!iconCache || !iconCache.allowed.has(p.toLowerCase())) return new Response('forbidden', { status: 403 });
+        const f = path.join(iconCache.dir, iconCache.idOf(p) + '.png');
+        if (!fs.existsSync(f)) return new Response('not found', { status: 404 });
+        const resp = await net.fetch(pathToFileURL(f).toString());
+        return new Response(resp.body, { status: resp.status, headers: { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' } });
+      } catch { return new Response('error', { status: 500 }); }
+    });
     createWindow();
     createTray();
     extractIcons(scanApps()).catch((e) => console.error('[icons] extract crashed:', e));
-    computeQuick();
+    // 首次采集延后：避免登录瞬间窗口绘制、图标缓存与 PowerShell 启动/Add-Type 编译同时抢 CPU
+    setTimeout(() => computeQuick(), 4000);
     // 最小化到任务栏时没人看面板：跳过周期采集，避免后台白跑 PowerShell/netsh
-    setInterval(() => { if (!win || win.isDestroyed() || win.isMinimized()) return; computeQuick(); }, 30000);
+    // 状态面板只在看得见时才有意义：聚焦 30s 一轮，失焦/最小化降为 3min 一轮；聚焦瞬间立即刷新
+    const POLL_ACTIVE = 30000, POLL_IDLE = 3 * 60 * 1000;
+    let pollTimer = setInterval(pollTick, POLL_IDLE);
+    function pollTick() {
+      if (!win || win.isDestroyed()) return;
+      const visible = !win.isMinimized() && win.isFocused();
+      computeQuick();
+      clearInterval(pollTimer);
+      pollTimer = setInterval(pollTick, visible ? POLL_ACTIVE : POLL_IDLE);
+    }
+    win.on('focus', () => { clearInterval(pollTimer); pollTimer = setInterval(pollTick, POLL_ACTIVE); });
+    win.on('show', () => { if (quickCache) computeQuick(); }); // 启动时的首次 show 不触发；之后从最小化恢复才刷新
     screen.on('display-metrics-changed', resizeAll);
     powerMonitor.on('resume', resizeAll);
     if (!globalShortcut.register('CommandOrControl+Alt+M', () => { if (win) { win.restore(); win.show(); win.focus(); sendToBottom(); } })) {

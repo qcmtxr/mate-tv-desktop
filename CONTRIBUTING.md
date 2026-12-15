@@ -26,7 +26,7 @@ ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ node node_modules/electr
 | `renderer/index.html` | DOM 骨架、SVG 图标遮罩定义 |
 | `renderer/css/style.css` | 设计令牌、卡片 / Dock / 菜单 / 整理模式样式 |
 | `renderer/js/*.js` | 数据层、UI 组装、TV 交互内核、拖拽排序 |
-| `scripts/` | 运行时或构建期脚本（`gen-icon.js`、`extract-icons.ps1`、`audio.ps1`） |
+| `scripts/` | 运行时或构建期脚本（`gen-icon.js`、`sysinfo.ps1`） |
 | `tools/` | 一次性素材加工脚本，需自备设计资产，不参与运行与打包 |
 | `assets/`、`build/` | 托盘 / 应用图标资源 |
 | `docs/` | 截图、开发记录 |

@@ -115,7 +115,7 @@ LICENSE  NOTICE.md  CONTRIBUTING.md
 - 仅支持 Windows，暂为单显示器（每个屏幕各开一个窗口尚未实现）
 - 首页四张卡通过统一整理模式或 TV 编辑菜单管理；「最近使用」是时间序只读区，只能拖出，不能直接排序
 - 视频壁纸为软件解码，GPU 占用仍有优化空间
-- 打包体积主要来自内置 HarmonyOS Sans 字体（7 个字重约 57 MB）
+- 打包体积主要来自内置 HarmonyOS Sans 字体（3 个字重约 24 MB）
 
 ## 许可与声明
 

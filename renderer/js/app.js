@@ -763,17 +763,24 @@ window.desktop.getDeviceInfo().then(info => {
 });
 
 // ---------- 右上角功能对接 ----------
-async function refreshNetwork() {
-  // 复用主进程快捷状态缓存（30s 周期采集已覆盖网络），不再单独起 netsh/PowerShell
-  const { net: n } = await window.desktop.getQuickState();
+function applyNetwork(n) {
   const b = $('#btn-network');
   b.classList.toggle('off', n.connected === false && !n.unknown);
   b.title = n.connected
     ? `已连接：${n.ssid || 'WLAN'}${n.signal != null ? `（信号 ${n.signal}%）` : ''} · 点击打开网络设置`
     : (n.unknown ? '网络状态暂不可用 · 点击打开网络设置' : 'WLAN 未连接 · 点击打开网络设置');
 }
+async function refreshNetwork() {
+  // 复用主进程快捷状态缓存（主进程按可见性周期采集并推送），不再单独轮询
+  const { net: n } = await window.desktop.getQuickState();
+  applyNetwork(n);
+}
 refreshNetwork();
-setInterval(() => { if (!document.hidden) refreshNetwork(); }, 30000);
+// 主进程 computeQuick 完成后推送结果：替代 30s 轮询，控制中心打开时同步刷新
+window.desktop.onQuickState((s) => {
+  applyNetwork(s.net);
+  if (!$('#control-pop').hidden) applyQuick(s);
+});
 $('#btn-network').addEventListener('click', () => launch('ms-settings:network-wifi', '网络'));
 $('#avatar').addEventListener('click', () => launch('ms-settings:yourinfo', '账户'));
 $('#set-win-settings').addEventListener('click', () => launch('ms-settings:', 'Windows 设置'));
@@ -1560,11 +1567,9 @@ window.desktop.onWallpaperChanged(() => notify('壁纸已更换', 'wall'));
 $('#btn-search').addEventListener('click', () => openSearch());
 
 // ---------- 控制中心 ----------
-let quickTimer = 0;
 // 轨道已播放部分用 --p 表示，纯 CSS 渐变绘制，拖动时无需额外元素
 function paintRange(el) { if (el) el.style.setProperty('--p', `${el.value}%`); }
-async function refreshQuick() {
-  const s = await window.desktop.getQuickState();
+function applyQuick(s) {
   $('#cc-wifi-sub').textContent = s.net.connected ? (s.net.ssid || '已连接') : (s.net.unknown ? '打开网络设置' : '未连接');
   $('#cc-wifi').classList.toggle('off', s.net.connected === false && !s.net.unknown);
   $('#cc-bt-sub').textContent = s.bt ? '已开启' : '关闭';
@@ -1576,19 +1581,19 @@ async function refreshQuick() {
   else { briRow.style.display = ''; if (document.activeElement !== $('#cc-brightness')) $('#cc-brightness').value = s.brightness; }
   paintRange($('#cc-brightness'));
 }
+async function refreshQuick() {
+  applyQuick(await window.desktop.getQuickState());
+}
 function openControl() {
   if (!$('#notif-pop').hidden) closeNotifs();
   markOpener();
   $('#control-pop').hidden = false;
   refreshQuick();
   openPanelFocus('#control-pop', '#cc-wifi');
-  clearInterval(quickTimer);
-  quickTimer = setInterval(refreshQuick, 5000);
 }
 function closeControl() {
   if ($('#control-pop').hidden) return;
   $('#control-pop').hidden = true;
-  clearInterval(quickTimer);
   closePanelFocus();
 }
 $('#btn-control').addEventListener('click', () => { $('#control-pop').hidden ? openControl() : closeControl(); });
@@ -1598,7 +1603,7 @@ $('#cc-bt').addEventListener('click', () => launch('ms-settings:bluetooth', '蓝
 $('#cc-eye').addEventListener('click', () => launch('ms-settings:nightlight', '夜间光'));
 $('#cc-dark').addEventListener('click', () => launch('ms-settings:colors', '主题'));
 // range 的 input 每帧都会触发；系统调用放到 change（松开）执行，
-// 避免拖拽时反复启动 PowerShell（audio.ps1 需现场编译 C#，单次数百毫秒）
+// 避免拖拽时高频触发系统调用造成卡顿
 $('#cc-volume').addEventListener('input', (e) => { $('#cc-vol-val').textContent = e.target.value; paintRange(e.target); });
 $('#cc-volume').addEventListener('change', (e) => window.desktop.setVolume(+e.target.value));
 $('#cc-brightness').addEventListener('input', (e) => paintRange(e.target));

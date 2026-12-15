@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('desktop', {
   getDeviceInfo: () => ipcRenderer.invoke('get-device-info'),
   getNetworkInfo: () => ipcRenderer.invoke('get-network-info'),
   getQuickState: () => ipcRenderer.invoke('get-quick-state'),
+  onQuickState: (cb) => ipcRenderer.on('quick-state', (_e, s) => cb(s)),
   setVolume: (v) => ipcRenderer.invoke('set-volume', v),
   setBrightness: (v) => ipcRenderer.invoke('set-brightness', v),
   pushNotification: (n) => ipcRenderer.invoke('push-notification', n),
