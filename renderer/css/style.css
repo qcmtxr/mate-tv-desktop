@@ -270,7 +270,9 @@ body.wall-light .music-sub { color: var(--ink-2); }
 .home-folder .mini-btn .tile { width: 52px; height: 52px; border-radius: var(--r-icon); font-size: var(--fp18); }
 
 /* ---------- Page Indicator（Vision 胶囊光点） ---------- */
-#scene-bar { display: flex; justify-content: center; align-items: center; gap: 10px; margin-bottom: 10px; }
+/* 页码光点与 Dock 同属「底部组」：一起贴底、一起随任务栏显隐升降；
+   它的底边 = Dock 顶边 + 14px（--tb + Dock 高 102 + 间距 14） */
+#scene-bar { position: absolute; left: 0; right: 0; bottom: calc(var(--tb) + 126px); display: flex; justify-content: center; align-items: center; gap: 10px; }
 #scene-pill {
   display: flex; align-items: center; gap: 10px;
   background: var(--glass-dim); border-radius: 11px; padding: 7px 12px;
