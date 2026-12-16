@@ -720,7 +720,7 @@ body.wall-light .hs-play { background: rgba(28, 29, 36, .35); color: #fff; }
 
 /* ===== 清透为默认；高斯模糊为可选开关（body.glass-blur） ===== */
 body.glass-blur .home-wide, body.glass-blur .home-square, body.glass-blur .home-folder,
-body.glass-blur .dock-group, body.glass-blur .status-btn, body.glass-blur .status-ico-wrap,
+body.glass-blur .dock-group, body.glass-blur .status-btn,
 body.glass-blur .avatar, body.glass-blur #drawer-panel, body.glass-blur #folder-panel,
 body.glass-blur #settings-panel, body.glass-blur #control-pop, body.glass-blur #notif-pop,
 body.glass-blur #search-panel, body.glass-blur #scene-pill, body.glass-blur #toast,
