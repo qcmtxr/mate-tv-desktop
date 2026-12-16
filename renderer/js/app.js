@@ -1077,7 +1077,7 @@ $('#avatar').addEventListener('click', () => launch('ms-settings:yourinfo', '账
 $('#set-win-settings').addEventListener('click', () => launch('ms-settings:', 'Windows 设置'));
 
 // ---------- Dock（常用区可自定义 + 右区=使用历史） ----------
-const DOCK_MAX = 5; // Vision 单组 ≤6（含全部应用键）
+const DOCK_MAX = 6; // 常驻应用上限（另加末尾全部应用键，共 7 项）
 function dockFreqApps() {
   return uniqueApps(dockApps || pathsOf(appsData.dock), new Set(), DOCK_MAX);
 }

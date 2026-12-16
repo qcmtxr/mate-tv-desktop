@@ -127,7 +127,7 @@ npm start          # 启动，托盘常驻
 
 Vision 实测规格 → 落地：
 - Page Indicator：玻璃胶囊容器（84×20 r10 白20%）+ 6px 圆点 + 12×6 激活条 r3 → `#scene-pill`
-- ToolBar：高 96、单组 ≤6 项 → Dock min-height 102、常用组 5 应用+全部应用=6
+- ToolBar：高 96、单组 ≤6 项 → Dock min-height 102、常用组 5 应用+全部应用=6（2026-12-17 放宽为 6 应用+全部应用=7）
 - AppBar：高 60 → 状态栏 64、圆钮 44
 - focus 蓝 #266EFB → `--accent`
 - fp 字阶（12/14/16/18/20/30/36/40/48/60，medium/regular，normal/focus 双态）→ 字重映射参照
