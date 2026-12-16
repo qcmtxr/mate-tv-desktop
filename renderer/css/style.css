@@ -109,8 +109,8 @@ svg { display: block; }
 .avatar svg { width: 27px; height: 27px; }
 
 /* ---------- Hero：实机居中大时钟 + 单行日期线 ---------- */
-/* 按智慧屏参考图：时钟顶落在屏高 20%，顶部留出大片壁纸 */
-#hero { text-align: center; margin-top: 60px; }
+/* 时钟顶距状态栏图标行 14px（保持原版紧凑排布） */
+#hero { text-align: center; margin-top: 4px; }
 #clock {
   font-size: var(--clock); font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -125,7 +125,7 @@ svg { display: block; }
 #dl-wicon { font-size: var(--fp18); }
 
 /* ---------- 场景容器 ---------- */
-#scenes { flex: 1; margin: 26px 0 0; }
+#scenes { flex: 1; margin: 26px 0 10px; }
 .scene { display: none; height: 100%; }
 .scene.active { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; animation: scene-in .38s cubic-bezier(.2, .8, .25, 1); }
 .scene.active[data-scene="home"] { display: flex; align-items: center; justify-content: center; }
@@ -267,7 +267,7 @@ body.wall-light .music-sub { color: var(--ink-2); }
 .home-folder .mini-btn .tile { width: 52px; height: 52px; border-radius: var(--r-icon); font-size: var(--fp18); }
 
 /* ---------- Page Indicator（Vision 胶囊光点） ---------- */
-#scene-bar { display: flex; justify-content: center; align-items: center; gap: 10px; margin-bottom: 53px; }
+#scene-bar { display: flex; justify-content: center; align-items: center; gap: 10px; margin-bottom: 10px; }
 #scene-pill {
   display: flex; align-items: center; gap: 10px;
   background: var(--glass-dim); border-radius: 11px; padding: 7px 12px;
