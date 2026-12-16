@@ -88,27 +88,31 @@ svg { display: block; }
 
 /* ---------- AppBar（Vision 高 60→64） ---------- */
 #statusbar { display: flex; justify-content: flex-end; align-items: center; min-height: 66px; }
-#status-icons { display: flex; align-items: center; gap: 26px; }
-/* 右上角与卡片/Dock 同为「沉浸光感玻璃」：15% 白玻璃 + 白描边 + 顶部高光 + 分层阴影，
-   背景透出壁纸环境光（--wall-accent），不再是固定深色底 */
+/* 右上角收敛为单枚玻璃胶囊：搜索 / 控制中心 / 通知，不再并排五枚独立圆钮 */
+.status-pill {
+  display: flex; align-items: center; gap: 2px; padding: 4px;
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, .15); border: 1px solid rgba(255, 255, 255, .26);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), 0 12px 32px rgba(0, 0, 0, .18);
+}
 .status-btn {
-  width: 55px; height: 55px; border-radius: 50%;
-  background: rgba(255, 255, 255, .15); border: 1px solid rgba(255, 255, 255, .26);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), 0 12px 32px rgba(0, 0, 0, .18);
-  color: #fff; display: flex; align-items: center; justify-content: center;
-  cursor: pointer; transition: background .2s;
+  position: relative;
+  width: 44px; height: 44px; border: none; border-radius: 50%;
+  background: transparent; color: #fff;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; transition: background .18s, color .18s;
 }
-.status-btn:hover { background: rgba(255, 255, 255, .26); }
-.status-btn svg { width: 25px; height: 25px; }
-.status-btn:focus-visible { outline: none; background: rgba(255, 255, 255, .26); }
-.avatar {
-  width: 55px; height: 55px; border-radius: 50%;
-  background: rgba(255, 255, 255, .15); border: 1px solid rgba(255, 255, 255, .26);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), 0 12px 32px rgba(0, 0, 0, .18);
-  color: #fff; display: flex; align-items: center; justify-content: center;
-  font-size: var(--fp16); font-weight: 600;
+.status-btn:hover { background: rgba(255, 255, 255, .18); }
+.status-btn:focus-visible { outline: none; background: rgba(255, 255, 255, .24); }
+.status-btn.is-open { background: rgba(255, 255, 255, .28); }
+.st-glyph { display: flex; }
+.status-btn svg { width: 22px; height: 22px; }
+/* WLAN 断开时只在控制中心键亮一个状态点：网络信息归入控制中心，不再单列网络键 */
+.status-dot {
+  position: absolute; top: 8px; right: 8px; width: 7px; height: 7px; border-radius: 50%;
+  background: #ffb64a; box-shadow: 0 0 0 1.5px rgba(16, 18, 26, .35);
 }
-.avatar svg { width: 27px; height: 27px; }
+.status-dot[hidden] { display: none; }
 
 /* ---------- Hero：实机居中大时钟 + 单行日期线 ---------- */
 /* 状态栏图标底 → 时钟顶 = 14px（图标 55px、状态栏行高 66px 时对应此值） */
@@ -579,16 +583,15 @@ body.no-glow #cursor-glow { display: none; }
 #settings-panel::-webkit-scrollbar { width: 5px; }
 #settings-panel::-webkit-scrollbar-thumb { background: rgba(28, 29, 36, .25); border-radius: 3px; }
 
-/* ---------- 右上角功能态 ---------- */
-.avatar { cursor: pointer; }
-.avatar:hover, .avatar:focus-visible { outline: none; background: rgba(255, 255, 255, .26); }
 /* 浅色壁纸：玻璃变浅，图标切墨色（与卡片文字同一套自适应） */
-body.wall-light .status-btn, body.wall-light .avatar { color: var(--ink); }
-.status-btn.off { opacity: .45; }
+body.wall-light .status-pill { background: rgba(255, 255, 255, .34); border-color: rgba(255, 255, 255, .58); }
+body.wall-light .status-btn { color: var(--ink); }
+body.wall-light .status-btn:hover { background: rgba(28, 29, 36, .07); }
+body.wall-light .status-btn.is-open { background: rgba(28, 29, 36, .11); }
 
 /* ===== 控制中心 / 通知中心（标题栏逻辑重构） ===== */
 #control-pop, #notif-pop {
-  position: absolute; top: 108px; right: 45px; z-index: 14;
+  position: absolute; top: 108px; right: 69px; z-index: 14;
   width: 380px; border-radius: var(--r-card); padding: 18px;
   background: var(--glass-strong); color: var(--ink);
   border: 1px solid rgba(255, 255, 255, .45);
@@ -672,13 +675,13 @@ body.wall-light .status-btn, body.wall-light .avatar { color: var(--ink); }
 .notif-text { font-size: var(--fp14); color: var(--ink); word-break: break-all; }
 .notif-ts { font-size: var(--fp12); color: var(--ink-3); margin-top: 3px; }
 .notif-empty { text-align: center; color: var(--ink-3); font-size: var(--fp14); padding: 30px 0; }
-/* 未读角标 */
-#btn-notif { position: relative; }
+/* 未读角标：落在胶囊内按钮右上角，不再溢出玻璃边界 */
 .badge {
-  position: absolute; top: -2px; right: -2px;
-  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
-  background: #e64545; color: #fff; font-size: 10px; font-weight: 600;
+  position: absolute; top: 4px; right: 3px;
+  min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px;
+  background: #e64545; color: #fff; font-size: 9.5px; font-weight: 600; line-height: 1;
   display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 0 0 1.5px rgba(16, 18, 26, .28);
 }
 .badge[hidden] { display: none; }
 
@@ -715,8 +718,7 @@ body.wall-light .hs-play { background: rgba(28, 29, 36, .35); color: #fff; }
 
 /* ===== 清透为默认；高斯模糊为可选开关（body.glass-blur） ===== */
 body.glass-blur .home-wide, body.glass-blur .home-square, body.glass-blur .home-folder,
-body.glass-blur .dock-group, body.glass-blur .status-btn,
-body.glass-blur .avatar, body.glass-blur #drawer-panel,
+body.glass-blur .dock-group, body.glass-blur .status-pill, body.glass-blur #drawer-panel,
 body.glass-blur #settings-panel, body.glass-blur #control-pop, body.glass-blur #notif-pop,
 body.glass-blur #search-panel, body.glass-blur #scene-pill, body.glass-blur #toast,
 body.glass-blur #mini-prompt, body.glass-blur #organize-bar {

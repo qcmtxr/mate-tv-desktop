@@ -15,11 +15,9 @@ const NOTIF_BUBBLE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentCo
 function applyIcons() {
   const set = (sel, n) => { const el = $(sel); if (el) el.innerHTML = icon(n); };
   set('#btn-search', 'search');
-  // WLAN 保留 HTML 里的线性图标，避免替换成实心图标后与其它状态图标不一致
-  const ctl = $('#btn-control');
-  if (ctl) ctl.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2.2"/><circle cx="8" cy="16" r="2.2"/></svg>';
-  // 个人中心（Windows 账户）按钮：官方 ic_public_contacts 人形
-  set('#avatar', 'contacts');
+  // 控制中心：线性滑杆图标注入独立 glyph 容器，保留旁侧 WLAN 状态点
+  const ctl = $('#control-glyph');
+  if (ctl) ctl.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2.1"/><circle cx="8" cy="16" r="2.1"/></svg>';
   // 消息按钮：自绘宽尾气泡 + 三点（与 index.html 内联图形一致）
   const nf = $('#btn-notif');
   if (nf) nf.innerHTML = NOTIF_BUBBLE_SVG + '<span id="notif-badge" class="badge" hidden></span>';
@@ -1046,34 +1044,29 @@ window.desktop.onMediaState((s) => {
   renderMusicCard();
 });
 window.desktop.getMediaState().then((s) => { if (s && s.has && !media.has) { media = s; renderMusicCard(); } }).catch(() => {});
-window.desktop.getDeviceInfo().then(info => {
-  if (info?.username) {
-    $('#avatar').title = `Windows 账户：${info.username}`;
-    $('#avatar').setAttribute('aria-label', `Windows 账户：${info.username}`);
-  }
-});
 
 // ---------- 右上角功能对接 ----------
-function applyNetwork(n) {
-  const b = $('#btn-network');
-  b.classList.toggle('off', n.connected === false && !n.unknown);
-  b.title = n.connected
-    ? `已连接：${n.ssid || 'WLAN'}${n.signal != null ? `（信号 ${n.signal}%）` : ''} · 点击打开网络设置`
-    : (n.unknown ? '网络状态暂不可用 · 点击打开网络设置' : 'WLAN 未连接 · 点击打开网络设置');
+// 右上角只保留三枚功能键：搜索 / 控制中心 / 通知。网络状态、蓝牙、亮度、音量统一收进控制中心，
+// 移除与面板入口重复的独立网络键和 Windows 账户外跳键。
+function setStatusOpen(id, on) {
+  const b = $(id);
+  if (!b) return;
+  b.classList.toggle('is-open', on);
+  b.setAttribute('aria-expanded', String(on));
 }
-async function refreshNetwork() {
-  // 复用主进程快捷状态缓存（主进程按可见性周期采集并推送），不再单独轮询
-  const { net: n } = await window.desktop.getQuickState();
-  applyNetwork(n);
+const netDot = $('#cc-net-dot');
+function applyNetDot(n) {
+  const off = !!n && n.connected === false && !n.unknown;
+  if (netDot) netDot.hidden = !off;
+  const b = $('#btn-control');
+  if (b) b.title = off ? '控制中心 · WLAN 未连接' : '控制中心';
 }
-refreshNetwork();
+window.desktop.getQuickState().then((s) => { if (s) applyNetDot(s.net); }).catch(() => {});
 // 主进程 computeQuick 完成后推送结果：替代 30s 轮询，控制中心打开时同步刷新
 window.desktop.onQuickState((s) => {
-  applyNetwork(s.net);
+  applyNetDot(s.net);
   if (!$('#control-pop').hidden) applyQuick(s);
 });
-$('#btn-network').addEventListener('click', () => launch('ms-settings:network-wifi', '网络'));
-$('#avatar').addEventListener('click', () => launch('ms-settings:yourinfo', '账户'));
 $('#set-win-settings').addEventListener('click', () => launch('ms-settings:', 'Windows 设置'));
 
 // ---------- Dock（常用区可自定义 + 右区=使用历史） ----------
@@ -1486,6 +1479,7 @@ function openSearch(initial = '') {
   searchQuery = initial;
   $('#search-input').value = initial;
   $('#search-pop').hidden = false;
+  setStatusOpen('#btn-search', true);
   renderSearch();
   openPanelFocus('#search-pop', '#search-input', true);
 }
@@ -1493,6 +1487,7 @@ function closeSearch() {
   if ($('#search-pop').hidden) return;
   const input = $('#search-input');
   $('#search-pop').hidden = true;
+  setStatusOpen('#btn-search', false);
   closePanelFocus();
   searchQuery = '';   // 下次打开回到推荐
   input.value = '';
@@ -1867,15 +1862,18 @@ async function refreshQuick() {
   applyQuick(await window.desktop.getQuickState());
 }
 function openControl() {
+  closeSearch();               // 三键互斥：同一时刻只开一个面板
   if (!$('#notif-pop').hidden) closeNotifs();
   markOpener();
   $('#control-pop').hidden = false;
+  setStatusOpen('#btn-control', true);
   refreshQuick();
   openPanelFocus('#control-pop', '#cc-wifi');
 }
 function closeControl() {
   if ($('#control-pop').hidden) return;
   $('#control-pop').hidden = true;
+  setStatusOpen('#btn-control', false);
   closePanelFocus();
 }
 $('#btn-control').addEventListener('click', () => { $('#control-pop').hidden ? openControl() : closeControl(); });
@@ -1932,11 +1930,13 @@ async function renderNotifs() {
   }
 }
 async function openNotifs() {
+  closeSearch();               // 三键互斥：同一时刻只开一个面板
   if (!$('#control-pop').hidden) closeControl();
   markOpener();
   const { readTs } = await window.desktop.getNotifications(); // 打开前的已读点作为高亮基准
   notifBaseTs = readTs || -1; // 从未标记已读时用 -1，保证首次打开也能看到未读高亮
   $('#notif-pop').hidden = false;
+  setStatusOpen('#btn-notif', true);
   renderNotifs();
   openPanelFocus('#notif-pop', '#notif-close');
   window.desktop.markNotificationsRead(); // 角标立即清零，但当前列表保留未读高亮
@@ -1944,6 +1944,7 @@ async function openNotifs() {
 function closeNotifs() {
   if ($('#notif-pop').hidden) return;
   $('#notif-pop').hidden = true;
+  setStatusOpen('#btn-notif', false);
   notifBaseTs = 0;
   closePanelFocus();
 }
