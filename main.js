@@ -11,8 +11,6 @@ const koffi = require('koffi');
 protocol.registerSchemesAsPrivileged([
   { scheme: 'matetv-wallpaper', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
   { scheme: 'matetv-icon', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
-  // 影视卡接管播放：与壁纸同样的特权（含 stream / corsEnabled，否则 <video> 会被 URL 安全检查拦下）
-  { scheme: 'matetv-media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
 ]);
 const ICON_SCHEME = 'matetv-icon';
 
@@ -701,14 +699,7 @@ const MEDIA_MOCK = (process.env.SMOKE_TEST && process.env.SMOKE_MEDIA) ? (() => 
     px[o] = 90 + x * 6; px[o + 1] = 70 + y * 4; px[o + 2] = 190; px[o + 3] = 255;
   }
   const noThumb = !!process.env.SMOKE_MEDIA_NO_THUMB; // 模拟无封面、无歌手的通用播放器（如浏览器视频）
-  // 冒烟用视频会话：SMOKE_MEDIA_VIDEO 指向一个本地视频文件，验证「卡片内接管播放」整条链路
-  const videoFile = process.env.SMOKE_MEDIA_VIDEO || '';
-  const video = videoFile ? {
-    has: true, status: 'playing', title: '冒烟测试视频', artist: '', album: '',
-    app: 'PotPlayerMini64.exe', canNext: false, canPrev: false, canPlayPause: true,
-    thumb: '', position: 0, duration: 0, file: videoFile,
-  } : null;
-  const music = noThumb ? {
+  return noThumb ? {
     has: true, status: 'playing', title: '示例视频标题', artist: '', album: '',
     app: 'chrome.exe', canNext: true, canPrev: true, canPlayPause: true, thumb: '',
   } : {
@@ -716,8 +707,6 @@ const MEDIA_MOCK = (process.env.SMOKE_TEST && process.env.SMOKE_MEDIA) ? (() => 
     app: 'MockPlayer', canNext: true, canPrev: true, canPlayPause: true,
     thumb: 'data:image/png;base64,' + pngEncode(24, 24, px).toString('base64'),
   };
-  music.video = video;
-  return music;
 })() : null;
 let mediaMockIgnoreOnce = false;
 const mediaState = { has: false };
@@ -754,7 +743,8 @@ const smtc = (() => {
           apiUnsupported = true;
           console.log('[smtc] Windows SMTC API unavailable; music card stays in launcher state');
         }
-        applyMediaState(s);
+        Object.keys(mediaState).forEach((k) => delete mediaState[k]);
+        Object.assign(mediaState, s && typeof s === 'object' ? s : { has: false });
         if (process.env.SMOKE_TEST) console.log('[smtc] state', mediaState.has, mediaState.status || '-', mediaState.title || '-');
         send(mediaState);
       }
@@ -778,9 +768,7 @@ const smtc = (() => {
     start() { if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; } start(); },
     state() { return mediaState; },
     command(cmd) {
-      // video- 前缀的命令走视频会话（影视宽卡最小播放器），其余走音乐会话
-      const base = typeof cmd === 'string' && cmd.startsWith('video-') ? cmd.slice(6) : cmd;
-      if (!proc || !['toggle', 'play', 'pause', 'next', 'prev'].includes(base)) return false;
+      if (!proc || !['toggle', 'play', 'pause', 'next', 'prev'].includes(cmd)) return false;
       try { proc.stdin.write(cmd + '\n'); return true; } catch { return false; }
     },
     kill() {
@@ -790,18 +778,9 @@ const smtc = (() => {
     },
   };
 })();
-function applyMediaState(s) {
-  const obj = (s && typeof s === 'object') ? s : { has: false };
-  Object.keys(mediaState).forEach((k) => delete mediaState[k]);
-  Object.assign(mediaState, obj);
-  // 视频会话解析到的本地文件：作为媒体协议的唯一白名单
-  mediaFileAllow = (mediaState.video && mediaState.video.file) ? mediaState.video.file : '';
-  return mediaState;
-}
-ipcMain.handle('get-media-state', () => (MEDIA_MOCK ? applyMediaState(MEDIA_MOCK) : smtc.state()));
+ipcMain.handle('get-media-state', () => MEDIA_MOCK || smtc.state());
 ipcMain.handle('media-command', (_e, cmd) => {
   if (!MEDIA_MOCK) return smtc.command(cmd);
-  if (typeof cmd === 'string' && cmd.startsWith('video-')) cmd = cmd.slice(6);
   if (cmd === 'toggle' && process.env.SMOKE_MEDIA_IGNORE_ONCE && !mediaMockIgnoreOnce) {
     mediaMockIgnoreOnce = true; // 模拟忽略命令、不刷新状态的播放器：验证乐观更新会被回执校验纠正
     return true;
@@ -812,7 +791,6 @@ ipcMain.handle('media-command', (_e, cmd) => {
   else if (cmd === 'next') { MEDIA_MOCK.title = '第二首测试曲'; MEDIA_MOCK.artist = '另一个歌手'; MEDIA_MOCK.status = 'playing'; }
   else if (cmd === 'prev') { MEDIA_MOCK.title = '测试歌曲·起风了'; MEDIA_MOCK.artist = '测试歌手'; MEDIA_MOCK.status = 'playing'; }
   else return false;
-  applyMediaState(MEDIA_MOCK);
   if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('media-state', { ...MEDIA_MOCK });
   return true;
 });
@@ -928,20 +906,6 @@ function wallpaperMeta() {
 }
 ipcMain.handle('get-wallpaper-data', wallpaperMeta);
 
-// ---------- 影视卡接管播放：把解析到的本地媒体文件放给渲染层 ----------
-// 只放行桥接最近一次上报的文件路径，不开放任意路径读取
-const MEDIA_SCHEME = 'matetv-media';
-let mediaFileAllow = '';
-const MEDIA_MIME = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.avi': 'video/x-msvideo', '.wmv': 'video/x-ms-wmv', '.ts': 'video/mp2t', '.m2ts': 'video/mp2t', '.mts': 'video/mp2t', '.flv': 'video/x-flv', '.ogv': 'video/ogg', '.mpg': 'video/mpeg', '.mpeg': 'video/mpeg' };
-ipcMain.handle('get-media-url', (_e, p) => {
-  const want = String(p || '');
-  if (!want || !mediaFileAllow) return null;
-  if (path.normalize(want).toLowerCase() !== path.normalize(mediaFileAllow).toLowerCase()) return null;
-  let st;
-  try { st = fs.statSync(want); } catch { return null; }
-  return { url: `${MEDIA_SCHEME}://m/?p=${encodeURIComponent(want)}&v=${st.mtimeMs}`, size: st.size };
-});
-
 // ---------- 生命周期 ----------
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -960,41 +924,6 @@ if (!gotLock) {
         }
         const resp = await net.fetch(pathToFileURL(p).toString());
         const headers = new Headers(resp.headers);
-        headers.set('Access-Control-Allow-Origin', '*');
-        return new Response(resp.body, { status: resp.status, headers });
-      } catch { return new Response('not found', { status: 404 }); }
-    });
-    // 媒体协议：影视卡接管播放时流式读取本地视频（支持 Range，卡内可拖动进度）
-    protocol.handle(MEDIA_SCHEME, async (req) => {
-      try {
-        const p = new URL(req.url).searchParams.get('p') || '';
-        if (!p || path.normalize(p).toLowerCase() !== path.normalize(mediaFileAllow || '').toLowerCase()) {
-          return new Response('forbidden', { status: 403 });
-        }
-        const st = fs.statSync(p);
-        const mime = MEDIA_MIME[path.extname(p).toLowerCase()] || 'video/mp4';
-        const range = req.headers.get('range') || '';
-        const m = /bytes=(\d*)-(\d*)/.exec(range);
-        if (m) {
-          const start = m[1] ? parseInt(m[1], 10) : 0;
-          const end = m[2] ? parseInt(m[2], 10) : st.size - 1;
-          if (start >= st.size || end >= st.size || end < start) {
-            return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${st.size}` } });
-          }
-          const headers = {
-            'Content-Type': mime,
-            'Content-Length': String(end - start + 1),
-            'Content-Range': `bytes ${start}-${end}/${st.size}`,
-            'Accept-Ranges': 'bytes',
-            'Access-Control-Allow-Origin': '*',
-          };
-          const stream = fs.createReadStream(p, { start, end });
-          return new Response(stream, { status: 206, headers });
-        }
-        const resp = await net.fetch(pathToFileURL(p).toString());
-        const headers = new Headers(resp.headers);
-        headers.set('Content-Type', mime);
-        headers.set('Accept-Ranges', 'bytes');
         headers.set('Access-Control-Allow-Origin', '*');
         return new Response(resp.body, { status: resp.status, headers });
       } catch { return new Response('not found', { status: 404 }); }

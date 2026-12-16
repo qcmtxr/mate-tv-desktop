@@ -526,8 +526,7 @@ let dockApps = null;         // null = 自动优先列表
 let folderList = null;       // null = 自动（历史+Dock+全部）
 let videoOrder = null;       // null = 自动匹配影视应用；数组 = 整理模式保存的顺序
 let musicApps = null;        // null = 自动匹配音乐应用；数组 = 用户指定（取第一个仍已安装的）
-let media = { has: false };  // SMTC 音乐会话（主进程推送；has:false = 无播放态）
-let videoMedia = { has: false }; // SMTC 视频会话（独立通道：影视宽卡的最小播放器）
+let media = { has: false };  // SMTC 当前媒体会话（主进程推送；has:false = 无播放态）
 let mediaEpoch = 0;          // 媒体状态版本号：用于校验乐观切换是否收到真实回执
 let toggleTimer = 0;
 function materializeVideoOrder() {
@@ -612,32 +611,6 @@ function removeVideoApp(app) {
   rebuildDesktop();
   toast(`已从影视宽卡移除「${app.name}」`);
 }
-// 恢复自动匹配：清空自定义顺序，回到内置词表匹配
-function clearVideoOrder() {
-  if (!videoOrder) return false;
-  videoOrder = null;
-  window.desktop.setSetting('videoApps', null);
-  rebuildDesktop();
-  toast('影视宽卡已恢复自动匹配');
-  return true;
-}
-// 用新应用替换宽卡里的某个应用
-function replaceVideoApp(oldApp, newApp) {
-  if (!oldApp || !newApp || oldApp.path === newApp.path) return false;
-  detachFromOtherHome(newApp, 'video');
-  materializeVideoOrder();
-  videoOrder = pathsOf(videoList()).map((p) => (p === oldApp.path ? newApp.path : p));
-  window.desktop.setSetting('videoApps', videoOrder);
-  rebuildDesktop();
-  toast(`已用「${newApp.name}」替换「${oldApp.name}」`);
-  return true;
-}
-// 抽屉进入「替换」模式：选中即替换
-let videoReplaceTarget = null;
-function openVideoReplace(app) {
-  videoReplaceTarget = app;
-  openDrawer('video-replace');
-}
 function findApp(names) {
   for (const n of names) {
     const hits = allApps()
@@ -718,8 +691,6 @@ const MUSIC_COVER_HTML = '<span class="music-cover"><svg viewBox="0 0 24 24" fil
 const ICO_MUSIC_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 16L16 8M9.5 8H16v6.5"/></svg>';
 const ICO_MUSIC_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
 const ICO_MUSIC_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h3.4v14H7zM13.6 5H17v14h-3.4z"/></svg>';
-const ICO_HW_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
-const ICO_HW_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h3.4v14H7zM13.6 5H17v14h-3.4z"/></svg>';
 function mediaActive() {
   return !!(media && media.has && (media.status === 'playing' || media.status === 'paused' || media.status === 'changing'));
 }
@@ -732,7 +703,6 @@ function sendMediaCommand(cmd) {
     media = { ...media, status: media.status === 'playing' ? 'paused' : 'playing' };
     const epoch = ++mediaEpoch;
     renderMusicCard();
-    renderVideoCard();
     clearTimeout(toggleTimer);
     // 通用播放器兼容：部分软件接受命令但不刷新 SMTC / 不支持切换，超时用主进程最新真实状态回滚，避免图标卡在乐观态
     toggleTimer = setTimeout(async () => {
@@ -742,7 +712,6 @@ function sendMediaCommand(cmd) {
         if (epoch !== mediaEpoch || !s) return;
         media = s.has ? s : { has: false };
         renderMusicCard();
-        renderVideoCard();
       } catch { /* 忽略：下一轮状态推送会纠正 */ }
     }, 1300);
   }
@@ -825,48 +794,20 @@ function renderMusicCard() {
     : (musicApp ? `音乐 · ${musicApp.name}` : '音乐 · 未绑定');
   if (card.getAttribute('aria-label') !== aria) card.setAttribute('aria-label', aria);
 }
-// 显示名去掉位数/版本后缀（"PotPlayer 64 位" → "PotPlayer"），避免在窄标签里被截断
-function shortAppName(n) {
-  return String(n || '')
-    .replace(/\s*[-–]?\s*(x86|x64|\d{2}\s*位|\d{2}\s*-?\s*bit|\d{2}-?bit)\s*$/i, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-}
-function mediaAppLabel(appId) {
-  const raw = String(appId || '').trim();
-  if (!raw) return '';
-  return shortAppName(raw.split(/[!#]/).pop().replace(/\.(exe|app)$/i, ''));
-}
-// 播放来源：优先认出宽卡里的那个应用（"PotPlayerMini64.exe" → "PotPlayer"），否则退回 AUMID
-function mediaSourceLabel(s, apps) {
-  const id = String(s.app || '').toLowerCase();
-  if (id) {
-    const hit = apps.find((a) => {
-      const n = a.name.toLowerCase();
-      const key = n.split(/[\s(\u2010-\u2015_-]/)[0];   // 首词："PotPlayer 64 bit" → "potplayer"
-      return (key.length >= 3 && id.includes(key)) || id.includes(n);
-    });
-    if (hit) return shortAppName(hit.name);
-  }
-  return mediaAppLabel(s.app);
-}
-
-// ---------- 影视宽卡：图标行 / 播放态 唯一渲染入口 ----------
-let videoRenderKey = '';
-function buildVideoIcons(apps) {
+function buildHome() {
+  // ---- 影视宽卡：自定义列表优先，否则按开始菜单自动匹配 ----
+  const videoApps = videoList();
   const wi = $('#wide-icons');
   wi.innerHTML = '';
-  wi.classList.toggle('few', apps.length <= 2);
-  if (apps.length) {
-    for (const app of apps) {
+  if (videoApps.length) {
+    for (const app of videoApps) {
       const btn = miniIconButton(app, app.name, (e) => showMenu(e.clientX, e.clientY, [
         { label: '打开', ico: 'play', fn: () => launchApp(app) },
-        { label: '替换为…', ico: 'add', fn: () => { closeMenu(); openVideoReplace(app); } },
         { label: '从影视宽卡移除', ico: 'delete', danger: true, fn: () => removeVideoApp(app) },
       ]));
       const name = document.createElement('span');
       name.className = 'wide-name';
-      name.textContent = shortAppName(app.name);
+      name.textContent = app.name;
       btn.appendChild(name);
       wi.appendChild(btn);
     }
@@ -885,114 +826,6 @@ function buildVideoIcons(apps) {
     tip.appendChild(s);
     wi.appendChild(tip);
   }
-}
-// ---------- 接管播放：把正在播的本地视频放进卡片里 ----------
-let videoTakeover = false;      // 卡片是否正在播放视频（接管外部播放器）
-let videoTakeoverUrl = '';      // 媒体协议的流式 URL
-let videoTakeoverPlaying = false;
-async function enterVideoTakeover() {
-  const f = videoMedia && videoMedia.file;
-  if (!f) { toast('未能解析到视频文件路径'); return; }
-  const meta = await window.desktop.getMediaUrl(f);
-  if (!meta || !meta.url) { toast('该视频无法在卡片内播放'); return; }
-  videoTakeover = true;
-  videoTakeoverUrl = meta.url;
-  renderVideoCard();
-  // 外部播放器暂停：避免两路解码同时占用 CPU/GPU
-  window.desktop.mediaCommand('video-pause');
-}
-function exitVideoTakeover(resume) {
-  if (!videoTakeover) return;
-  videoTakeover = false;
-  videoTakeoverUrl = '';
-  const v = document.querySelector('#hw-video');
-  if (v) { try { v.pause(); } catch { /* 忽略 */ } }
-  renderVideoCard();
-  if (resume !== false) window.desktop.mediaCommand('video-play');
-}
-// 秒 → mm:ss / h:mm:ss
-function fmtTime(s) {
-  s = Math.max(0, Math.round(s || 0));
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
-  return (h ? h + ':' : '') + String(h ? m : m).padStart(h ? 2 : 1, '0') + ':' + String(ss).padStart(2, '0');
-}
-// 影视宽卡：最小播放器（微软媒体播放器精简模式）——海报 | 片名 + 传输键 | 进度条
-function renderVideoCard() {
-  const apps = videoList();
-  const key = apps.map((a) => a.path).join('|');
-  if (key !== videoRenderKey) { videoRenderKey = key; buildVideoIcons(apps); }
-  const card = $('#home-wide');
-  const wi = $('#wide-icons'), now = $('#hw-now'), tag = $('#hw-tag'), sub = $('#hw-sub');
-  const v = videoMedia;
-  if (v && v.has) {
-    wi.hidden = true; now.hidden = false; tag.hidden = false;
-    const playing = videoTakeover ? videoTakeoverPlaying : v.status === 'playing';
-    const paused = videoTakeover ? !videoTakeoverPlaying : v.status === 'paused';
-    tag.textContent = playing ? '播放中' : paused ? '已暂停' : '切换中';
-    tag.className = 'hw-tag' + (playing ? ' is-playing' : '');
-    sub.textContent = mediaSourceLabel(v, apps) || '正在播放';
-    $('#hw-now-title').textContent = v.title || '正在播放';
-    $('#hw-now-sub').textContent = [v.artist, v.album].filter(Boolean).join(' · ');
-    // 海报：接管后由卡片内的 <video> 实时播放
-    const poster = $('#hw-poster');
-    let img = poster.querySelector('img');
-    if (v.thumb && !videoTakeover) {
-      if (!img) { img = document.createElement('img'); img.alt = ''; poster.insertBefore(img, poster.firstChild); }
-      if (img.dataset.src !== v.thumb) { img.src = v.thumb; img.dataset.src = v.thumb; }
-      poster.classList.add('has-img');
-    } else if (img) { img.remove(); poster.classList.remove('has-img'); }
-    const take = $('#hw-take');
-    take.hidden = !(v.file && !videoTakeover);
-    if (videoTakeover && videoTakeoverUrl) {
-      let vid = poster.querySelector('video');
-      if (!vid) {
-        vid = document.createElement('video');
-        vid.id = 'hw-video'; vid.muted = true; vid.loop = true; vid.playsInline = true; vid.crossOrigin = 'anonymous';
-        vid.addEventListener('play', () => { videoTakeoverPlaying = true; renderVideoCard(); });
-        vid.addEventListener('pause', () => { videoTakeoverPlaying = false; renderVideoCard(); });
-        poster.insertBefore(vid, poster.firstChild);
-      }
-      // 只在首次挂载时起播：后续渲染不能把用户暂停的视频又播回来
-      if (vid.dataset.src !== videoTakeoverUrl) {
-        vid.src = videoTakeoverUrl; vid.dataset.src = videoTakeoverUrl;
-        vid.play().catch(() => {});
-      }
-      poster.classList.add('has-video');
-    } else {
-      const vid = poster.querySelector('video');
-      if (vid) { try { vid.pause(); } catch { /* 忽略 */ } }
-      poster.classList.remove('has-video');
-    }
-    // 传输键：接管态控制卡片内的视频，否则控制外部播放器
-    const play = $('#hw-play');
-    const on = videoTakeover ? videoTakeoverPlaying : playing;
-    const mode = on ? 'pause' : 'play';
-    if (play.dataset.mode !== mode) { play.dataset.mode = mode; play.innerHTML = mode === 'pause' ? ICO_HW_PAUSE : ICO_HW_PLAY; }
-    play.title = on ? '暂停' : '播放';
-    play.setAttribute('aria-label', play.title);
-    play.disabled = videoTakeover ? false : v.canPlayPause === false;
-    $('#hw-prev').hidden = videoTakeover ? true : !v.canPrev;
-    $('#hw-next').hidden = videoTakeover ? true : !v.canNext;
-    // 进度条
-    const dur = Math.max(0, Math.round(v.duration || 0));
-    const pos = Math.max(0, Math.round(v.position || 0));
-    const prog = $('#hw-progress');
-    prog.hidden = !(dur > 0);
-    if (dur > 0) {
-      $('#hw-bar-fill').style.width = Math.min(100, Math.round(pos / dur * 100)) + '%';
-      $('#hw-pos').textContent = fmtTime(pos);
-      $('#hw-dur').textContent = fmtTime(dur);
-    }
-    card.setAttribute('aria-label', `影视 · ${tag.textContent}：${v.title || ''}`);
-  } else {
-    wi.hidden = false; now.hidden = true; tag.hidden = true;
-    sub.textContent = apps.length ? `${apps.length} 个影视应用` : '未添加应用';
-    card.setAttribute('aria-label', apps.length ? `影视 · ${apps.length} 个应用` : '影视 · 未添加应用');
-  }
-}
-function buildHome() {
-  // ---- 影视宽卡：图标行 / SMTC 播放态统一由 renderVideoCard() 增量渲染 ----
-  renderVideoCard();
 
   // ---- 音乐卡：launcher 态 / SMTC 播放态统一由 renderMusicCard() 增量渲染 ----
   renderMusicCard();
@@ -1098,49 +931,14 @@ $('#music-play').addEventListener('click', (e) => {
 });
 $('#music-prev').addEventListener('click', (e) => { e.stopPropagation(); sendMediaCommand('prev'); });
 $('#music-next').addEventListener('click', (e) => { e.stopPropagation(); sendMediaCommand('next'); });
-// 影视宽卡传输条：命令走独立的视频通道（video- 前缀），与音乐卡互不影响
-function sendVideoCommand(cmd) {
-  if (!videoMedia || !videoMedia.has) return;
-  if (cmd === 'toggle' && videoMedia.canPlayPause === false) return;
-  window.desktop.mediaCommand('video-' + cmd);
-  if (cmd === 'toggle' && (videoMedia.status === 'playing' || videoMedia.status === 'paused')) {
-    videoMedia = { ...videoMedia, status: videoMedia.status === 'playing' ? 'paused' : 'playing' };
-    renderVideoCard();
-  }
-}
-$('#hw-play').addEventListener('click', (e) => {
-  e.stopPropagation();
-  if (videoTakeover) {          // 接管态：控制卡片内的视频
-    const v = document.querySelector('#hw-video');
-    if (!v) return;
-    if (v.paused) v.play().catch(() => {}); else v.pause();
-    return;
-  }
-  sendVideoCommand('toggle');
-});
-$('#hw-prev').addEventListener('click', (e) => { e.stopPropagation(); sendVideoCommand('prev'); });
-$('#hw-next').addEventListener('click', (e) => { e.stopPropagation(); sendVideoCommand('next'); });
-$('#hw-take').addEventListener('click', (e) => { e.stopPropagation(); enterVideoTakeover(); });
 // SMTC 状态由主进程推送：播放态切换成歌曲信息 + 封面 + 播放/暂停/切歌，空态回落到 launcher 态
 window.desktop.onMediaState((s) => {
   mediaEpoch++;
   clearTimeout(toggleTimer);
   media = (s && s.has) ? s : { has: false };
-  videoMedia = (s && s.video && s.video.has) ? s.video : { has: false };
-  if (!videoMedia.has && videoTakeover) exitVideoTakeover(false);
   renderMusicCard();
-  renderVideoCard();
 });
-window.desktop.getMediaState().then((s) => {
-  if (!s) return;
-  if (s.has && !media.has) { media = s; renderMusicCard(); }
-  if (s.video && s.video.has && !videoMedia.has) { videoMedia = s.video; renderVideoCard(); }
-}).catch(() => {});
-// 冒烟自检：仅 smoke 模式注入媒体状态，用于验证影视宽卡播放态（生产环境不暴露）
-if (new URLSearchParams(location.search).has('smoke')) {
-  window.__mtMedia = (s) => { media = (s && s.has) ? s : { has: false }; renderMusicCard(); renderVideoCard(); };
-  window.__mtVideo = (s) => { videoMedia = (s && s.has) ? s : { has: false }; renderVideoCard(); };
-}
+window.desktop.getMediaState().then((s) => { if (s && s.has && !media.has) { media = s; renderMusicCard(); } }).catch(() => {});
 window.desktop.getDeviceInfo().then(info => {
   if (info?.username) {
     $('#avatar').title = `Windows 账户：${info.username}`;
@@ -1284,16 +1082,13 @@ function removeDockApp(app) {
 
 // ---------- 抽屉（搜索 + 三目标添加模式） ----------
 let drawerQuery = '';
-let pickTarget = null; // null | 'page' | 'dock' | 'folder' | 'video' | 'video-replace' | 'music'
+let pickTarget = null; // null | 'page' | 'dock' | 'folder' | 'video' | 'music'
 const PICK_TITLES = { page: '添加到拓展页', dock: '自定义常驻 Dock', folder: '添加到常用文件夹', video: '添加到影视宽卡', music: '更换音乐应用' };
 function buildDrawer() {
   const grid = $('#drawer-grid');
   const dockMode = pickTarget === 'dock';
   const musicMode = pickTarget === 'music';
-  const videoMode = pickTarget === 'video' || pickTarget === 'video-replace';
   const dockSet = new Set(dockMode ? pathsOf(dockFreqApps()) : []);
-  const inCardSet = new Set(videoMode ? pathsOf(videoList()) : []);
-  const inDockSet = new Set(videoMode ? pathsOf(dockFreqApps()) : []);
   // 显式指定且仍已安装的应用算“已选中”；未指定时高亮落在「自动匹配」行
   const explicitMusic = !!(musicApps && musicApps.length);
   const pickedMusic = musicMode && explicitMusic
@@ -1301,7 +1096,6 @@ function buildDrawer() {
     : null;
   grid.classList.toggle('dock-picker', dockMode);
   grid.classList.toggle('music-picker', musicMode);
-  grid.classList.toggle('video-picker', videoMode);
   if (dockMode) $('#drawer-title').textContent = `常驻 Dock ${dockSet.size}/${DOCK_MAX}`;
   grid.innerHTML = '';
   if (musicMode) {
@@ -1317,21 +1111,6 @@ function buildDrawer() {
       ? `按内置顺序匹配，当前匹配到：${autoApp.name}`
       : '按内置顺序匹配；当前未找到音乐应用，将打开 Windows 音乐库';
     auto.addEventListener('click', () => { if (autoOn) return; closeDrawer(); clearMusicApp(); });
-    grid.appendChild(auto);
-  }
-  if (videoMode) {
-    const autoApp = folderApps('video')[0] || null;
-    const autoOn = !videoOrder;
-    const auto = document.createElement('button');
-    auto.type = 'button';
-    auto.className = 'drawer-auto' + (autoOn ? ' is-picked' : '');
-    auto.title = autoOn ? '当前为自动匹配' : '取消指定应用，恢复按内置顺序自动匹配';
-    auto.setAttribute('aria-pressed', String(autoOn));
-    auto.innerHTML = `<span class="drawer-auto-ico">${icon('refresh')}</span><span class="drawer-auto-main"><span class="drawer-auto-title">自动匹配</span><span class="drawer-auto-sub"></span></span><span class="drawer-auto-check">✓</span>`;
-    auto.querySelector('.drawer-auto-sub').textContent = autoApp
-      ? `按内置顺序匹配，当前匹配到：${shortAppName(autoApp.name)}`
-      : '按内置顺序匹配；当前未找到影视应用';
-    auto.addEventListener('click', () => { if (autoOn) return; closeDrawer(); clearVideoOrder(); });
     grid.appendChild(auto);
   }
   const q = drawerQuery.trim().toLowerCase();
@@ -1351,12 +1130,6 @@ function buildDrawer() {
       b.classList.toggle('is-picked', selected);
       b.setAttribute('aria-pressed', String(selected));
       b.title = selected ? '当前音乐卡应用' : '设为音乐卡应用';
-    } else if (videoMode) {
-      const inCard = inCardSet.has(app.path);
-      const inDock = inDockSet.has(app.path);
-      b.classList.toggle('is-incard', inCard);
-      b.classList.toggle('is-dockapp', !inCard && inDock);
-      b.title = inCard ? '已在影视宽卡中' : inDock ? '已在 Dock 常用区显示，不会出现在影视宽卡' : '添加到影视宽卡';
     }
     b.appendChild(makeTile(app));
     const s = document.createElement('span');
@@ -1365,11 +1138,6 @@ function buildDrawer() {
     b.addEventListener('click', () => {
       if (pickTarget === 'page') addAppToPage(app);
       else if (pickTarget === 'video') addVideoApp(app);
-      else if (pickTarget === 'video-replace') {
-        const old = videoReplaceTarget; videoReplaceTarget = null;
-        closeDrawer();
-        if (old) replaceVideoApp(old, app);
-      }
       else if (dockMode) {
         const changed = dockSet.has(app.path) ? removeDockApp(app) : addDockApp(app);
         if (!changed) return;
@@ -1403,16 +1171,12 @@ $('#drawer-search').addEventListener('input', (e) => {
 function openDrawer(target) {
   markOpener();
   pickTarget = target || null;
-  $('#drawer-title').textContent = pickTarget === 'video-replace'
-    ? `替换「${videoReplaceTarget ? shortAppName(videoReplaceTarget.name) : ''}」`
-    : (pickTarget ? PICK_TITLES[pickTarget] : '全部应用');
+  $('#drawer-title').textContent = pickTarget ? PICK_TITLES[pickTarget] : '全部应用';
   $('#drawer').hidden = false;
   $('#organize-bar').hidden = true; // 抽屉打开时避免整理工具条遮挡标题与搜索栏
   const search = $('#drawer-search');
   search.placeholder = pickTarget === 'dock' ? '搜索全部应用，点击添加或移除…'
-    : pickTarget === 'music' ? '搜索应用，点击设为音乐卡应用…'
-    : pickTarget === 'video-replace' ? '搜索应用，点击替换…'
-    : pickTarget === 'video' ? '搜索应用，点击添加到影视宽卡…' : '搜索应用…';
+    : pickTarget === 'music' ? '搜索应用，点击设为音乐卡应用…' : '搜索应用…';
   $('#drawer-close').title = pickTarget === 'dock' || pickTarget === 'music' ? '完成 (Esc)' : '关闭 (Esc)';
   if (drawerQuery) { drawerQuery = ''; search.value = ''; } // 每次打开回到全量列表
   drawerDirty = false;
@@ -1663,7 +1427,7 @@ function addFolderApp(app) {
 
 // ---------- 图标矩阵卡 ----------
 const FOLDERS = {
-  video: { title: '影视', max: 4, backfill: false, match: ['PotPlayer', 'VLC', 'KMPlayer', 'IINA', 'mpv', 'MX Player', '爱奇艺', '腾讯视频', '芒果TV', '芒果', '优酷', '哔哩哔哩', 'bilibili', '央视影音', '夸克', '迅雷', '网易CC', 'Netflix', 'YouTube', 'Jellyfin', 'Emby', 'Plex', 'Infuse', 'Kodi'] },
+  video: { title: '影视', max: 4, backfill: false, match: ['PotPlayer', 'VLC', '爱奇艺', '腾讯视频', '芒果', '哔哩哔哩', 'bilibili', '优酷', 'KMPlayer'] },
   // 覆盖常见桌面/商店/网页封装的流媒体与本地播放器（findApp 为不区分大小写的名称子串匹配）
   music: { title: '音乐', max: 4, backfill: false, match: [
     '网易云', 'QQ音乐', '酷狗', '酷我', '咪咕音乐', '汽水音乐', '千千', '喜马拉雅',
@@ -1933,23 +1697,10 @@ $$('.card, [data-home]').forEach(card => {
       if (musicApps && musicApps.length) items.push({ label: '恢复自动匹配', ico: 'refresh', fn: clearMusicApp });
       items.push({ sep: true });
     }
-    if (card.dataset.home === 'wide') {
-      const first = videoList()[0];
-      items.push(
-        { label: first ? `打开 ${shortAppName(first.name)}` : '添加影视应用…', ico: 'play', fn: () => (first ? launchApp(first) : openDrawer('video')) },
-        { label: '管理影视应用…', ico: 'add', fn: () => openDrawer('video') },
-      );
-      if (videoOrder && videoOrder.length) items.push({ label: '恢复自动匹配', ico: 'refresh', fn: clearVideoOrder });
-      if (videoMedia && videoMedia.has && videoMedia.file) {
-        items.push(videoTakeover
-          ? { label: '交还外部播放器', ico: 'close', fn: () => exitVideoTakeover(true) }
-          : { label: '在卡片内播放', ico: 'play', fn: () => enterVideoTakeover() });
-      }
-      items.push({ sep: true });
-    }
     items.push({ label: '删除卡片', ico: 'delete', danger: true, fn: del });
     if (removedCards.length) items.push({ label: '恢复已删卡片', ico: 'refresh', fn: restoreAllCards });
     if (card.dataset.home === 'folder') items.push({ sep: true }, { label: '管理文件夹应用', ico: 'add', fn: () => openDrawer('folder') });
+    if (card.dataset.home === 'wide') items.push({ sep: true }, { label: '添加影视应用', ico: 'add', fn: () => openDrawer('video') });
     showMenu(e.clientX, e.clientY, items);
   };
   bindLongPress(card, openCardMenu);
