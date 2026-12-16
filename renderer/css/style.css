@@ -109,8 +109,8 @@ svg { display: block; }
 .avatar svg { width: 27px; height: 27px; }
 
 /* ---------- Hero：实机居中大时钟 + 单行日期线 ---------- */
-/* 时钟顶距状态栏图标行 14px（保持原版紧凑排布） */
-#hero { text-align: center; margin-top: 4px; }
+/* 状态栏图标底 → 时钟顶 = 14px（图标 55px、状态栏行高 66px 时对应此值） */
+#hero { text-align: center; margin-top: 9px; }
 #clock {
   font-size: var(--clock); font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -125,10 +125,14 @@ svg { display: block; }
 #dl-wicon { font-size: var(--fp18); }
 
 /* ---------- 场景容器 ---------- */
-#scenes { flex: 1; margin: 26px 0 10px; }
+/* 首页纵向按固定间距排布：日期行底 → 卡片顶 62px、卡片底 → 页码点 50px、
+   卡片行高度 238px，故首页场景盒高 = 238 + 50 = 288px；
+   画布多出来的高度不再挤进中段，而是落到 Dock 之下（与旧版底部任务栏留白同源） */
+#scenes { flex: 1; margin: 62px 0 0; }
+#scenes:has(> .scene.active[data-scene="home"]) { flex: none; height: 288px; }
 .scene { display: none; height: 100%; }
 .scene.active { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; animation: scene-in .38s cubic-bezier(.2, .8, .25, 1); }
-.scene.active[data-scene="home"] { display: flex; align-items: center; justify-content: center; }
+.scene.active[data-scene="home"] { display: flex; align-items: flex-start; justify-content: center; }
 @keyframes scene-in { from { opacity: 0; transform: translateX(21px); } to { opacity: 1; transform: translateX(0); } }
 
 /* ---------- 首页四件（Service Widget 比例 + 实机排版） ---------- */
@@ -267,7 +271,7 @@ body.wall-light .music-sub { color: var(--ink-2); }
 .home-folder .mini-btn .tile { width: 52px; height: 52px; border-radius: var(--r-icon); font-size: var(--fp18); }
 
 /* ---------- Page Indicator（Vision 胶囊光点） ---------- */
-#scene-bar { display: flex; justify-content: center; align-items: center; gap: 10px; margin-bottom: 10px; }
+#scene-bar { display: flex; justify-content: center; align-items: center; gap: 10px; margin-bottom: 14px; }
 #scene-pill {
   display: flex; align-items: center; gap: 10px;
   background: var(--glass-dim); border-radius: 11px; padding: 7px 12px;
