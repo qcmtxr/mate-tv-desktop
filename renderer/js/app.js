@@ -1777,6 +1777,7 @@ function populateSettings(s) {
   $('#set-glass').checked = s.glass;
   $('#set-glow').checked = s.glow;
   $('#set-autostart').checked = s.autostart;
+  $('#set-hide-taskbar').checked = !!s.hideTaskbar;
   removedCards = s.removedCards || [];
   applyRemovedCards();
   refreshThumb();
@@ -1797,6 +1798,7 @@ function refreshThumb() {
 $('#set-glass').addEventListener('change', (e) => window.desktop.setSetting('glass', e.target.checked));
 $('#set-glow').addEventListener('change', (e) => window.desktop.setSetting('glow', e.target.checked));
 $('#set-autostart').addEventListener('change', (e) => window.desktop.setSetting('autostart', e.target.checked));
+$('#set-hide-taskbar').addEventListener('change', (e) => window.desktop.setSetting('hideTaskbar', e.target.checked));
 $('#set-pick-wall').addEventListener('click', () => window.desktop.pickWallpaper());
 $('#set-default-wall').addEventListener('click', () => window.desktop.clearWallpaper());
 $('#set-show-desktop').addEventListener('click', () => { closeSettings(); window.desktop.showOriginalDesktop(); });

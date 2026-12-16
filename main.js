@@ -17,6 +17,10 @@ const ICON_SCHEME = 'matetv-icon';
 // ---------- Win32 ----------
 const user32 = koffi.load('user32.dll');
 const SetWindowPos = user32.func('bool __stdcall SetWindowPos(void* hwnd, void* after, int x, int y, int cx, int cy, uint32_t flags)');
+// 隐藏任务栏用：FindWindowW 定位任务栏窗口，ShowWindow 切换显隐
+const FindWindowW = user32.func('void* __stdcall FindWindowW(const wchar_t* cls, const wchar_t* name)');
+const ShowWindow = user32.func('bool __stdcall ShowWindow(void* hwnd, int cmd)');
+const SW_HIDE = 0, SW_SHOW = 5;
 const HWND_BOTTOM = 1;
 const SWP_NOACTIVATE = 0x0010, SWP_SHOWWINDOW = 0x0040, SWP_NOMOVE = 0x0001, SWP_NOSIZE = 0x0002;
 
@@ -111,7 +115,24 @@ function resizeAll() {
 
 function displayInfo() {
   const d = screen.getPrimaryDisplay();
-  return { taskbar: d.size.height - d.workAreaSize.height, width: d.size.width, height: d.size.height };
+  // 隐藏任务栏时不再为它预留底部空间，桌面铺满整屏
+  const taskbar = config.hideTaskbar ? 0 : d.size.height - d.workAreaSize.height;
+  return { taskbar, width: d.size.width, height: d.size.height };
+}
+
+// ---------- 隐藏 Windows 任务栏 ----------
+// Shell_TrayWnd = 主任务栏；Shell_SrayWnd = 副屏任务栏
+function setTaskbarHidden(hidden) {
+  for (const cls of ['Shell_TrayWnd', 'Shell_SrayWnd']) {
+    const h = FindWindowW(cls, null);
+    if (!h) continue;
+    try { ShowWindow(h, hidden ? SW_HIDE : SW_SHOW); }
+    catch (e) { console.error('[taskbar] show/hide failed', e); }
+  }
+}
+function applyTaskbar() {
+  setTaskbarHidden(config.hideTaskbar === true);
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('display-changed', displayInfo());
 }
 ipcMain.handle('get-display-info', displayInfo);
 
@@ -122,6 +143,7 @@ function currentSettings() {
     glow: config.glow !== false,
     defaultScene: config.defaultScene || 'home',
     autostart: app.getLoginItemSettings().openAtLogin,
+    hideTaskbar: config.hideTaskbar === true,
     wallpaper: config.wallpaper || null,
     aiAgent: config.aiAgent || null,
     pages: config.pages || [],
@@ -135,6 +157,7 @@ function currentSettings() {
 }
 function setSetting(key, val) {
   if (key === 'autostart') app.setLoginItemSettings({ openAtLogin: !!val });
+  else if (key === 'hideTaskbar') { config.hideTaskbar = !!val; saveConfig(config); applyTaskbar(); }
   else if (['glass', 'glow', 'defaultScene', 'aiAgent', 'removedCards', 'lastPage', 'dockApps', 'folderApps', 'videoApps', 'musicApps'].includes(key)) { config[key] = val; saveConfig(config); }
   // 切页是高频操作：只落盘，不广播 settings-changed、也不重建托盘菜单
   if (key === 'lastPage') return currentSettings();
@@ -941,6 +964,7 @@ if (!gotLock) {
     });
     createWindow();
     createTray();
+    applyTaskbar(); // 跟随配置：开启隐藏任务栏时桌面铺满整屏
     extractIcons(scanApps()).catch((e) => console.error('[icons] extract crashed:', e));
     // 首次采集延后：避免登录瞬间窗口绘制、图标缓存与 PowerShell 启动/Add-Type 编译同时抢 CPU
     setTimeout(() => computeQuick(), 4000);
@@ -1306,6 +1330,7 @@ if (!gotLock) {
   app.on('before-quit', () => {
     sys.kill();
     smtc.kill();
+    if (config.hideTaskbar) setTaskbarHidden(false); // 退出必须把任务栏还回去
     if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; writeConfigNow(); }
   });
   app.on('will-quit', () => globalShortcut.unregisterAll());
