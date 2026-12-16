@@ -846,7 +846,21 @@ body.wall-light .wide-name { color: var(--ink-2); text-shadow: none; }
   display: flex; align-items: center; justify-content: center; color: rgba(255, 255, 255, .8);
 }
 .hw-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.hw-poster video { width: 100%; height: 100%; object-fit: cover; display: block; background: #000; }
 .hw-poster.has-img .hw-poster-ph { display: none; }
+.hw-poster.has-video .hw-poster-ph { display: none; }
+/* 「在卡片内播放」按钮：浮在海报右下角 */
+.hw-take {
+  position: absolute; right: 6px; bottom: 6px; width: 28px; height: 28px; padding: 0;
+  border-radius: 50%; border: 1px solid rgba(255, 255, 255, .34);
+  background: rgba(12, 12, 18, .55); color: #fff; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  backdrop-filter: blur(6px); transition: background .18s, transform .18s;
+}
+.hw-take svg { width: 14px; height: 14px; margin-left: 1px; }
+.hw-take:hover { background: rgba(38, 110, 251, .8); transform: scale(1.06); }
+.hw-take:focus-visible { outline: none; background: rgba(38, 110, 251, .8); }
+.hw-take[hidden] { display: none; }
 .hw-poster-ph { display: flex; align-items: center; justify-content: center; }
 .hw-poster-ph svg { width: 26px; height: 26px; }
 .hw-now-head { grid-column: 2; grid-row: 1; display: flex; align-items: center; justify-content: space-between; gap: 14px; min-width: 0; }

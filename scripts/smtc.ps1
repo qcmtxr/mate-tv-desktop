@@ -159,6 +159,35 @@ function Get-Thumb($ref) {
   finally { if ($stream) { try { $stream.Dispose() } catch {} } }
 }
 
+# 解析播放器当前打开的本地文件：命令行里取最后一个媒体路径（找不到就留空，走纯遥控模式）
+$script:mediaFileCache = @{}
+function Resolve-MediaFile($appId, $title) {
+  if ([string]::IsNullOrEmpty($appId)) { return '' }
+  $exe = $appId.ToLowerInvariant()
+  if (-not $exe.EndsWith('.exe')) { return '' }
+  $now = [DateTime]::UtcNow
+  $key = "$appId|$title"
+  if ($script:mediaFileCache.ContainsKey($key)) {
+    $c = $script:mediaFileCache[$key]
+    if (($now - $c.ts).TotalSeconds -lt 15) { return $c.path }
+  }
+  $ext = 'mp4|mkv|avi|mov|wmv|flv|webm|m4v|m2ts|mts|m2t|ts|rmvb|rm|mpg|mpeg|vob|3gp|ogv'
+  $found = ''
+  try {
+    $procs = @(Get-CimInstance -ClassName Win32_Process -Filter ("Name='" + $appId + "'") -ErrorAction Stop)
+    foreach ($pr in $procs) {
+      $cmd = [string]$pr.CommandLine
+      if ([string]::IsNullOrWhiteSpace($cmd)) { continue }
+      $m = [regex]::Matches($cmd, '"([^"]+\.(' + $ext + '))"', 'IgnoreCase')
+      if ($m.Count -gt 0) { $found = $m[$m.Count - 1].Groups[1].Value; break }
+      $m2 = [regex]::Matches($cmd, '([^\s"]+\.(' + $ext + '))', 'IgnoreCase')
+      if ($m2.Count -gt 0) { $found = $m2[$m2.Count - 1].Groups[1].Value; break }
+    }
+  } catch {}
+  if ($found -and -not (Test-Path -LiteralPath $found)) { $found = '' }
+  $script:mediaFileCache[$key] = @{ path = $found; ts = $now }
+  return $found
+}
 # 视频会话：按来源应用判定（本地播放器 / 流媒体 / 浏览器），供影视宽卡的最小播放器独立使用
 $script:videoAppPatterns = @('potplayer','vlc','kmplayer','iina','mpv','mplayer','mx player','mxplayer','爱奇艺','腾讯视频','芒果','优酷','哔哩哔哩','bilibili','央视影音','夸克','迅雷','netflix','youtube','disney','hbo','jellyfin','plex','emby','infuse','kodi','msedge','microsoftedge','chrome','firefox','qqbrowser','360se','maxthon')
 function Get-SessionAppId($s) {
@@ -227,7 +256,7 @@ function Get-SessionState($s, $info, [bool]$withTiming) {
     $canPrev = [bool]$c.IsPreviousEnabled
     $canPlayPause = [bool]$c.IsPlayPauseToggleEnabled
   } catch {}
-  $pos = 0.0; $dur = 0.0
+  $pos = 0.0; $dur = 0.0; $file = ''
   if ($withTiming) {
     try {
       $pi = $info.PlaybackInfo
@@ -236,6 +265,8 @@ function Get-SessionState($s, $info, [bool]$withTiming) {
         try { $dur = [double]$pi.Timeline.TotalSeconds } catch { $dur = 0.0 }
       }
     } catch {}
+    # 本地文件路径：供卡片内接管播放（解析不到就退回纯遥控模式）
+    $file = Resolve-MediaFile $appId $title
   }
 
   return [pscustomobject]@{
@@ -251,6 +282,7 @@ function Get-SessionState($s, $info, [bool]$withTiming) {
     thumb   = $thumb
     position = [math]::Round($pos, 0)
     duration = [math]::Round($dur, 0)
+    file    = $file
   }
 }
 # 音乐会话与视频会话是两条独立通道：顶层给音乐卡，video 字段给影视宽卡的最小播放器

@@ -886,6 +886,30 @@ function buildVideoIcons(apps) {
     wi.appendChild(tip);
   }
 }
+// ---------- 接管播放：把正在播的本地视频放进卡片里 ----------
+let videoTakeover = false;      // 卡片是否正在播放视频（接管外部播放器）
+let videoTakeoverUrl = '';      // 媒体协议的流式 URL
+let videoTakeoverPlaying = false;
+async function enterVideoTakeover() {
+  const f = videoMedia && videoMedia.file;
+  if (!f) { toast('未能解析到视频文件路径'); return; }
+  const meta = await window.desktop.getMediaUrl(f);
+  if (!meta || !meta.url) { toast('该视频无法在卡片内播放'); return; }
+  videoTakeover = true;
+  videoTakeoverUrl = meta.url;
+  renderVideoCard();
+  // 外部播放器暂停：避免两路解码同时占用 CPU/GPU
+  window.desktop.mediaCommand('video-pause');
+}
+function exitVideoTakeover(resume) {
+  if (!videoTakeover) return;
+  videoTakeover = false;
+  videoTakeoverUrl = '';
+  const v = document.querySelector('#hw-video');
+  if (v) { try { v.pause(); } catch { /* 忽略 */ } }
+  renderVideoCard();
+  if (resume !== false) window.desktop.mediaCommand('video-play');
+}
 // 秒 → mm:ss / h:mm:ss
 function fmtTime(s) {
   s = Math.max(0, Math.round(s || 0));
@@ -902,29 +926,53 @@ function renderVideoCard() {
   const v = videoMedia;
   if (v && v.has) {
     wi.hidden = true; now.hidden = false; tag.hidden = false;
-    const playing = v.status === 'playing';
-    tag.textContent = playing ? '播放中' : v.status === 'paused' ? '已暂停' : '切换中';
+    const playing = videoTakeover ? videoTakeoverPlaying : v.status === 'playing';
+    const paused = videoTakeover ? !videoTakeoverPlaying : v.status === 'paused';
+    tag.textContent = playing ? '播放中' : paused ? '已暂停' : '切换中';
     tag.className = 'hw-tag' + (playing ? ' is-playing' : '');
     sub.textContent = mediaSourceLabel(v, apps) || '正在播放';
     $('#hw-now-title').textContent = v.title || '正在播放';
     $('#hw-now-sub').textContent = [v.artist, v.album].filter(Boolean).join(' · ');
-    // 海报
+    // 海报：接管后由卡片内的 <video> 实时播放
     const poster = $('#hw-poster');
     let img = poster.querySelector('img');
-    if (v.thumb) {
+    if (v.thumb && !videoTakeover) {
       if (!img) { img = document.createElement('img'); img.alt = ''; poster.insertBefore(img, poster.firstChild); }
       if (img.dataset.src !== v.thumb) { img.src = v.thumb; img.dataset.src = v.thumb; }
       poster.classList.add('has-img');
     } else if (img) { img.remove(); poster.classList.remove('has-img'); }
-    // 传输键
+    const take = $('#hw-take');
+    take.hidden = !(v.file && !videoTakeover);
+    if (videoTakeover && videoTakeoverUrl) {
+      let vid = poster.querySelector('video');
+      if (!vid) {
+        vid = document.createElement('video');
+        vid.id = 'hw-video'; vid.muted = true; vid.loop = true; vid.playsInline = true; vid.crossOrigin = 'anonymous';
+        vid.addEventListener('play', () => { videoTakeoverPlaying = true; renderVideoCard(); });
+        vid.addEventListener('pause', () => { videoTakeoverPlaying = false; renderVideoCard(); });
+        poster.insertBefore(vid, poster.firstChild);
+      }
+      // 只在首次挂载时起播：后续渲染不能把用户暂停的视频又播回来
+      if (vid.dataset.src !== videoTakeoverUrl) {
+        vid.src = videoTakeoverUrl; vid.dataset.src = videoTakeoverUrl;
+        vid.play().catch(() => {});
+      }
+      poster.classList.add('has-video');
+    } else {
+      const vid = poster.querySelector('video');
+      if (vid) { try { vid.pause(); } catch { /* 忽略 */ } }
+      poster.classList.remove('has-video');
+    }
+    // 传输键：接管态控制卡片内的视频，否则控制外部播放器
     const play = $('#hw-play');
-    const mode = playing ? 'pause' : 'play';
+    const on = videoTakeover ? videoTakeoverPlaying : playing;
+    const mode = on ? 'pause' : 'play';
     if (play.dataset.mode !== mode) { play.dataset.mode = mode; play.innerHTML = mode === 'pause' ? ICO_HW_PAUSE : ICO_HW_PLAY; }
-    play.title = playing ? '暂停' : '播放';
+    play.title = on ? '暂停' : '播放';
     play.setAttribute('aria-label', play.title);
-    play.disabled = v.canPlayPause === false;
-    $('#hw-prev').hidden = !v.canPrev;
-    $('#hw-next').hidden = !v.canNext;
+    play.disabled = videoTakeover ? false : v.canPlayPause === false;
+    $('#hw-prev').hidden = videoTakeover ? true : !v.canPrev;
+    $('#hw-next').hidden = videoTakeover ? true : !v.canNext;
     // 进度条
     const dur = Math.max(0, Math.round(v.duration || 0));
     const pos = Math.max(0, Math.round(v.position || 0));
@@ -1060,15 +1108,26 @@ function sendVideoCommand(cmd) {
     renderVideoCard();
   }
 }
-$('#hw-play').addEventListener('click', (e) => { e.stopPropagation(); sendVideoCommand('toggle'); });
+$('#hw-play').addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (videoTakeover) {          // 接管态：控制卡片内的视频
+    const v = document.querySelector('#hw-video');
+    if (!v) return;
+    if (v.paused) v.play().catch(() => {}); else v.pause();
+    return;
+  }
+  sendVideoCommand('toggle');
+});
 $('#hw-prev').addEventListener('click', (e) => { e.stopPropagation(); sendVideoCommand('prev'); });
 $('#hw-next').addEventListener('click', (e) => { e.stopPropagation(); sendVideoCommand('next'); });
+$('#hw-take').addEventListener('click', (e) => { e.stopPropagation(); enterVideoTakeover(); });
 // SMTC 状态由主进程推送：播放态切换成歌曲信息 + 封面 + 播放/暂停/切歌，空态回落到 launcher 态
 window.desktop.onMediaState((s) => {
   mediaEpoch++;
   clearTimeout(toggleTimer);
   media = (s && s.has) ? s : { has: false };
   videoMedia = (s && s.video && s.video.has) ? s.video : { has: false };
+  if (!videoMedia.has && videoTakeover) exitVideoTakeover(false);
   renderMusicCard();
   renderVideoCard();
 });
@@ -1881,6 +1940,11 @@ $$('.card, [data-home]').forEach(card => {
         { label: '管理影视应用…', ico: 'add', fn: () => openDrawer('video') },
       );
       if (videoOrder && videoOrder.length) items.push({ label: '恢复自动匹配', ico: 'refresh', fn: clearVideoOrder });
+      if (videoMedia && videoMedia.has && videoMedia.file) {
+        items.push(videoTakeover
+          ? { label: '交还外部播放器', ico: 'close', fn: () => exitVideoTakeover(true) }
+          : { label: '在卡片内播放', ico: 'play', fn: () => enterVideoTakeover() });
+      }
       items.push({ sep: true });
     }
     items.push({ label: '删除卡片', ico: 'delete', danger: true, fn: del });

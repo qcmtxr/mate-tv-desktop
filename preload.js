@@ -42,4 +42,6 @@ contextBridge.exposeInMainWorld('desktop', {
   getMediaState: () => ipcRenderer.invoke('get-media-state'),
   onMediaState: (cb) => ipcRenderer.on('media-state', (_e, s) => cb(s)),
   mediaCommand: (cmd) => ipcRenderer.invoke('media-command', cmd),
+  // 影视卡接管播放：换取媒体文件的流式 URL（仅放行桥接上报过的那个文件）
+  getMediaUrl: (p) => ipcRenderer.invoke('get-media-url', p),
 });
