@@ -65,6 +65,16 @@ function sendToBottom() {
   SetWindowPos(hwndOf(win), HWND_BOTTOM, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
 }
 
+// 铺满整屏：窗口创建时会被系统按工作区钳制（1536×864 → 1542×819），
+// setBounds 走 DIP 且能突破这个钳制，SetWindowPos 对被钳住的窗口无效——
+// 实测 setBounds(1536×864) 后 contentSize 正好 1536×864（= 1920×1080 物理像素）
+function fillScreen() {
+  if (!win || win.isDestroyed()) return;
+  const d = screen.getPrimaryDisplay();
+  win.setBounds({ x: 0, y: 0, width: d.size.width, height: d.size.height });
+  sendToBottom();
+}
+
 function createWindow() {
   const { width, height } = screen.getPrimaryDisplay().size;
   win = new BrowserWindow({
@@ -80,6 +90,7 @@ function createWindow() {
     query: process.env.SMOKE_TEST ? { smoke: '1' } : {},
   });
   win.once('ready-to-show', () => {
+    fillScreen();
     sendToBottom();
     win.show();
     console.log('[desktop] launcher at bottom z-order');
@@ -105,11 +116,7 @@ function createWindow() {
 
 function resizeAll() {
   if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
-  const d = screen.getPrimaryDisplay();
-  // setBounds 走 DIP，由 Electron 换算物理像素；SetWindowPos 收物理像素，
-  // 之前把 DIP 尺寸当物理像素喂它，125% 缩放下窗口只覆盖屏幕 80%
-  win.setBounds({ x: 0, y: 0, width: d.size.width, height: d.size.height });
-  sendToBottom();
+  fillScreen(); // 铺满整屏（含沉底）
   win.webContents.send('display-changed', displayInfo());
 }
 
@@ -132,7 +139,11 @@ function setTaskbarHidden(hidden) {
 }
 function applyTaskbar() {
   setTaskbarHidden(config.hideTaskbar === true);
-  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('display-changed', displayInfo());
+  // 工作区变化是异步的，等它生效后再铺屏并通知渲染层重排
+  setTimeout(() => {
+    fillScreen();
+    if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('display-changed', displayInfo());
+  }, 300);
 }
 ipcMain.handle('get-display-info', displayInfo);
 
@@ -962,6 +973,9 @@ if (!gotLock) {
         return new Response(resp.body, { status: resp.status, headers: { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' } });
       } catch { return new Response('error', { status: 500 }); }
     });
+    // 隐藏任务栏必须先于建窗：窗口按工作区尺寸创建，任务栏还在时会被钳到工作区高度，
+    // 底部就铺不满；先隐藏再建窗，画布才是完整的 1920×1080
+    if (config.hideTaskbar) setTaskbarHidden(true);
     createWindow();
     createTray();
     applyTaskbar(); // 跟随配置：开启隐藏任务栏时桌面铺满整屏
