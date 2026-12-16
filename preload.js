@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('desktop', {
   openPictures: () => ipcRenderer.invoke('open-pictures'),
   openVideos: () => ipcRenderer.invoke('open-videos'),
   openMusic: () => ipcRenderer.invoke('open-music'),
+  getDeviceInfo: () => ipcRenderer.invoke('get-device-info'),
   getNetworkInfo: () => ipcRenderer.invoke('get-network-info'),
   getQuickState: () => ipcRenderer.invoke('get-quick-state'),
   onQuickState: (cb) => ipcRenderer.on('quick-state', (_e, s) => cb(s)),

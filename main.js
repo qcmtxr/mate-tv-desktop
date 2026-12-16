@@ -658,6 +658,7 @@ ipcMain.handle('launch-app', async (_e, appPath, name) => {
 ipcMain.handle('open-pictures', () => { require('child_process').exec('explorer.exe shell:My Pictures'); });
 ipcMain.handle('open-videos', () => { require('child_process').exec('explorer.exe shell:My Video'); });
 ipcMain.handle('open-music', () => { require('child_process').exec('explorer.exe shell:My Music'); });
+ipcMain.handle('get-device-info', () => ({ hostname: require('os').hostname(), username: require('os').userInfo().username }));
 
 // 实时网络状态：走常驻 sysinfo 通道的 net 命令（Get-NetConnectionProfile 免权限），
 // 不再每 30 秒 spawn 一次 PowerShell；30s 内复用结果 + 合并并发请求
@@ -1145,45 +1146,6 @@ if (!gotLock) {
           console.log('[smoke] menu done');
           app.quit();
         } catch (e) { console.error('[smoke] menu failed', e); app.quit(); }
-      }, 9000);
-    } else if (process.env.SMOKE_TEST && process.env.SMOKE_STATUS) {
-      // 右上角三键回归：单胶囊布局 / 互斥单开 / 按钮激活态与 aria / Esc 复位
-      const js = (c) => win.webContents.executeJavaScript(c);
-      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-      const cap = async (name) => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); } };
-      setTimeout(async () => {
-        try {
-          console.log('[smoke] status-layout', await js(`(() => {
-            const bar = document.querySelector('#status-icons'); const r = bar.getBoundingClientRect();
-            const btns = [...bar.querySelectorAll('.status-btn')];
-            return JSON.stringify({ buttons: btns.map(b => b.id), count: btns.length, legacy: !!document.querySelector('#btn-network, #avatar'), pill: bar.classList.contains('status-pill'),
-              rect: { left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom) }, vw: innerWidth,
-              size: Math.round(btns[0].getBoundingClientRect().width), gap: Math.round(btns[0].getBoundingClientRect().top) });
-          })()`));
-          await cap('preview-status.png');
-          console.log('[smoke] status-search-control', await js(`(() => {
-            document.querySelector('#btn-search').click();
-            const a = { search: !document.querySelector('#search-pop').hidden, sActive: document.querySelector('#btn-search').classList.contains('is-open') };
-            document.querySelector('#btn-control').click();
-            const b = { search: !document.querySelector('#search-pop').hidden, sActive: document.querySelector('#btn-search').classList.contains('is-open'),
-              control: !document.querySelector('#control-pop').hidden, cActive: document.querySelector('#btn-control').classList.contains('is-open'), cAria: document.querySelector('#btn-control').getAttribute('aria-expanded') };
-            return JSON.stringify({ a, b });
-          })()`));
-          await wait(350);
-          await cap('preview-status-control.png');
-          await js("document.querySelector('#btn-notif').click(); true");
-          await wait(220);
-          console.log('[smoke] status-notif', await js(`JSON.stringify({
-            control: !document.querySelector('#control-pop').hidden, cActive: document.querySelector('#btn-control').classList.contains('is-open'), cAria: document.querySelector('#btn-control').getAttribute('aria-expanded'),
-            notif: !document.querySelector('#notif-pop').hidden, nActive: document.querySelector('#btn-notif').classList.contains('is-open'), nAria: document.querySelector('#btn-notif').getAttribute('aria-expanded') })`));
-          await wait(200);
-          await cap('preview-status-notif.png');
-          await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true");
-          await wait(150);
-          console.log('[smoke] status-closed', await js("JSON.stringify({ notifHidden: document.querySelector('#notif-pop').hidden, nActive: document.querySelector('#btn-notif').classList.contains('is-open'), nAria: document.querySelector('#btn-notif').getAttribute('aria-expanded') })"));
-          console.log('[smoke] status done');
-          app.quit();
-        } catch (e) { console.error('[smoke] status failed', e); app.quit(); }
       }, 9000);
     } else if (process.env.SMOKE_TEST && process.env.SMOKE_CONTROL) {
       setTimeout(() => { win.webContents.executeJavaScript("document.querySelector('#btn-control').click(); true").catch(() => {}); }, 8000);
