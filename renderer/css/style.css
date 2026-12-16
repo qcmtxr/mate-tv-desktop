@@ -84,32 +84,33 @@ svg { display: block; }
   width: var(--stage-w, 1536px); height: var(--stage-h);
   zoom: var(--s);
   display: flex; flex-direction: column;
-  padding: 35px 45px calc(24px + var(--tb));
+  padding: 35px 69px calc(24px + var(--tb)) 45px;
 }
 
 /* ---------- AppBar（Vision 高 60→64） ---------- */
-#statusbar { display: flex; justify-content: flex-end; align-items: center; min-height: 64px; }
-#status-icons { display: flex; align-items: center; gap: 12px; }
+#statusbar { display: flex; justify-content: flex-end; align-items: center; min-height: 66px; }
+#status-icons { display: flex; align-items: center; gap: 38px; }
 .status-btn, .status-ico-wrap {
-  width: 44px; height: 44px; border-radius: 50%;
+  width: 66px; height: 66px; border-radius: 50%;
   background: var(--glass-dark); border: 1px solid rgba(255, 255, 255, .12);
   color: #fff; display: flex; align-items: center; justify-content: center;
   cursor: pointer; transition: background .2s;
 }
 .status-ico-wrap { cursor: default; }
 .status-btn:hover { background: rgba(60, 60, 68, .7); }
-.status-btn svg, .status-ico-wrap svg { width: 20px; height: 20px; }
+.status-btn svg, .status-ico-wrap svg { width: 30px; height: 30px; }
 .status-btn:focus-visible { outline: none; background: rgba(60, 60, 68, .7); }
 .avatar {
-  width: 44px; height: 44px; border-radius: 50%;
+  width: 66px; height: 66px; border-radius: 50%;
   background: var(--glass-dark); border: 1px solid rgba(255, 255, 255, .12);
   color: #fff; display: flex; align-items: center; justify-content: center;
   font-size: var(--fp16); font-weight: 600;
 }
-.avatar svg { width: 22px; height: 22px; }
+.avatar svg { width: 32px; height: 32px; }
 
 /* ---------- Hero：实机居中大时钟 + 单行日期线 ---------- */
-#hero { text-align: center; margin-top: 4px; }
+/* 按智慧屏参考图：时钟顶落在屏高 20%，顶部留出大片壁纸 */
+#hero { text-align: center; margin-top: 60px; }
 #clock {
   font-size: var(--clock); font-weight: 600; letter-spacing: 2px;
   font-variant-numeric: tabular-nums;
@@ -125,7 +126,7 @@ svg { display: block; }
 #dl-wicon { font-size: var(--fp18); }
 
 /* ---------- 场景容器 ---------- */
-#scenes { flex: 1; margin: 26px 0 10px; }
+#scenes { flex: 1; margin: 26px 0 0; }
 .scene { display: none; height: 100%; }
 .scene.active { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; animation: scene-in .38s cubic-bezier(.2, .8, .25, 1); }
 .scene.active[data-scene="home"] { display: flex; align-items: center; justify-content: center; }
@@ -272,7 +273,7 @@ body.wall-light .music-sub { color: var(--ink-2); }
 .home-folder .mini-btn .tile { width: 52px; height: 52px; border-radius: var(--r-icon); font-size: var(--fp18); }
 
 /* ---------- Page Indicator（Vision 胶囊光点） ---------- */
-#scene-bar { display: flex; justify-content: center; align-items: center; gap: 10px; margin-bottom: 10px; }
+#scene-bar { display: flex; justify-content: center; align-items: center; gap: 10px; margin-bottom: 53px; }
 #scene-pill {
   display: flex; align-items: center; gap: 10px;
   background: var(--glass-dim); border-radius: 11px; padding: 7px 12px;
