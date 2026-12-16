@@ -29,7 +29,6 @@
   --glass-dim: rgba(255, 255, 255, .2);
   --glass-border: rgba(255, 255, 255, .4);
   --glass-hi: rgba(255, 255, 255, .5);
-  --glass-folder: rgba(150, 150, 160, .4);
   --glass-dark: rgba(30, 30, 36, .55);
   --blur: 28px;
   /* 墨色（玻璃面板上） / 纸色（壁纸上） */
@@ -181,12 +180,7 @@ body.wall-light .home-wide-text { background: none; border: none; }
 .hs-play:disabled { opacity: .45; cursor: default; }
 .hs-play:disabled:hover, .hs-play:disabled:active { transform: none; background: rgba(20, 20, 26, .6); }
 /* 音乐卡：对齐 Service Widget 2×2 模板 —— 安全区四边 20（12/140 等比）/ 状态标签 / 主体图标 / 底部操作
-   字色档位：主文案 100% / 副文案 80%；底部 scrim 取 +image 模板实测值：下 50%（70/140）× #000 0→60% */
-.home-square.home-music::after {
-  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 50%; z-index: 0;
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0), rgba(0, 0, 0, .6));
-  pointer-events: none;
-}
+   字色档位：主文案 100% / 副文案 80%；底部 scrim 与其它方卡共用同一条规则（下 52% 渐隐） */
 /* 浅色壁纸下所有方卡统一关闭暗角：文字已切为深色 ink，不需要底部深色渐隐 */
 body.wall-light .home-square::after { content: none; }
 .music-head {
@@ -253,11 +247,11 @@ body.wall-light .music-skip { background: rgba(28, 29, 36, .35); }
 body.wall-light .music-head { color: var(--ink); text-shadow: none; }
 /* 状态标签是深色 pill：浅色壁纸上同样保持白字高对比，不再切回蓝色 accent */
 body.wall-light .music-sub { color: var(--ink-2); }
-/* 大文件夹：灰玻璃 + 官方内部网格（gap = 单元×10.7%） */
+/* 常用文件夹卡：与其它三张卡片同一套材质与圆角（材质统一由下方共享规则给出，
+   这里不再另写背景/阴影，避免两套声明互相覆盖）；内部是 3×3 应用网格（gap = 单元×10.7%）。
+   卡内无底部文字，故不叠加海报渐隐（与影视宽卡一致） */
 .home-folder {
-  width: 235px; border-radius: var(--r-card);
-  background: var(--glass-folder);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25), var(--shadow);
+  width: 238px; border-radius: var(--r-photo);
   padding: 24px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
   align-content: center; justify-items: center;
 }
@@ -1061,7 +1055,8 @@ body.organizing .ext-app:hover { transform: none; }
 .tile { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 2px 6px rgba(0, 0, 0, .16); }
 .tile.has-ico { box-shadow: none; }
 
-/* 方卡保留海报式底部渐隐；宽卡是浅色集合卡，不做暗角 */
+/* 方卡保留海报式底部渐隐（音乐卡同用此条，避免两套材质并存）；
+   宽卡与常用文件夹卡内无底部文字，不做暗角 */
 .home-square::after {
   content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 52%;
   border-radius: 0 0 var(--r-photo) var(--r-photo);
