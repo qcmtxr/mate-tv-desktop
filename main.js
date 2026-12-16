@@ -1186,6 +1186,9 @@ if (!gotLock) {
             }
             return JSON.stringify(out);
           })()`));
+          await js(`(() => { const i = document.querySelector('#search-input'); i.value = '网络'; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+          await wait(150);
+          await cap('preview-search-network.png');
           console.log('[smoke] search-empty', await js(`(() => {
             const i = document.querySelector('#search-input'); i.value = '不存在的应用xyz'; i.dispatchEvent(new Event('input', { bubbles: true }));
             return JSON.stringify({ empty: document.querySelector('#search-empty')?.textContent, items: document.querySelectorAll('.search-item').length, chips: !!document.querySelector('#search-chips') });
