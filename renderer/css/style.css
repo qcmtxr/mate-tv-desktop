@@ -90,19 +90,23 @@ svg { display: block; }
 /* ---------- AppBar（Vision 高 60→64） ---------- */
 #statusbar { display: flex; justify-content: flex-end; align-items: center; min-height: 66px; }
 #status-icons { display: flex; align-items: center; gap: 26px; }
+/* 右上角与卡片/Dock 同为「沉浸光感玻璃」：15% 白玻璃 + 白描边 + 顶部高光 + 分层阴影，
+   背景透出壁纸环境光（--wall-accent），不再是固定深色底 */
 .status-btn, .status-ico-wrap {
   width: 55px; height: 55px; border-radius: 50%;
-  background: var(--glass-dark); border: 1px solid rgba(255, 255, 255, .12);
+  background: rgba(255, 255, 255, .15); border: 1px solid rgba(255, 255, 255, .26);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), 0 12px 32px rgba(0, 0, 0, .18);
   color: #fff; display: flex; align-items: center; justify-content: center;
   cursor: pointer; transition: background .2s;
 }
 .status-ico-wrap { cursor: default; }
-.status-btn:hover { background: rgba(60, 60, 68, .7); }
+.status-btn:hover { background: rgba(255, 255, 255, .26); }
 .status-btn svg, .status-ico-wrap svg { width: 25px; height: 25px; }
-.status-btn:focus-visible { outline: none; background: rgba(60, 60, 68, .7); }
+.status-btn:focus-visible { outline: none; background: rgba(255, 255, 255, .26); }
 .avatar {
   width: 55px; height: 55px; border-radius: 50%;
-  background: var(--glass-dark); border: 1px solid rgba(255, 255, 255, .12);
+  background: rgba(255, 255, 255, .15); border: 1px solid rgba(255, 255, 255, .26);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), 0 12px 32px rgba(0, 0, 0, .18);
   color: #fff; display: flex; align-items: center; justify-content: center;
   font-size: var(--fp16); font-weight: 600;
 }
@@ -625,7 +629,9 @@ body.no-glow #cursor-glow { display: none; }
 
 /* ---------- 右上角功能态 ---------- */
 .avatar { cursor: pointer; }
-.avatar:hover, .avatar:focus-visible { outline: none; background: rgba(60, 60, 68, .7); }
+.avatar:hover, .avatar:focus-visible { outline: none; background: rgba(255, 255, 255, .26); }
+/* 浅色壁纸：玻璃变浅，图标切墨色（与卡片文字同一套自适应） */
+body.wall-light .status-btn, body.wall-light .status-ico-wrap, body.wall-light .avatar { color: var(--ink); }
 .status-btn.off { opacity: .45; }
 
 /* ===== 控制中心 / 通知中心（标题栏逻辑重构） ===== */
@@ -772,7 +778,8 @@ body.wall-light .hs-play { background: rgba(28, 29, 36, .35); color: #fff; }
 
 /* ===== 清透为默认；高斯模糊为可选开关（body.glass-blur） ===== */
 body.glass-blur .home-wide, body.glass-blur .home-square, body.glass-blur .home-folder,
-body.glass-blur .dock-group, body.glass-blur #drawer-panel, body.glass-blur #folder-panel,
+body.glass-blur .dock-group, body.glass-blur .status-btn, body.glass-blur .status-ico-wrap,
+body.glass-blur .avatar, body.glass-blur #drawer-panel, body.glass-blur #folder-panel,
 body.glass-blur #settings-panel, body.glass-blur #control-pop, body.glass-blur #notif-pop,
 body.glass-blur #search-panel, body.glass-blur #scene-pill, body.glass-blur #toast,
 body.glass-blur #mini-prompt, body.glass-blur #organize-bar {
