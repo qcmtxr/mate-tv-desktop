@@ -292,8 +292,8 @@ body.wall-light .music-sub { color: var(--ink-2); }
 .dock-group {
   display: flex; align-items: center; gap: 16px;
   min-height: 102px; padding: 18px 20px; border-radius: var(--r-card);
-  background: var(--glass); border: 1px solid var(--glass-border);
-  box-shadow: inset 0 1px 0 var(--glass-hi), var(--shadow);
+  background: var(--glass); border: 1px solid rgba(255, 255, 255, .16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), var(--shadow);
 }
 #dock-recent:empty { display: none; }
 .dock-item {
@@ -1041,10 +1041,12 @@ body.organizing .ext-app:hover { transform: none; }
 .scene-dot.active { box-shadow: 0 0 10px color-mix(in srgb, var(--wall-accent) 65%, #fff); }
 
 /* ---------- Dock / 卡片材质：顶部高光 + 分层阴影 ---------- */
-.dock-group { position: relative; box-shadow: inset 0 1px 0 var(--glass-hi), var(--e2); }
+/* Dock 顶部高光：1px 实白线 + 顶部白色渐变叠加后会在深色壁纸上糊成一条白边，
+   这里压到 .09 / .06，只保留一丝玻璃反光 */
+.dock-group { position: relative; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), var(--e2); }
 .dock-group::before {
   content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-  background: linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, 0) 42%);
+  background: linear-gradient(180deg, rgba(255, 255, 255, .06), rgba(255, 255, 255, 0) 26%);
 }
 .home-wide, .home-square, .home-folder { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), var(--e2); }
 /* 图标微投影：squircle 从玻璃上略微浮起 */
