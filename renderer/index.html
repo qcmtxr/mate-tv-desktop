@@ -65,18 +65,26 @@
             </div>
             <div class="hw-body">
               <div class="wide-icons" id="wide-icons" data-sort-zone="wide"></div>
+              <!-- 最小播放器（参考微软媒体播放器精简模式）：海报 | 片名 + 传输键 | 进度条 -->
               <div class="hw-now" id="hw-now" hidden>
                 <div class="hw-poster" id="hw-poster">
                   <span class="hw-poster-ph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10 9.6l4.6 2.4-4.6 2.4z"/></svg></span>
                 </div>
-                <div class="hw-now-meta">
-                  <div class="hw-now-title" id="hw-now-title">正在播放</div>
-                  <div class="hw-now-sub" id="hw-now-sub"></div>
+                <div class="hw-now-head">
+                  <div class="hw-now-text">
+                    <div class="hw-now-title" id="hw-now-title">正在播放</div>
+                    <div class="hw-now-sub" id="hw-now-sub"></div>
+                  </div>
                   <div class="hw-transport">
                     <button class="hw-btn" id="hw-prev" type="button" title="上一个" aria-label="上一个"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 6h2.2v12H7zM19 6v12l-8.4-6z"/></svg></button>
                     <button class="hw-btn hw-btn-main" id="hw-play" type="button" title="播放" aria-label="播放"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
                     <button class="hw-btn" id="hw-next" type="button" title="下一个" aria-label="下一个"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M14.8 6H17v12h-2.2zM5 6v12l8.4-6z"/></svg></button>
                   </div>
+                </div>
+                <div class="hw-progress" id="hw-progress" hidden>
+                  <span class="hw-time" id="hw-pos">00:00</span>
+                  <div class="hw-bar"><span class="hw-bar-fill" id="hw-bar-fill"></span></div>
+                  <span class="hw-time" id="hw-dur">00:00</span>
                 </div>
               </div>
             </div>

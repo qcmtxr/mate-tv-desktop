@@ -1,4 +1,4 @@
-# Persistent SMTC (Windows media session) bridge for the music card.
+﻿# Persistent SMTC (Windows media session) bridge for the music card.
 # stdout: one compact JSON state line whenever the active media session changes.
 # stdin : toggle / next / prev / play / pause / quit
 # NOTE: keep this file ASCII-only: Windows PowerShell 5.1 reads BOM-less .ps1 as ANSI,
@@ -80,13 +80,16 @@ function Get-Info($s) {
 # Pick the active session: Playing (4) first, then current session, then Changing (2) / Paused (5).
 # WinRT enum values: Closed=0, Changing=2, Stopped=3, Playing=4, Paused=5 (NOT 1..4).
 function Select-Session {
+  param([switch]$ExcludeVideoApps)
   if ($null -eq $script:manager) { $script:manager = Get-Manager }
   if ($null -eq $script:manager) { return $null }
   $sessions = @()
   try { $sessions = @($script:manager.GetSessions()) } catch { return $null }
+  if ($ExcludeVideoApps) { $sessions = @($sessions | Where-Object { -not (Test-VideoApp (Get-SessionAppId $_)) }) }
   if ($sessions.Count -eq 0) { return $null }
   $current = $null
   try { $current = $script:manager.GetCurrentSession() } catch { $current = $null }
+  if ($ExcludeVideoApps -and $null -ne $current -and (Test-VideoApp (Get-SessionAppId $current))) { $current = $null }
 
   $pick = $null; $info = $null
   # Current session first when it is actually playing (most recent user interaction), then any playing session
@@ -156,12 +159,41 @@ function Get-Thumb($ref) {
   finally { if ($stream) { try { $stream.Dispose() } catch {} } }
 }
 
-function Get-MediaState {
-  $sel = Select-Session
-  if ($null -eq $sel) { return '{"has":false}' }
-  $s = $sel.session; $info = $sel.info
+# 视频会话：按来源应用判定（本地播放器 / 流媒体 / 浏览器），供影视宽卡的最小播放器独立使用
+$script:videoAppPatterns = @('potplayer','vlc','kmplayer','iina','mpv','mplayer','mx player','mxplayer','爱奇艺','腾讯视频','芒果','优酷','哔哩哔哩','bilibili','央视影音','夸克','迅雷','netflix','youtube','disney','hbo','jellyfin','plex','emby','infuse','kodi','msedge','microsoftedge','chrome','firefox','qqbrowser','360se','maxthon')
+function Get-SessionAppId($s) {
+  if ($null -eq $s) { return '' }
+  try { return [string]$s.SourceAppUserModelId } catch { return '' }
+}
+function Test-VideoApp($appId) {
+  if ([string]::IsNullOrEmpty($appId)) { return $false }
+  $id = $appId.ToLowerInvariant()
+  foreach ($pat in $script:videoAppPatterns) { if ($id.Contains($pat)) { return $true } }
+  return $false
+}
+# 视频会话：正在播放优先，其次暂停/切换中
+function Select-VideoSession {
+  if ($null -eq $script:manager) { $script:manager = Get-Manager }
+  if ($null -eq $script:manager) { return $null }
+  $sessions = @()
+  try { $sessions = @($script:manager.GetSessions()) } catch { return $null }
+  $pick = $null; $info = $null
+  foreach ($s in $sessions) {
+    $i = Get-Info $s
+    if (-not $i) { continue }
+    $st = [int]$i.PlaybackStatus
+    if ($st -notin 2,4,5) { continue }
+    if (-not (Test-VideoApp (Get-SessionAppId $s))) { continue }
+    if ($st -eq 4) { $pick = $s; $info = $i; break }
+    if ($null -eq $pick) { $pick = $s; $info = $i }
+  }
+  if ($null -eq $pick) { return $null }
+  return @{ session = $pick; info = $info }
+}
+# 单个会话的状态；withTiming 时附带播放进度（最小播放器的进度条需要）
+function Get-SessionState($s, $info, [bool]$withTiming) {
   $status = switch ([int]$info.PlaybackStatus) { 4 { 'playing' } 5 { 'paused' } 2 { 'changing' } default { 'stopped' } }
-  if ($status -eq 'stopped') { return '{"has":false}' }
+  if ($status -eq 'stopped') { return $null }
 
   $title = ''; $artist = ''; $album = ''; $thumb = $null
   $props = $null
@@ -187,8 +219,7 @@ function Get-MediaState {
       }
     }
   }
-  $appId = ''
-  try { $appId = [string]$s.SourceAppUserModelId } catch {}
+  $appId = Get-SessionAppId $s
   $canNext = $false; $canPrev = $false; $canPlayPause = $false
   try {
     $c = $info.Controls
@@ -196,8 +227,18 @@ function Get-MediaState {
     $canPrev = [bool]$c.IsPreviousEnabled
     $canPlayPause = [bool]$c.IsPlayPauseToggleEnabled
   } catch {}
+  $pos = 0.0; $dur = 0.0
+  if ($withTiming) {
+    try {
+      $pi = $info.PlaybackInfo
+      if ($null -ne $pi) {
+        try { $pos = [double]$pi.Position.TotalSeconds } catch { $pos = 0.0 }
+        try { $dur = [double]$pi.Timeline.TotalSeconds } catch { $dur = 0.0 }
+      }
+    } catch {}
+  }
 
-  $state = [pscustomobject]@{
+  return [pscustomobject]@{
     has     = $true
     status  = $status
     title   = $title
@@ -208,12 +249,36 @@ function Get-MediaState {
     canPrev = $canPrev
     canPlayPause = $canPlayPause
     thumb   = $thumb
+    position = [math]::Round($pos, 0)
+    duration = [math]::Round($dur, 0)
   }
-  try { return (ConvertTo-Json -InputObject $state -Compress -Depth 3) } catch { return '{"has":false}' }
+}
+# 音乐会话与视频会话是两条独立通道：顶层给音乐卡，video 字段给影视宽卡的最小播放器
+function Get-MediaState {
+  $videoState = $null
+  $videoSel = Select-VideoSession
+  if ($null -ne $videoSel) {
+    try { $videoState = Get-SessionState $videoSel.session $videoSel.info $true } catch { $videoState = $null }
+  }
+  $sel = Select-Session -ExcludeVideoApps
+  $state = $null
+  if ($null -ne $sel) {
+    try { $state = Get-SessionState $sel.session $sel.info $false } catch { $state = $null }
+  }
+  if ($null -eq $state) { $state = [pscustomobject]@{ has = $false } }
+  $state | Add-Member -NotePropertyName video -NotePropertyValue $videoState -Force
+  try { return (ConvertTo-Json -InputObject $state -Compress -Depth 4) } catch { return '{"has":false}' }
 }
 
 function Invoke-Action([string]$cmd) {
-  $sel = Select-Session
+  # video- 前缀的命令作用于视频会话（影视宽卡最小播放器），其余作用于音乐会话
+  $sel = $null
+  if ($cmd.StartsWith('video-')) {
+    $cmd = $cmd.Substring(6)
+    $sel = Select-VideoSession
+  } else {
+    $sel = Select-Session -ExcludeVideoApps
+  }
   if ($null -eq $sel) { return }
   $s = $sel.session; $info = $sel.info
   $c = $null

@@ -526,7 +526,8 @@ let dockApps = null;         // null = 自动优先列表
 let folderList = null;       // null = 自动（历史+Dock+全部）
 let videoOrder = null;       // null = 自动匹配影视应用；数组 = 整理模式保存的顺序
 let musicApps = null;        // null = 自动匹配音乐应用；数组 = 用户指定（取第一个仍已安装的）
-let media = { has: false };  // SMTC 当前媒体会话（主进程推送；has:false = 无播放态）
+let media = { has: false };  // SMTC 音乐会话（主进程推送；has:false = 无播放态）
+let videoMedia = { has: false }; // SMTC 视频会话（独立通道：影视宽卡的最小播放器）
 let mediaEpoch = 0;          // 媒体状态版本号：用于校验乐观切换是否收到真实回执
 let toggleTimer = 0;
 function materializeVideoOrder() {
@@ -749,8 +750,7 @@ function sendMediaCommand(cmd) {
 // 音乐卡唯一渲染入口：launcher 态（打开应用/音乐库）与 SMTC 播放态共用同一批节点，只做增量更新
 function renderMusicCard() {
   const musicApp = currentMusicApp();
-  // 视频会话（浏览器/播放器在播影片）不占用音乐卡，交给影视宽卡
-  const active = mediaActive() && mediaKind(media) === 'music';
+  const active = mediaActive();
   const mArt = $('#music-art');
   // 主体：播放态有封面 → 112 封面；播放态无封面 → 中性音符封面（不借用可能无关的已绑定应用图标）；
   // 启动器态 → 已绑定/匹配到应用则 80 图标，否则音符封面
@@ -825,19 +825,6 @@ function renderMusicCard() {
     : (musicApp ? `音乐 · ${musicApp.name}` : '音乐 · 未绑定');
   if (card.getAttribute('aria-label') !== aria) card.setAttribute('aria-label', aria);
 }
-// ---------- 媒体会话归类 ----------
-// 同一套 SMTC 通道同时服务音乐卡与影视宽卡：按会话来源应用判定是音乐还是影视，
-// 浏览器等未知来源则用「既无歌手也无专辑」兜底（视频标题通常不带艺术家）
-const MEDIA_HINT_MUSIC = ['网易云', 'qq音乐', 'qqmusic', '酷狗', 'kugou', '酷我', 'kuwo', '咪咕', 'migu', '汽水', '千千', '喜马拉雅', 'ximalaya', 'spotify', 'apple music', 'itunes', 'youtube music', 'tidal', 'deezer', 'soundcloud', 'musicbee', 'foobar2000', 'aimp', 'winamp', 'clementine', 'strawberry', 'groove', 'zune', 'music'];
-const MEDIA_HINT_VIDEO = ['potplayer', 'vlc', 'kmplayer', 'iina', 'mpv', 'mplayer', 'mx player', 'mxplayer', '爱奇艺', 'iqiyi', '腾讯视频', '芒果', 'mgtv', '优酷', 'youku', '哔哩哔哩', 'bilibili', '央视影音', '夸克', '迅雷', '网易cc', 'netflix', 'youtube', 'disney', 'hbo', 'prime video', 'jellyfin', 'plex', 'emby', 'infuse', 'kodi', 'ffmpeg', '电影', '视频'];
-function mediaKind(s) {
-  if (!s || !s.has) return null;
-  const id = String(s.app || '').toLowerCase();
-  if (MEDIA_HINT_MUSIC.some((h) => id.includes(h))) return 'music';
-  if (MEDIA_HINT_VIDEO.some((h) => id.includes(h))) return 'video';
-  if (!s.artist && !s.album) return 'video';
-  return 'music';
-}
 // 显示名去掉位数/版本后缀（"PotPlayer 64 位" → "PotPlayer"），避免在窄标签里被截断
 function shortAppName(n) {
   return String(n || '')
@@ -899,37 +886,56 @@ function buildVideoIcons(apps) {
     wi.appendChild(tip);
   }
 }
+// 秒 → mm:ss / h:mm:ss
+function fmtTime(s) {
+  s = Math.max(0, Math.round(s || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
+  return (h ? h + ':' : '') + String(h ? m : m).padStart(h ? 2 : 1, '0') + ':' + String(ss).padStart(2, '0');
+}
+// 影视宽卡：最小播放器（微软媒体播放器精简模式）——海报 | 片名 + 传输键 | 进度条
 function renderVideoCard() {
   const apps = videoList();
   const key = apps.map((a) => a.path).join('|');
   if (key !== videoRenderKey) { videoRenderKey = key; buildVideoIcons(apps); }
   const card = $('#home-wide');
   const wi = $('#wide-icons'), now = $('#hw-now'), tag = $('#hw-tag'), sub = $('#hw-sub');
-  const isNow = mediaKind(media) === 'video';
-  if (isNow) {
+  const v = videoMedia;
+  if (v && v.has) {
     wi.hidden = true; now.hidden = false; tag.hidden = false;
-    const playing = media.status === 'playing';
-    tag.textContent = playing ? '播放中' : media.status === 'paused' ? '已暂停' : '切换中';
+    const playing = v.status === 'playing';
+    tag.textContent = playing ? '播放中' : v.status === 'paused' ? '已暂停' : '切换中';
     tag.className = 'hw-tag' + (playing ? ' is-playing' : '');
-    sub.textContent = mediaSourceLabel(media, apps) || '正在播放';
-    $('#hw-now-title').textContent = media.title || '正在播放';
-    $('#hw-now-sub').textContent = [media.artist, media.album].filter(Boolean).join(' · ') || mediaSourceLabel(media, apps);
+    sub.textContent = mediaSourceLabel(v, apps) || '正在播放';
+    $('#hw-now-title').textContent = v.title || '正在播放';
+    $('#hw-now-sub').textContent = [v.artist, v.album].filter(Boolean).join(' · ');
+    // 海报
     const poster = $('#hw-poster');
     let img = poster.querySelector('img');
-    if (media.thumb) {
+    if (v.thumb) {
       if (!img) { img = document.createElement('img'); img.alt = ''; poster.insertBefore(img, poster.firstChild); }
-      if (img.dataset.src !== media.thumb) { img.src = media.thumb; img.dataset.src = media.thumb; }
+      if (img.dataset.src !== v.thumb) { img.src = v.thumb; img.dataset.src = v.thumb; }
       poster.classList.add('has-img');
     } else if (img) { img.remove(); poster.classList.remove('has-img'); }
+    // 传输键
     const play = $('#hw-play');
     const mode = playing ? 'pause' : 'play';
     if (play.dataset.mode !== mode) { play.dataset.mode = mode; play.innerHTML = mode === 'pause' ? ICO_HW_PAUSE : ICO_HW_PLAY; }
     play.title = playing ? '暂停' : '播放';
     play.setAttribute('aria-label', play.title);
-    play.disabled = media.canPlayPause === false;
-    $('#hw-prev').hidden = !media.canPrev;
-    $('#hw-next').hidden = !media.canNext;
-    card.setAttribute('aria-label', `影视 · ${tag.textContent}：${media.title || ''}`);
+    play.disabled = v.canPlayPause === false;
+    $('#hw-prev').hidden = !v.canPrev;
+    $('#hw-next').hidden = !v.canNext;
+    // 进度条
+    const dur = Math.max(0, Math.round(v.duration || 0));
+    const pos = Math.max(0, Math.round(v.position || 0));
+    const prog = $('#hw-progress');
+    prog.hidden = !(dur > 0);
+    if (dur > 0) {
+      $('#hw-bar-fill').style.width = Math.min(100, Math.round(pos / dur * 100)) + '%';
+      $('#hw-pos').textContent = fmtTime(pos);
+      $('#hw-dur').textContent = fmtTime(dur);
+    }
+    card.setAttribute('aria-label', `影视 · ${tag.textContent}：${v.title || ''}`);
   } else {
     wi.hidden = false; now.hidden = true; tag.hidden = true;
     sub.textContent = apps.length ? `${apps.length} 个影视应用` : '未添加应用';
@@ -1044,22 +1050,37 @@ $('#music-play').addEventListener('click', (e) => {
 });
 $('#music-prev').addEventListener('click', (e) => { e.stopPropagation(); sendMediaCommand('prev'); });
 $('#music-next').addEventListener('click', (e) => { e.stopPropagation(); sendMediaCommand('next'); });
-// 影视宽卡传输条：与音乐卡共用同一条 SMTC 命令通道
-$('#hw-play').addEventListener('click', (e) => { e.stopPropagation(); sendMediaCommand('toggle'); });
-$('#hw-prev').addEventListener('click', (e) => { e.stopPropagation(); sendMediaCommand('prev'); });
-$('#hw-next').addEventListener('click', (e) => { e.stopPropagation(); sendMediaCommand('next'); });
+// 影视宽卡传输条：命令走独立的视频通道（video- 前缀），与音乐卡互不影响
+function sendVideoCommand(cmd) {
+  if (!videoMedia || !videoMedia.has) return;
+  if (cmd === 'toggle' && videoMedia.canPlayPause === false) return;
+  window.desktop.mediaCommand('video-' + cmd);
+  if (cmd === 'toggle' && (videoMedia.status === 'playing' || videoMedia.status === 'paused')) {
+    videoMedia = { ...videoMedia, status: videoMedia.status === 'playing' ? 'paused' : 'playing' };
+    renderVideoCard();
+  }
+}
+$('#hw-play').addEventListener('click', (e) => { e.stopPropagation(); sendVideoCommand('toggle'); });
+$('#hw-prev').addEventListener('click', (e) => { e.stopPropagation(); sendVideoCommand('prev'); });
+$('#hw-next').addEventListener('click', (e) => { e.stopPropagation(); sendVideoCommand('next'); });
 // SMTC 状态由主进程推送：播放态切换成歌曲信息 + 封面 + 播放/暂停/切歌，空态回落到 launcher 态
 window.desktop.onMediaState((s) => {
   mediaEpoch++;
   clearTimeout(toggleTimer);
   media = (s && s.has) ? s : { has: false };
+  videoMedia = (s && s.video && s.video.has) ? s.video : { has: false };
   renderMusicCard();
   renderVideoCard();
 });
-window.desktop.getMediaState().then((s) => { if (s && s.has && !media.has) { media = s; renderMusicCard(); renderVideoCard(); } }).catch(() => {});
+window.desktop.getMediaState().then((s) => {
+  if (!s) return;
+  if (s.has && !media.has) { media = s; renderMusicCard(); }
+  if (s.video && s.video.has && !videoMedia.has) { videoMedia = s.video; renderVideoCard(); }
+}).catch(() => {});
 // 冒烟自检：仅 smoke 模式注入媒体状态，用于验证影视宽卡播放态（生产环境不暴露）
 if (new URLSearchParams(location.search).has('smoke')) {
   window.__mtMedia = (s) => { media = (s && s.has) ? s : { has: false }; renderMusicCard(); renderVideoCard(); };
+  window.__mtVideo = (s) => { videoMedia = (s && s.has) ? s : { has: false }; renderVideoCard(); };
 }
 window.desktop.getDeviceInfo().then(info => {
   if (info?.username) {
