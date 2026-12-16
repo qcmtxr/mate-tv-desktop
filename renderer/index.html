@@ -217,23 +217,17 @@
       </div>
     </div>
 
-    <!-- 全局搜索（Ctrl+K / 状态栏搜索）：应用 + 操作 + 设置 + 页面 -->
+    <!-- 全局搜索（Ctrl+K / 状态栏搜索）：4 个快捷入口 + 应用 / 功能 / 页面单行结果 -->
     <div id="search-pop" hidden>
       <div id="search-panel" class="glass-chip">
         <div id="search-head">
           <div id="search-field">
             <span class="search-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></span>
-            <input id="search-input" type="text" placeholder="搜索应用、设置与操作…" autocomplete="off" spellcheck="false" />
-            <span id="search-kbd">Ctrl K</span>
+            <input id="search-input" type="text" placeholder="搜索应用、页面或功能…" autocomplete="off" spellcheck="false" />
           </div>
-          <button id="search-close" title="关闭 (Esc)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+          <button id="search-close" title="关闭 (Esc)" aria-label="关闭搜索"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
         </div>
         <div id="search-body"></div>
-        <div id="search-foot">
-          <span><b>↑↓</b> 选择</span>
-          <span><b>Enter</b> 打开</span>
-          <span><b>Esc</b> 关闭</span>
-        </div>
       </div>
     </div>
   </div>

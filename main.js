@@ -1147,6 +1147,78 @@ if (!gotLock) {
           app.quit();
         } catch (e) { console.error('[smoke] menu failed', e); app.quit(); }
       }, 9000);
+    } else if (process.env.SMOKE_TEST && process.env.SMOKE_SEARCH) {
+      // 搜索面板回归：4 快捷入口 / 单行分组结果 / ↑↓ 循环高亮 / 输入法 Enter 放行 / Enter 直达 / Esc 复位
+      const js = (c) => win.webContents.executeJavaScript(c);
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const cap = async (name) => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); } };
+      setTimeout(async () => {
+        try {
+          await js("document.querySelector('#btn-search').click(); true");
+          await wait(250);
+          console.log('[smoke] search-home', await js(`JSON.stringify({
+            open: !document.querySelector('#search-pop').hidden, focus: document.activeElement?.id,
+            quick: [...document.querySelectorAll('#search-body .search-quick')].map(b => b.textContent),
+            items: document.querySelectorAll('#search-body .search-item').length,
+            legacy: !!document.querySelector('#search-kbd, #search-foot, #search-chips'),
+            rect: (() => { const r = document.querySelector('#search-panel').getBoundingClientRect(); return { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) }; })()
+          })`));
+          await cap('preview-search-home.png');
+          console.log('[smoke] search-wallpaper', await js(`(() => {
+            const i = document.querySelector('#search-input'); i.value = '壁纸'; i.dispatchEvent(new Event('input', { bubbles: true }));
+            const groups = [...document.querySelectorAll('#search-body .search-group-title')].map(x => x.textContent);
+            const items = [...document.querySelectorAll('#search-body .search-item')].map(b => b.textContent);
+            const act = document.querySelector('.search-item.is-active')?.textContent;
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+            const afterDown = document.querySelector('.search-item.is-active')?.textContent;
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+            const afterUp = document.querySelector('.search-item.is-active')?.textContent;
+            return JSON.stringify({ groups, items, act, afterDown, afterUp, inline: { sub: document.querySelectorAll('.si-sub').length, go: document.querySelectorAll('.si-go').length }, focus: document.activeElement?.id });
+          })()`));
+          await wait(150);
+          await cap('preview-search-results.png');
+          console.log('[smoke] search-empty', await js(`(() => {
+            const i = document.querySelector('#search-input'); i.value = '不存在的应用xyz'; i.dispatchEvent(new Event('input', { bubbles: true }));
+            return JSON.stringify({ empty: document.querySelector('#search-empty')?.textContent, items: document.querySelectorAll('.search-item').length, chips: !!document.querySelector('#search-chips') });
+          })()`));
+          await wait(150);
+          await cap('preview-search-empty.png');
+          // 输入法组词期间的 Enter 不触发结果；组词结束后 Enter 直达首项（桌面设置 → 设置面板）
+          console.log('[smoke] search-ime-enter', await js(`(() => {
+            const i = document.querySelector('#search-input'); i.value = '桌面设置'; i.dispatchEvent(new Event('input', { bubbles: true }));
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }));
+            const composing = { search: !document.querySelector('#search-pop').hidden, settings: !document.querySelector('#settings').hidden };
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            return JSON.stringify({ composing, afterEnter: { search: !document.querySelector('#search-pop').hidden, settings: !document.querySelector('#settings').hidden } });
+          })()`));
+          await wait(250);
+          await js("document.querySelector('#settings-close').click(); true");
+          await wait(120);
+          // 空查询点击快捷入口：直达设置并关闭搜索
+          console.log('[smoke] search-quick-click', await js(`(() => {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+            const q = [...document.querySelectorAll('#search-body .search-quick')].find(b => b.textContent.includes('桌面设置'));
+            if (!q) return 'no-quick';
+            q.click();
+            return JSON.stringify({ search: !document.querySelector('#search-pop').hidden, settings: !document.querySelector('#settings').hidden });
+          })()`));
+          await wait(200);
+          await js("document.querySelector('#settings-close').click(); true");
+          await wait(100);
+          // Esc 关闭并清空；再次 Ctrl+K 打开回到快捷入口
+          console.log('[smoke] search-esc', await js(`(() => {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+            const i = document.querySelector('#search-input'); i.value = 'QQ'; i.dispatchEvent(new Event('input', { bubbles: true }));
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            const closed = { search: !document.querySelector('#search-pop').hidden, value: i.value };
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+            return JSON.stringify({ closed, reopened: { open: !document.querySelector('#search-pop').hidden, quick: document.querySelectorAll('.search-quick').length, items: document.querySelectorAll('.search-item').length } });
+          })()`));
+          await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true");
+          console.log('[smoke] search done');
+          app.quit();
+        } catch (e) { console.error('[smoke] search failed', e); app.quit(); }
+      }, 9000);
     } else if (process.env.SMOKE_TEST && process.env.SMOKE_CONTROL) {
       setTimeout(() => { win.webContents.executeJavaScript("document.querySelector('#btn-control').click(); true").catch(() => {}); }, 8000);
       setTimeout(async () => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath('preview-control.png'), img.toPNG()); } catch (e) {} console.log('[smoke] control done'); app.quit(); }, 10000);

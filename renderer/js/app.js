@@ -1,7 +1,7 @@
 // UI 组装与交互：首页+拓展页 / 光点指示 / 滑动切页 / Dock与文件夹自定义 / 使用历史
 import { startClock, fetchWeather, loadApps, launch, loadWallpaper, getWallpaperCache } from './data.js';
 import { HMOS_ICONS } from './hmos-icons.js';
-import { moveFocus, markOpener, openPanelFocus, closePanelFocus, anyPanelOpen, savePageFocus, restorePageFocus, focusElement } from './focus.js';
+import { moveFocus, markOpener, openPanelFocus, closePanelFocus, anyPanelOpen, savePageFocus, restorePageFocus } from './focus.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -1305,45 +1305,37 @@ function closeDrawer() {
 $('#drawer-close').addEventListener('click', closeDrawer);
 $('#drawer').addEventListener('click', (e) => { if (e.target.id === 'drawer') closeDrawer(); });
 
-// ---------- 全局搜索（Ctrl+K）：应用 / 操作 / 设置 / 页面 ----------
-// 命令面板式：输入即时过滤，结果按语义分组；遥控器 ↑↓ + 确认键直达
+// ---------- 全局搜索（Ctrl+K）：快捷入口 + 应用 / 功能 / 页面 ----------
+// 命令面板式：空查询只给 4 个快捷入口；输入后单行结果分组，↑↓ 切换高亮，Enter 执行，Esc 关闭
 // 搜索行图标：与 sketch 一致的 1.8px 描边系统图标（避免实心字形的重量感）
 const SICON = {
   apps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="6.6" height="6.6" rx="1.6"/><rect x="13.4" y="4" width="6.6" height="6.6" rx="1.6"/><rect x="4" y="13.4" width="6.6" height="6.6" rx="1.6"/><rect x="13.4" y="13.4" width="6.6" height="6.6" rx="1.6"/></svg>',
-  windows: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="3.5" width="7.6" height="7.6" rx="1.2"/><rect x="12.9" y="3.5" width="7.6" height="7.6" rx="1.2"/><rect x="3.5" y="12.9" width="7.6" height="7.6" rx="1.2"/><rect x="12.9" y="12.9" width="7.6" height="7.6" rx="1.2"/></svg>',
   sliders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2.1"/><circle cx="8" cy="16" r="2.1"/></svg>',
-  wifi: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2.5 9a15 15 0 0 1 19 0M5.5 12.5a10 10 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.2" r="1.05" fill="currentColor" stroke="none"/></svg>',
   image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.4"/><circle cx="9" cy="10" r="1.5"/><path d="M4.5 17l4.3-4.3 3 3L15 11.5l4.5 4.5"/></svg>',
   move: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>',
   bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8.5a6 6 0 0 0-12 0c0 6.3-2.5 7.5-2.5 7.5h17S18 14.8 18 8.5z"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/></svg>',
-  dock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4" width="17" height="4.6" rx="1.4"/><rect x="4.5" y="12.5" width="4" height="6" rx="1.2"/><rect x="10" y="12.5" width="4" height="6" rx="1.2"/><rect x="15.5" y="12.5" width="4" height="6" rx="1.2"/></svg>',
   monitor: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4.5" width="18" height="12.5" rx="2"/><path d="M9 21h6M12 17v4"/></svg>',
   layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>',
 };
+// 只留桌面自身功能；Windows 系统设置类外跳已由控制中心承接，不在搜索里重复列一遍
 const SEARCH_ACTIONS = [
-  { title: '桌面设置', sub: '外观 · 壁纸 · 桌面行为', group: '设置', ico: 'settings', kw: '设置 桌面 外观 毛玻璃 追光 开机自启', fn: () => openSettings() },
-  { title: 'Windows 设置', sub: '系统设置入口', group: '设置', ico: 'windows', kw: 'windows 系统 设置', fn: () => launch('ms-settings:', 'Windows 设置') },
-  { title: '网络设置', sub: 'WLAN · 网络连接', group: '设置', ico: 'wifi', kw: 'wlan wifi 无线 网络', fn: () => launch('ms-settings:network-wifi', '网络') },
-  { title: '蓝牙设置', sub: '蓝牙设备连接', group: '设置', ico: 'bt', kw: '蓝牙 设备 bt', fn: () => launch('ms-settings:bluetooth', '蓝牙') },
-  { title: '夜间光', sub: '护眼模式', group: '设置', ico: 'eye', kw: '护眼 夜间 亮度 眼睛', fn: () => launch('ms-settings:nightlight', '夜间光') },
-  { title: '更换壁纸…', sub: '选择本地图片或视频', group: '操作', ico: 'image', kw: '壁纸 背景 图片 视频 桌面', fn: () => window.desktop.pickWallpaper() },
-  { title: '恢复默认壁纸', sub: '回到内置壁纸', group: '操作', ico: 'refresh', kw: '壁纸 恢复 默认 背景', fn: () => window.desktop.clearWallpaper() },
-  { title: '新建拓展屏', sub: '添加一页常用应用', group: '操作', ico: 'add', kw: '拓展 屏 页面 新建 添加', fn: () => addExtPage() },
-  { title: '整理桌面', sub: '拖动图标调整布局', group: '操作', ico: 'move', kw: '整理 桌面 编辑 布局 排序', fn: () => enterOrganize() },
-  { title: '全部应用', sub: '浏览已安装应用', group: '操作', ico: 'apps', kw: '应用 全部 列表 安装', fn: () => openDrawer(false) },
-  { title: '控制中心', sub: 'WLAN · 蓝牙 · 亮度 · 音量', group: '操作', ico: 'sliders', kw: '控制 中心 音量 亮度 快捷', fn: () => openControl() },
-  { title: '通知中心', sub: '查看系统与应用通知', group: '操作', ico: 'bell', kw: '通知 消息 提醒', fn: () => openNotifs() },
-  { title: '管理常用文件夹', sub: '首页 3×3 应用格子', group: '操作', ico: 'folder', kw: '文件夹 常用 管理', fn: () => openDrawer('folder') },
-  { title: '显示原桌面', sub: '临时回到 Windows 桌面', group: '操作', ico: 'monitor', kw: '原桌面 windows 最小化', fn: () => window.desktop.showOriginalDesktop() },
-  { title: '恢复已删卡片', sub: '找回首页被删除的卡片', group: '操作', ico: 'refresh', kw: '卡片 恢复 删除 首页', fn: () => restoreAllCards() },
+  { title: '桌面设置', ico: 'settings', kw: '设置 桌面 外观 毛玻璃 追光 开机自启', fn: () => openSettings() },
+  { title: '更换壁纸…', ico: 'image', kw: '壁纸 背景 图片 视频 桌面', fn: () => window.desktop.pickWallpaper() },
+  { title: '整理桌面', ico: 'move', kw: '整理 桌面 编辑 布局 排序', fn: () => enterOrganize() },
+  { title: '全部应用', ico: 'apps', kw: '应用 全部 列表 安装', fn: () => openDrawer(false) },
+  { title: '新建拓展屏', ico: 'add', kw: '拓展 屏 页面 新建 添加', fn: () => addExtPage() },
+  { title: '控制中心', ico: 'sliders', kw: '控制 中心 音量 亮度 快捷', fn: () => openControl() },
+  { title: '通知中心', ico: 'bell', kw: '通知 消息 提醒', fn: () => openNotifs() },
+  { title: '管理常用文件夹', ico: 'folder', kw: '文件夹 常用 管理', fn: () => openDrawer('folder') },
+  { title: '恢复默认壁纸', ico: 'refresh', kw: '壁纸 恢复 默认 背景', fn: () => window.desktop.clearWallpaper() },
+  { title: '显示原桌面', ico: 'monitor', kw: '原桌面 windows 最小化', fn: () => window.desktop.showOriginalDesktop() },
+  { title: '恢复已删卡片', ico: 'refresh', kw: '卡片 恢复 删除 首页', fn: () => restoreAllCards() },
 ];
-const SEARCH_ORDER = ['应用', '操作', '设置', '页面'];
-const SEARCH_HOT = ['桌面设置', '更换壁纸…', '全部应用', '整理桌面', '控制中心', '新建拓展屏'];
+const SEARCH_ORDER = ['应用', '功能', '页面'];
+const SEARCH_HOT = ['桌面设置', '更换壁纸…', '整理桌面', '全部应用'];
 // 与 sketch 搜索组件一致的细线图标（描边而非实心字形）
 const ICO_LINE_SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>';
-const ICO_LINE_CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>';
-let searchQuery = '';
-let searchT = 0;
+let searchQuery = '', searchIdx = -1;
 
 const norm = (s) => (s || '').toLowerCase();
 function appendHighlight(parent, text, q) {
@@ -1367,10 +1359,36 @@ function searchGroup(title) {
   d.textContent = title;
   $('#search-body').appendChild(d);
 }
-function addSearchItem({ title, sub, app, ico, q, fn }) {
+const searchItems = () => [...document.querySelectorAll('#search-body .search-item')];
+function setSearchActive(i, scroll = true) {
+  const list = searchItems();
+  if (!list.length) { searchIdx = -1; return; }
+  searchIdx = ((i % list.length) + list.length) % list.length;
+  list.forEach((el, k) => el.classList.toggle('is-active', k === searchIdx));
+  if (scroll) list[searchIdx].scrollIntoView({ block: 'nearest' });
+}
+// 搜索面板打开时的键盘语义：输入框保持焦点，↑↓ 在结果间循环高亮，Enter 执行高亮项
+function handleSearchKey(e) {
+  if (e.isComposing || e.keyCode === 229) return false; // 输入法选词优先
+  const key = e.key;
+  if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'Enter') return false;
+  const list = searchItems();
+  if (key === 'Enter') {
+    if (!list.length) return false; // 空查询/无结果：把 Enter 留给快捷入口与默认行为
+    e.preventDefault(); e.stopPropagation();
+    list[Math.max(0, searchIdx)]?.click();
+    return true;
+  }
+  if (!list.length) return false; // 快捷入口/空态：保留默认方向键导航
+  e.preventDefault(); e.stopPropagation();
+  setSearchActive(searchIdx + (key === 'ArrowDown' ? 1 : -1));
+  return true;
+}
+function addSearchItem({ title, app, ico, q, fn }) {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = 'search-item';
+  b.tabIndex = -1; // 焦点留在输入框，由 ↑↓/Enter 驱动
   if (app) b.appendChild(makeTile(app));
   else {
     const s = document.createElement('span');
@@ -1378,25 +1396,37 @@ function addSearchItem({ title, sub, app, ico, q, fn }) {
     s.innerHTML = SICON[ico] || icon(ico || 'more');
     b.appendChild(s);
   }
-  const main = document.createElement('span');
-  main.className = 'si-main';
   const t = document.createElement('span');
   t.className = 'si-title';
   appendHighlight(t, title, q);
-  main.appendChild(t);
-  if (sub) {
-    const d = document.createElement('span');
-    d.className = 'si-sub';
-    d.textContent = sub;
-    main.appendChild(d);
-  }
-  b.appendChild(main);
-  const go = document.createElement('span');
-  go.className = 'si-go';
-  go.innerHTML = ICO_LINE_CHEV;
-  b.appendChild(go);
+  b.appendChild(t);
   b.addEventListener('click', () => { closeSearch(); fn(); });
+  b.addEventListener('pointerenter', () => {
+    const i = searchItems().indexOf(b);
+    if (i >= 0) setSearchActive(i, false);
+  });
   $('#search-body').appendChild(b);
+}
+// 空查询：一行 4 个快捷入口，不放长列表与说明文案
+function renderQuickEntries(body) {
+  const grid = document.createElement('div');
+  grid.className = 'search-quick-grid';
+  for (const title of SEARCH_HOT) {
+    const a = SEARCH_ACTIONS.find(x => x.title === title);
+    if (!a) continue;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'search-quick';
+    const ic = document.createElement('span');
+    ic.className = 'sq-ico';
+    ic.innerHTML = SICON[a.ico] || icon(a.ico || 'more');
+    const lb = document.createElement('span');
+    lb.textContent = a.title;
+    b.append(ic, lb);
+    b.addEventListener('click', () => { closeSearch(); a.fn(); });
+    grid.appendChild(b);
+  }
+  body.appendChild(grid);
 }
 // 页面分组：首页兼容“主页 / home”等口语
 function searchPageItems(q) {
@@ -1407,34 +1437,22 @@ function searchPageItems(q) {
 function renderSearch() {
   const body = $('#search-body');
   body.innerHTML = '';
+  body.scrollTop = 0;
   const raw = searchQuery.trim();
   const q = norm(raw);
-
   if (!q) {
-    searchGroup('快捷操作');
-    for (const title of SEARCH_HOT) {
-      const a = SEARCH_ACTIONS.find(x => x.title === title);
-      if (a) addSearchItem({ ...a, q: '' });
-    }
-    searchGroup('页面');
-    for (const { p, i } of searchPageItems('')) {
-      addSearchItem({ title: p.name, sub: i === 0 ? '桌面首页' : `拓展屏 · 第 ${i + 1} 页`, ico: 'layers', q: '', fn: () => switchPage(i) });
-    }
+    searchIdx = -1;
+    renderQuickEntries(body);
     return;
   }
 
-  const apps = allApps().filter(a => a.name.toLowerCase().includes(q)).slice(0, 8);
-  const acts = SEARCH_ACTIONS.filter(a => `${a.title} ${a.sub} ${a.kw}`.toLowerCase().includes(q));
-  const pgs = searchPageItems(q).slice(0, 6);
-  const groups = {
-    应用: apps,
-    操作: acts.filter(a => a.group === '操作').slice(0, 8),
-    设置: acts.filter(a => a.group === '设置').slice(0, 8),
-    页面: pgs,
-  };
-  const total = apps.length + acts.length + pgs.length;
+  const apps = allApps().filter(a => a.name.toLowerCase().includes(q)).slice(0, 6);
+  const acts = SEARCH_ACTIONS.filter(a => `${a.title} ${a.kw}`.toLowerCase().includes(q)).slice(0, 6);
+  const pgs = searchPageItems(q).slice(0, 4);
+  const groups = { 应用: apps, 功能: acts, 页面: pgs };
 
-  if (!total) {
+  if (!apps.length && !acts.length && !pgs.length) {
+    searchIdx = -1;
     const emp = document.createElement('div');
     emp.id = 'search-empty';
     const ic = document.createElement('div');
@@ -1444,40 +1462,25 @@ function renderSearch() {
     t.textContent = `没有找到「${raw}」`;
     const sub = document.createElement('div');
     sub.className = 'se-sub';
-    sub.textContent = '试试搜索：设置、壁纸、拓展屏、全部应用';
+    sub.textContent = '换个应用名或功能关键词试试';
     emp.append(ic, t, sub);
     body.appendChild(emp);
-    const chips = document.createElement('div');
-    chips.id = 'search-chips';
-    for (const s of ['设置', '壁纸', '拓展屏', '全部应用']) {
-      const c = document.createElement('button');
-      c.type = 'button';
-      c.className = 'search-chip';
-      c.textContent = s;
-      c.addEventListener('click', () => {
-        searchQuery = s;
-        $('#search-input').value = s;
-        renderSearch();
-        focusElement($('#search-input'));
-      });
-      chips.appendChild(c);
-    }
-    body.appendChild(chips);
     return;
   }
 
   for (const g of SEARCH_ORDER) {
     const list = groups[g];
-    if (!list || !list.length) continue;
+    if (!list.length) continue;
     searchGroup(g);
     if (g === '应用') {
-      for (const app of list) addSearchItem({ title: app.name, sub: '已安装应用', app, q, fn: () => launchApp(app) });
+      for (const app of list) addSearchItem({ title: app.name, app, q, fn: () => launchApp(app) });
     } else if (g === '页面') {
-      for (const { p, i } of list) addSearchItem({ title: p.name, sub: i === 0 ? '桌面首页' : `拓展屏 · 第 ${i + 1} 页`, ico: 'layers', q, fn: () => switchPage(i) });
+      for (const { p, i } of list) addSearchItem({ title: p.name, ico: 'layers', q, fn: () => switchPage(i) });
     } else {
       for (const a of list) addSearchItem({ ...a, q });
     }
   }
+  setSearchActive(0, false); // 默认高亮首项，Enter 直达
 }
 function openSearch(initial = '') {
   closeMenu();
@@ -1494,14 +1497,14 @@ function closeSearch() {
   const input = $('#search-input');
   $('#search-pop').hidden = true;
   closePanelFocus();
-  searchQuery = '';   // 下次打开回到推荐
+  searchQuery = '';   // 下次打开回到快捷入口
+  searchIdx = -1;
   input.value = '';
-  clearTimeout(searchT);
 }
+// 结果已收敛为单行小组，直接同步重绘，避免防抖窗口内按 Enter 命中旧结果
 $('#search-input').addEventListener('input', (e) => {
   searchQuery = e.target.value;
-  clearTimeout(searchT); // 逐字符重建结果开销大，合并为一次
-  searchT = setTimeout(renderSearch, 80);
+  renderSearch();
 });
 $('#search-close').addEventListener('click', closeSearch);
 $('#search-pop').addEventListener('click', (e) => { if (e.target.id === 'search-pop') closeSearch(); });
@@ -1966,6 +1969,8 @@ document.addEventListener('keydown', (e) => {
     if ($('#search-pop').hidden) { closeMenu(); openSearch(); } else closeSearch();
     return;
   }
+  // 搜索面板打开时优先接管 ↑↓ / Enter：结果列表高亮循环，输入法组词期间放行
+  if (!$('#search-pop').hidden && handleSearchKey(e)) return;
   if (menuEl) { if (!handleMenuKey(e)) e.preventDefault(); return; }
   if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { // 菜单键 / Shift+F10：焦点元素 / 输入框 / 桌面空白
     e.preventDefault();

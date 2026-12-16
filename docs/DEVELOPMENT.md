@@ -198,9 +198,11 @@ appstore/close/add/folder 九枚为 `renderer/js/hmos-icons.js`（currentColor �
 - 舞台 `zoom` 修正：ghost 提到 body 层、占位符尺寸反缩放，避免 1920×1080@125% 下 fixed 坐标二次缩放
 - 菜单改为 90% 白底 + 弱模糊（小面积层仍保留清透偏好），亮壁纸上文字清晰；全局屏蔽 Chromium 原生右键菜单
 - 上下文菜单挂到缩放舞台 `#ui` 内（坐标按舞台 `--s` 反算、最大高度按舞台视口写入），字号/圆角/宽度随 UI 等比缩放；右键目标显式作为焦点归还对象，空白右键不继承旧焦点；悬停同步键盘索引与焦点，支持 `disabled` 项（键盘导航自动跳过）；窗口缩放时收起菜单
+- 搜索面板内部精简（外部五枚状态栏按钮不动）：去掉输入框内 `Ctrl K` 提示、底部快捷键栏与空态推荐 chips；空查询只渲染一行 4 个 `.search-quick` 快捷入口；结果收敛为「应用 / 功能 / 页面」三组单行列表（应用 6 / 功能 6 / 页面 4 上限），去掉行内副标题与 hover 箭头，`SEARCH_ACTIONS` 删除与控制中心重复的 Windows 设置外跳项；输入同步重绘（去掉 80ms 防抖，避免 Enter 命中旧结果）；键盘由焦点引擎空间跳转改为输入框保持焦点、`.is-active` 循环高亮 + Enter 执行，`isComposing`/229 期间放行给输入法；面板底色提至 96% 白并加边框，避免时钟穿透影响可读性
 - 输入框右键编辑菜单（`input[type=text/search/...]` / `textarea` / `contenteditable`）：剪切 / 复制 / 粘贴 / 全选，按选区与只读态置灰，`keepFocus` 保持输入焦点与选区；执行经 preload `editAction` → 主进程 `webContents.cut/copy/paste/selectAll`，粘贴后仍停在原输入框
 - 回归自检：`env -u ELECTRON_RUN_AS_NODE SMOKE_TEST=1 SMOKE_ORGANIZE=1 electron .`（Windows 下用 `node_modules/electron/dist/electron.exe`），产出 `preview-organize.png`、`preview-organize-drag.png`、`preview-blankmenu.png`；日志校验 800ms 长按进整理、拖拽后 Dock 顺序变化、空白菜单出现，退出前自动还原测试前的布局配置
 - 右键菜单回归：`SMOKE_TEST=1 SMOKE_MENU=1`（建议配 `SMOKE_NO_MEDIA=1` 与独立 `SMOKE_USERDATA`）校验菜单父节点为 `#ui`、位置不越界、空白菜单 Esc 关闭后焦点落回 body、Dock 全部应用菜单项、输入框编辑菜单禁用态与复制→粘贴闭环（产出 `preview-menu-*.png`）
+- 搜索面板回归：`SMOKE_TEST=1 SMOKE_SEARCH=1` 校验 4 快捷入口与旧 chrome 清除、单行分组结果与 ↑↓ 循环高亮、空态无 chips、输入法组词 Enter 放行 / 结束后 Enter 直达「桌面设置」打开设置面板、快捷入口点击与 Esc 清空复位（产出 `preview-search-*.png`）
 
 ## 音乐卡按 Service Widget 2×2 模板复核（2026-12-16）
 
