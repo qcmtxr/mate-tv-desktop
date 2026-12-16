@@ -913,7 +913,7 @@ function renderVideoCard() {
     tag.className = 'hw-tag' + (playing ? ' is-playing' : '');
     sub.textContent = mediaSourceLabel(media, apps) || '正在播放';
     $('#hw-now-title').textContent = media.title || '正在播放';
-    $('#hw-now-sub').textContent = [media.artist, media.album].filter(Boolean).join(' · ') || mediaAppLabel(media.app);
+    $('#hw-now-sub').textContent = [media.artist, media.album].filter(Boolean).join(' · ') || mediaSourceLabel(media, apps);
     const poster = $('#hw-poster');
     let img = poster.querySelector('img');
     if (media.thumb) {
