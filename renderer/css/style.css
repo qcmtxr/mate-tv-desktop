@@ -81,7 +81,9 @@ svg { display: block; }
   width: var(--stage-w, 1536px); height: var(--stage-h);
   zoom: var(--s);
   display: flex; flex-direction: column;
-  padding: 35px 69px calc(24px + var(--tb)) 45px;
+  /* 底部留白固定 = Dock 高 102 + 间距 24：不随任务栏显隐变化，
+     保证时钟/卡片/页码点这些主体元素在切换全屏时原地不动 */
+  padding: 35px 69px 126px 45px;
 }
 
 /* ---------- AppBar（Vision 高 60→64） ---------- */
@@ -283,7 +285,10 @@ body.wall-light .music-sub { color: var(--ink-2); }
 #scene-add:hover { color: #fff; }
 
 /* ---------- ToolBar / Dock（Vision 高 96→102，单组≤6；用户偏好透明毛玻璃） ---------- */
-#dock-wrap { display: flex; justify-content: center; }
+/* Dock 脱离常规流贴底：bottom = 任务栏高度 + 10px，
+   全屏时任务栏隐藏 → 贴屏幕底；非全屏 → 落在任务栏上沿。
+   主体元素不受它影响，切换全屏时只有 Dock 跟着底部升降 */
+#dock-wrap { position: absolute; left: 0; right: 0; bottom: calc(var(--tb) + 10px); display: flex; justify-content: center; }
 #dock { display: flex; align-items: center; min-height: 102px; }
 .dock-group {
   display: flex; align-items: center; gap: 16px;

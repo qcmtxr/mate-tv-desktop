@@ -133,13 +133,11 @@ function fullscreenOn() {
   return true;
 }
 
-// 任务栏高度只在启动时测一次并固定：全屏模式只是把任务栏藏起来，
-// 布局预留不再跟着变，切换全屏时整个界面原地不动（否则舞台高度一变，布局整体重排）
-let taskbarReserve = null;
 function displayInfo() {
   const d = screen.getPrimaryDisplay();
-  if (taskbarReserve === null) taskbarReserve = Math.max(0, d.size.height - d.workAreaSize.height);
-  return { taskbar: taskbarReserve, width: d.size.width, height: d.size.height };
+  // --tb 只用于 Dock 的贴底偏移（全屏时任务栏藏起来 → 0，布局本体不依赖它）
+  const taskbar = fullscreenOn() ? 0 : Math.max(0, d.size.height - d.workAreaSize.height);
+  return { taskbar, width: d.size.width, height: d.size.height };
 }
 
 // ---------- 隐藏 Windows 任务栏 ----------
