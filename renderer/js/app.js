@@ -153,7 +153,6 @@ function showConfirm(x, y, { title = '请确认', desc = '', ok = '确定', dang
   ], { title, desc, organize: false, safe: true });
 }
 function closeMenuOnlyOthers() {
-  $('#ai-pop2')?.setAttribute('hidden', '');
   if (!$('#search-pop').hidden) closeSearch();
   if (!$('#drawer').hidden) closeDrawer();
   if (!$('#folder-pop').hidden) closeFolder();

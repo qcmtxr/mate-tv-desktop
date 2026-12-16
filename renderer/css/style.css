@@ -72,9 +72,7 @@ svg { display: block; }
 .wallpaper-default { background: linear-gradient(160deg, #0b0b16, #101024 45%, #0a0f1e); }
 #scrim {
   position: fixed; inset: 0; z-index: 1; pointer-events: none;
-  background:
-    linear-gradient(180deg, rgba(5, 5, 12, .42), transparent 26%),
-    linear-gradient(0deg, rgba(5, 5, 12, .5), transparent 24%);
+  /* 背景渐变见文件下方「壁纸环境光」处的 #scrim（此处已被其覆盖） */
 }
 
 /* ---------- 舞台 ---------- */
@@ -91,16 +89,15 @@ svg { display: block; }
 #status-icons { display: flex; align-items: center; gap: 26px; }
 /* 右上角与卡片/Dock 同为「沉浸光感玻璃」：15% 白玻璃 + 白描边 + 顶部高光 + 分层阴影，
    背景透出壁纸环境光（--wall-accent），不再是固定深色底 */
-.status-btn, .status-ico-wrap {
+.status-btn {
   width: 55px; height: 55px; border-radius: 50%;
   background: rgba(255, 255, 255, .15); border: 1px solid rgba(255, 255, 255, .26);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), 0 12px 32px rgba(0, 0, 0, .18);
   color: #fff; display: flex; align-items: center; justify-content: center;
   cursor: pointer; transition: background .2s;
 }
-.status-ico-wrap { cursor: default; }
 .status-btn:hover { background: rgba(255, 255, 255, .26); }
-.status-btn svg, .status-ico-wrap svg { width: 25px; height: 25px; }
+.status-btn svg { width: 25px; height: 25px; }
 .status-btn:focus-visible { outline: none; background: rgba(255, 255, 255, .26); }
 .avatar {
   width: 55px; height: 55px; border-radius: 50%;
@@ -115,9 +112,8 @@ svg { display: block; }
 /* 按智慧屏参考图：时钟顶落在屏高 20%，顶部留出大片壁纸 */
 #hero { text-align: center; margin-top: 60px; }
 #clock {
-  font-size: var(--clock); font-weight: 600; letter-spacing: 2px;
+  font-size: var(--clock); font-weight: 600;
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 2px 24px rgba(0, 0, 0, .5);
 }
 #date-line {
   margin-top: 10px; font-size: var(--fp16);
@@ -343,18 +339,18 @@ body.wall-light .music-sub { color: var(--ink-2); }
 #drawer-panel { width: 848px; max-height: 78%; padding: 22px 26px; display: flex; flex-direction: column; }
 #folder-panel { width: 416px; padding: 21px 24px; }
 #settings-panel { width: 460px; padding: 21px 24px; }
-#drawer-head, #settings-head, #folder-head, #ai-head {
+#drawer-head, #settings-head, #folder-head {
   display: flex; justify-content: space-between; align-items: center;
   font-size: var(--fp20); font-weight: 500; letter-spacing: 2px; margin-bottom: 16px;
 }
-#drawer-close, #settings-close, #ai-close {
+#drawer-close, #settings-close {
   width: 29px; height: 29px; border-radius: 50%;
   background: rgba(28, 29, 36, .08); border: 1px solid var(--ink-line);
   color: var(--ink-2); cursor: pointer; display: flex; align-items: center; justify-content: center;
   transition: all .2s;
 }
-#drawer-close svg, #settings-close svg, #ai-close svg { width: 12px; height: 12px; }
-#drawer-close:hover, #settings-close:hover, #ai-close:hover { background: rgba(28, 29, 36, .15); color: var(--ink); }
+#drawer-close svg, #settings-close svg { width: 12px; height: 12px; }
+#drawer-close:hover, #settings-close:hover { background: rgba(28, 29, 36, .15); color: var(--ink); }
 
 /* ---------- 抽屉：SearchBar（pill）+ List 行（r12） ---------- */
 #drawer-search {
@@ -369,10 +365,10 @@ body.wall-light .music-sub { color: var(--ink-2); }
 #drawer-grid::-webkit-scrollbar { width: 5px; }
 #drawer-grid::-webkit-scrollbar-thumb { background: rgba(28, 29, 36, .25); border-radius: 3px; }
 .drawer-app {
-  display: flex; align-items: center; gap: 10px;
-  padding: 10px 11px; border-radius: var(--r-row);
-  background: rgba(255, 255, 255, .35); border: 1px solid transparent;
-  color: var(--ink); font-size: var(--fp14); cursor: pointer; text-align: left;
+  display: flex; align-items: center;
+  border-radius: var(--r-row);
+  border: 1px solid transparent;
+  color: var(--ink); font-size: var(--fp14); cursor: pointer;
   transition: all .18s; outline: none;
 }
 .drawer-app:hover, .drawer-app:focus-visible { background: rgba(255, 255, 255, .65); border-color: var(--ink-line); transform: translateY(-2px); }
@@ -508,13 +504,6 @@ body.wall-light .music-sub { color: var(--ink-2); }
 }
 .set-btn:hover { background: rgba(255, 255, 255, .75); }
 .set-btn:focus-visible { outline: none; background: rgba(255, 255, 255, .75); box-shadow: none; }
-.set-select, .set-input {
-  background: rgba(255, 255, 255, .5); border: 1px solid var(--ink-line);
-  color: var(--ink); font-size: var(--fp14); padding: 6px 10px; border-radius: 10px; outline: none; cursor: pointer;
-}
-.set-input { width: 100%; height: 32px; cursor: text; }
-.set-select option { background: #fff; color: var(--ink); }
-.set-select:focus, .set-input:focus { border-color: var(--accent); }
 /* Connect 开关：track 1.8:1 全圆角 / knob 80% / OFF 白60% / ON #0A59F7 */
 .switch { position: relative; width: 40px; height: 22px; flex: none; }
 .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; z-index: 1; }
@@ -527,32 +516,6 @@ body.wall-light .music-sub { color: var(--ink-2); }
 .switch input:checked + span { background: var(--switch-on); }
 .switch input:checked + span::after { left: 20px; }
 #settings-foot { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--ink-line); font-size: var(--fp12); color: var(--ink-3); letter-spacing: 1px; }
-
-/* ---------- AI 提示词弹框 ---------- */
-#ai-pop2 {
-  position: absolute; top: 64px; right: 45px; z-index: 14;
-  width: 380px; border-radius: var(--r-card); padding: 16px;
-  background: var(--glass-strong); color: var(--ink);
-  box-shadow: inset 0 1px 0 var(--glass-hi), var(--shadow);
-  display: flex; flex-direction: column; gap: 10px;
-}
-#ai-pop2[hidden] { display: none; }
-.ai-row2 { display: flex; gap: 10px; }
-.ai-input {
-  flex: 1; height: 38px; border-radius: var(--r-row);
-  background: rgba(255, 255, 255, .5); border: 1px solid var(--ink-line);
-  padding: 0 14px; font-size: var(--fp14); color: var(--ink); outline: none;
-}
-.ai-input::placeholder { color: var(--ink-3); }
-.ai-input:focus { border-color: var(--accent); }
-.ai-send {
-  flex: none; width: 38px; height: 38px; border-radius: var(--r-row);
-  background: var(--accent); border: none; color: #fff; cursor: pointer;
-  display: flex; align-items: center; justify-content: center; transition: filter .18s;
-}
-.ai-send svg { width: 16px; height: 16px; }
-.ai-send:hover { filter: brightness(1.15); }
-.ai-hint2 { font-size: var(--fp12); color: var(--ink-2); }
 
 /* ---------- 拓展页 ---------- */
 #ext-grid { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(8, 1fr); gap: 14px; align-content: start; height: 100%; padding: 6px 2px; }
@@ -625,7 +588,7 @@ body.no-glow #cursor-glow { display: none; }
 .avatar { cursor: pointer; }
 .avatar:hover, .avatar:focus-visible { outline: none; background: rgba(255, 255, 255, .26); }
 /* 浅色壁纸：玻璃变浅，图标切墨色（与卡片文字同一套自适应） */
-body.wall-light .status-btn, body.wall-light .status-ico-wrap, body.wall-light .avatar { color: var(--ink); }
+body.wall-light .status-btn, body.wall-light .avatar { color: var(--ink); }
 .status-btn.off { opacity: .45; }
 
 /* ===== 控制中心 / 通知中心（标题栏逻辑重构） ===== */
@@ -733,21 +696,6 @@ body.wall-light .status-btn, body.wall-light .status-ico-wrap, body.wall-light .
 .dock-item.editable:active { cursor: grabbing; }
 .dock-item.dragging { opacity: .4; }
 .dock-item.drag-over { box-shadow: 0 0 0 2px var(--accent); }
-.dock-x {
-  position: absolute; top: -6px; right: -6px; z-index: 4;
-  width: 20px; height: 20px; border-radius: 50%;
-  background: #e64545; color: #fff;
-  display: flex; align-items: center; justify-content: center;
-  cursor: pointer;
-}
-.dock-x svg { width: 10px; height: 10px; }
-.dock-add, .dock-done {
-  background: rgba(255, 255, 255, .3) !important;
-  border: 1.5px dashed rgba(28, 29, 36, .35);
-  color: var(--ink);
-}
-.dock-add svg, .dock-done svg { width: 22px; height: 22px; }
-.dock-done { background: var(--accent) !important; border: none; color: #fff; }
 .folder-add {
   width: 52px; height: 52px; border-radius: var(--r-icon);
   border: 1.5px dashed rgba(28, 29, 36, .35);
