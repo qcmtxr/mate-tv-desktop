@@ -1119,6 +1119,7 @@ if (!gotLock) {
             const m = document.querySelector('#ctx-menu'); if (!m) return 'no-menu';
             return JSON.stringify({ inUi: m.parentElement?.id, keepFocus: document.activeElement === i, drawerOpen: !document.querySelector('#drawer').hidden, items: [...m.querySelectorAll('.menu-item')].map(b => b.textContent + ':' + (b.disabled ? 'off' : 'on')) });
           })()`));
+          await wait(250); // 等 menu-in 动画结束再截图
           await cap('preview-menu-edit.png');
           console.log('[smoke] menu-edit-selected', await js(`(() => {
             document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

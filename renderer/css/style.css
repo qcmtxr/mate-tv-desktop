@@ -916,7 +916,6 @@ body.organizing .ext-app:hover { transform: none; }
   outline: none; background: rgba(28, 29, 36, .08);
   box-shadow: none;
 }
-.menu-key { margin-left: auto; font-size: var(--fp12); color: var(--ink-3); }
 
 /* ---------- 键盘导航（不再显示方向键专属描边，反馈与 hover 相同） ---------- */
 :where(button, [tabindex], input:not([type="range"]), select, textarea):focus-visible {

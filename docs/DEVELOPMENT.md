@@ -192,10 +192,11 @@ appstore/close/add/folder 九枚为 `renderer/js/hmos-icons.js`（currentColor �
 ### 落地要点
 
 - 单一 TV 交互内核：全局事件委托（pointerdown/move/up、contextmenu、keydown 捕获阶段），DOM 重建后无需重新绑定；长按阈值 800ms、位移 >10px 取消；长按后抑制紧随的 click，避免「弹菜单又启动应用」
-- 原生 `confirm()` 全部移除：重置外观、删除拓展页改为 TV 风格列表确认菜单（默认焦点落在「取消」，方向键上下 + 确认键执行 + Esc/← 返回）；所有图标菜单自动带「整理桌面 / 完成整理」入口
+- 原生 `confirm()` 全部移除：重置外观、删除拓展页改为 TV 风格列表确认菜单（默认焦点落在「取消」，方向键上下 + 确认键执行 + Esc/← 返回）
+- 右键菜单精简原则：不给每个菜单自动追加「整理桌面」尾项（整理统一走空白桌面菜单 / 整理工具条），卡片 / Dock / 拓展页菜单不提供左移右移与恢复卡片等重复入口；桌面空白菜单只保留整理桌面 / 更换壁纸 / 桌面设置 / 显示原桌面（+ 有已删卡片时的恢复项），标题与说明只在确认类菜单出现
 - 整理模式：全桌面图标抖动 + 编辑页面工具条（卡片 / 壁纸 / 完成）；ghost 浮起拖拽 + 虚线占位 + 实时让位，支持 Dock 常用区 / 首页 3×3 文件夹 / 拓展屏 / 影视宽卡的同区排序与跨区移动，顺序落到 `dockApps` / `folderApps` / `pages` / `videoApps`；「最近使用」为时间序只读区，允许拖出到其它区域
 - 舞台 `zoom` 修正：ghost 提到 body 层、占位符尺寸反缩放，避免 1920×1080@125% 下 fixed 坐标二次缩放
-- 菜单改为 90% 白底 + 弱模糊（小面积层仍保留清透偏好），亮壁纸上文字清晰；全局屏蔽 Chromium 原生右键菜单；桌面空白菜单含整理桌面 / 添加卡片 / 壁纸 / 新建拓展屏 / 设置 / 恢复卡片 / 原桌面
+- 菜单改为 90% 白底 + 弱模糊（小面积层仍保留清透偏好），亮壁纸上文字清晰；全局屏蔽 Chromium 原生右键菜单
 - 上下文菜单挂到缩放舞台 `#ui` 内（坐标按舞台 `--s` 反算、最大高度按舞台视口写入），字号/圆角/宽度随 UI 等比缩放；右键目标显式作为焦点归还对象，空白右键不继承旧焦点；悬停同步键盘索引与焦点，支持 `disabled` 项（键盘导航自动跳过）；窗口缩放时收起菜单
 - 输入框右键编辑菜单（`input[type=text/search/...]` / `textarea` / `contenteditable`）：剪切 / 复制 / 粘贴 / 全选，按选区与只读态置灰，`keepFocus` 保持输入焦点与选区；执行经 preload `editAction` → 主进程 `webContents.cut/copy/paste/selectAll`，粘贴后仍停在原输入框
 - 回归自检：`env -u ELECTRON_RUN_AS_NODE SMOKE_TEST=1 SMOKE_ORGANIZE=1 electron .`（Windows 下用 `node_modules/electron/dist/electron.exe`），产出 `preview-organize.png`、`preview-organize-drag.png`、`preview-blankmenu.png`；日志校验 800ms 长按进整理、拖拽后 Dock 顺序变化、空白菜单出现，退出前自动还原测试前的布局配置

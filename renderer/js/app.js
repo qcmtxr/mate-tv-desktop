@@ -124,15 +124,7 @@ function showMenu(x, y, items, opts = {}) {
     if (opts.desc) { const d = document.createElement('div'); d.className = 'menu-desc'; d.textContent = opts.desc; h.appendChild(d); }
     m.appendChild(h);
   }
-  const list = [...items];
-  if (opts.organize !== false) {
-    list.push({ sep: true }, {
-      label: organizing ? '完成整理' : '整理桌面',
-      ico: organizing ? 'allread' : 'more',
-      fn: () => organizing ? exitOrganize() : enterOrganize(),
-    });
-  }
-  for (const it of list) {
+  for (const it of items) {
     if (it.sep) { const s = document.createElement('div'); s.className = 'menu-sep'; m.appendChild(s); continue; }
     const b = document.createElement('button');
     b.className = 'menu-item' + (it.danger ? ' danger' : '');
@@ -140,7 +132,6 @@ function showMenu(x, y, items, opts = {}) {
     b.disabled = !!it.disabled;
     b.innerHTML = `<span class="menu-ico">${it.svg || icon(it.ico || 'more')}</span><span></span>`;
     b.lastElementChild.textContent = it.label;
-    if (it.key) { const k = document.createElement('span'); k.className = 'menu-key'; k.textContent = it.key; b.appendChild(k); }
     b.addEventListener('click', (e) => { e.stopPropagation(); closeMenu(); it.fn && it.fn(); });
     if (!it.disabled) b.addEventListener('pointerenter', () => {
       const enabled = menuItems();
@@ -177,7 +168,7 @@ function showConfirm(x, y, { title = '请确认', desc = '', ok = '确定', dang
   showMenu(x, y, [
     { label: ok, ico: danger ? 'delete' : 'allread', danger, fn },
     { label: '取消', ico: 'close', fn: () => {} },
-  ], { title, desc, organize: false, safe: true });
+  ], { title, desc, safe: true });
 }
 function closeMenuOnlyOthers() {
   if (!$('#search-pop').hidden) closeSearch();
@@ -236,25 +227,17 @@ function restoreAllCards() {
   applyRemovedCards();
   toast('已恢复全部卡片');
 }
-// 桌面空白菜单：整理桌面 / 卡片 / 壁纸 / 拓展屏 / 设置 / 恢复卡片 / 原桌面
+// 桌面空白菜单：只留四项高频入口；添加卡片 / Dock / 拓展屏分别由整理工具条、设置与页码栏「+」进入
 function showBlankMenu(x, y) {
   const items = [
     { label: organizing ? '完成整理' : '整理桌面', ico: organizing ? 'allread' : 'more',
       fn: () => organizing ? exitOrganize() : enterOrganize() },
-    { sep: true },
-    { label: '添加卡片 / 应用', ico: 'add', fn: () => openDrawer(currentExt() ? 'page' : 'folder') },
-    { label: '自定义常驻 Dock', ico: 'view_grid', fn: () => openDrawer('dock') },
     { label: '更换壁纸…', ico: 'folder', fn: () => window.desktop.pickWallpaper() },
-    { label: '新建拓展屏', ico: 'view_grid', fn: () => addExtPage() },
     { label: '桌面设置', ico: 'settings', fn: () => openSettings() },
   ];
-  if (removedCards.length) items.push({ sep: true }, { label: '恢复已删卡片', ico: 'refresh', fn: restoreAllCards });
+  if (removedCards.length) items.push({ label: '恢复已删卡片', ico: 'refresh', fn: restoreAllCards });
   items.push({ sep: true }, { label: '显示原桌面', ico: 'close', fn: () => window.desktop.showOriginalDesktop() });
-  showMenu(x, y, items, {
-    title: '桌面',
-    desc: organizing ? '拖动图标调整位置 · 松开自动保存 · Esc 完成' : '长按确认键 / 右键打开编辑菜单',
-    organize: false,
-  });
+  showMenu(x, y, items);
 }
 
 // ---------- 拖拽排序（iOS 式：浮起 ghost + 占位让位 + 跨区移动） ----------
@@ -406,12 +389,12 @@ function showEditMenu(x, y, field) {
     window.desktop.editAction(cmd);
   };
   showMenu(x, y, [
-    { label: '剪切', svg: EDIT_ICONS.cut, key: 'Ctrl+X', disabled: !writable || !hasSel, fn: act('cut') },
-    { label: '复制', svg: EDIT_ICONS.copy, key: 'Ctrl+C', disabled: !hasSel, fn: act('copy') },
-    { label: '粘贴', svg: EDIT_ICONS.paste, key: 'Ctrl+V', disabled: !writable, fn: act('paste') },
+    { label: '剪切', svg: EDIT_ICONS.cut, disabled: !writable || !hasSel, fn: act('cut') },
+    { label: '复制', svg: EDIT_ICONS.copy, disabled: !hasSel, fn: act('copy') },
+    { label: '粘贴', svg: EDIT_ICONS.paste, disabled: !writable, fn: act('paste') },
     { sep: true },
-    { label: '全选', svg: EDIT_ICONS.selectAll, key: 'Ctrl+A', disabled: !hasContent, fn: act('selectAll') },
-  ], { organize: false, keepFocus: true, keepPanels: true, opener: field });
+    { label: '全选', svg: EDIT_ICONS.selectAll, disabled: !hasContent, fn: act('selectAll') },
+  ], { keepFocus: true, keepPanels: true, opener: field });
 }
 document.addEventListener('contextmenu', (e) => {
   e.preventDefault();
@@ -688,7 +671,7 @@ function addVideoApp(app) {
         },
       })),
       { label: '取消', ico: 'close', fn: () => {} },
-    ], { title: `影视宽卡已满（${FOLDERS.video.max} 格）`, desc: `选择要替换为「${app.name}」的应用`, organize: false });
+    ], { title: `影视宽卡已满（${FOLDERS.video.max} 格）`, desc: `选择要替换为「${app.name}」的应用` });
     return;
   }
   detachFromOtherHome(app, 'video');
@@ -1137,23 +1120,19 @@ function dockButton(app, zone) { // zone: 'freq' | 'usage'
 function showDockMenu(e, app, zone) {
   const items = [{ label: '打开', ico: 'play', fn: () => launchApp(app) }];
   if (zone === 'freq') {
+    // 排序交给整理模式拖拽，右键只留高频动作
     items.push(
-      { label: '自定义常驻 Dock', ico: 'add', fn: () => openDrawer('dock') },
-      { sep: true },
-      { label: '左移', ico: 'arrow_left', fn: () => { materializeDock(); const i = dockApps.indexOf(app.path); if (i > 0) { dockApps.splice(i, 1); dockApps.splice(i - 1, 0, app.path); saveDock(); buildDock(); } } },
-      { label: '右移', ico: 'arrow_right', fn: () => { materializeDock(); const i = dockApps.indexOf(app.path); if (i >= 0 && i < dockApps.length - 1) { dockApps.splice(i, 1); dockApps.splice(i + 1, 0, app.path); saveDock(); buildDock(); } } },
+      { label: '自定义常驻 Dock', ico: 'view_grid', fn: () => openDrawer('dock') },
       { sep: true },
       { label: '从 Dock 移除', ico: 'delete', danger: true, fn: () => removeDockApp(app) },
     );
-  } else if (zone === 'usage') {
+  } else {
     items.push({ sep: true }, { label: '不再显示', ico: 'delete', danger: true, fn: () => {
       window.desktop.removeUsage(app.path);
       usageList = usageList.filter(u => u.path !== app.path);
       buildDock(); buildHome();
       toast(`已从历史移除「${app.name}」`);
     } });
-  } else {
-    items.push({ label: '浏览全部应用', ico: 'view_grid', fn: () => openDrawer(false) });
   }
   showMenu(e.clientX, e.clientY, items);
 }
@@ -1175,20 +1154,11 @@ function buildDock() {
     all = document.createElement('button');
     all.className = 'dock-item dock-all';
     all.dataset.name = '全部应用';
-    all.title = '全部应用（长按 / 右键打开菜单）';
+    all.title = '全部应用（长按 / 右键打开桌面菜单）';
     all.innerHTML = icon('view_grid');
     all.addEventListener('click', () => openDrawer(false));
-    // Dock「全部应用」键补齐右键菜单：此前右键它是全 Dock 唯一的无响应热区
-    bindLongPress(all, (e) => {
-      e.stopPropagation();
-      showMenu(e.clientX, e.clientY, [
-        { label: '浏览全部应用', ico: 'view_grid', fn: () => openDrawer(false) },
-        { label: '搜索应用…', ico: 'search', fn: () => openSearch() },
-        { sep: true },
-        { label: '新建拓展屏', ico: 'add', fn: addExtPage },
-        { label: '桌面设置', ico: 'settings', fn: openSettings },
-      ]);
-    });
+    // 右键复用桌面菜单，不单独维护一套入口
+    bindLongPress(all, (e) => { e.stopPropagation(); showBlankMenu(e.clientX, e.clientY); });
   }
   if (freq.lastElementChild !== all) freq.appendChild(all);
   buildDockRecent();
@@ -1555,7 +1525,7 @@ function addFolderApp(app) {
         },
       })),
       { label: '取消', ico: 'close', fn: () => {} },
-    ], { title: '常用文件夹已满（9 格）', desc: `选择要替换为「${app.name}」的应用`, organize: false });
+    ], { title: '常用文件夹已满（9 格）', desc: `选择要替换为「${app.name}」的应用` });
     return;
   }
   detachFromOtherHome(app, 'folder');
@@ -1667,9 +1637,6 @@ function renderExt() {
     bindLongPress(cell, (e) => {
       showMenu(e.clientX, e.clientY, [
         { label: '打开', ico: 'play', fn: () => launchApp(app) },
-        { label: '左移', ico: 'arrow_left', fn: () => { const i2 = p.apps.indexOf(path); if (i2 > 0) { p.apps.splice(i2, 1); p.apps.splice(i2 - 1, 0, path); savePages(); renderExt(); } } },
-        { label: '右移', ico: 'arrow_right', fn: () => { const i2 = p.apps.indexOf(path); if (i2 >= 0 && i2 < p.apps.length - 1) { p.apps.splice(i2, 1); p.apps.splice(i2 + 1, 0, path); savePages(); renderExt(); } } },
-        { sep: true },
         { label: '从拓展页移除', ico: 'delete', danger: true, fn: () => {
           p.apps = p.apps.filter(x => x !== path);
           savePages(); renderExt();
@@ -1774,7 +1741,6 @@ $$('[data-home]').forEach(card => {
       items.push({ sep: true });
     }
     items.push({ label: '删除卡片', ico: 'delete', danger: true, fn: del });
-    if (removedCards.length) items.push({ label: '恢复已删卡片', ico: 'refresh', fn: restoreAllCards });
     if (card.dataset.home === 'folder') items.push({ sep: true }, { label: '管理文件夹应用', ico: 'add', fn: () => openDrawer('folder') });
     if (card.dataset.home === 'wide') items.push({ sep: true }, { label: '添加影视应用', ico: 'add', fn: () => openDrawer('video') });
     showMenu(e.clientX, e.clientY, items);
