@@ -81,7 +81,7 @@ svg { display: block; }
 /* ---------- 舞台 ---------- */
 #ui {
   position: fixed; left: 0; top: 0; z-index: 2;
-  width: 1536px; height: var(--stage-h);
+  width: var(--stage-w, 1536px); height: var(--stage-h);
   zoom: var(--s);
   display: flex; flex-direction: column;
   padding: 35px 45px calc(24px + var(--tb));
