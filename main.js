@@ -1177,6 +1177,15 @@ if (!gotLock) {
           })()`));
           await wait(150);
           await cap('preview-search-results.png');
+          console.log('[smoke] search-common', await js(`(() => {
+            const i = document.querySelector('#search-input');
+            const out = {};
+            for (const [k, q] of [['net', '网络'], ['bt', '蓝牙'], ['eye', '护眼'], ['win', 'Windows']]) {
+              i.value = q; i.dispatchEvent(new Event('input', { bubbles: true }));
+              out[k] = [...document.querySelectorAll('#search-body .search-item')].map(b => b.textContent);
+            }
+            return JSON.stringify(out);
+          })()`));
           console.log('[smoke] search-empty', await js(`(() => {
             const i = document.querySelector('#search-input'); i.value = '不存在的应用xyz'; i.dispatchEvent(new Event('input', { bubbles: true }));
             return JSON.stringify({ empty: document.querySelector('#search-empty')?.textContent, items: document.querySelectorAll('.search-item').length, chips: !!document.querySelector('#search-chips') });
