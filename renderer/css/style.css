@@ -89,24 +89,24 @@ svg { display: block; }
 
 /* ---------- AppBar（Vision 高 60→64） ---------- */
 #statusbar { display: flex; justify-content: flex-end; align-items: center; min-height: 66px; }
-#status-icons { display: flex; align-items: center; gap: 38px; }
+#status-icons { display: flex; align-items: center; gap: 26px; }
 .status-btn, .status-ico-wrap {
-  width: 66px; height: 66px; border-radius: 50%;
+  width: 55px; height: 55px; border-radius: 50%;
   background: var(--glass-dark); border: 1px solid rgba(255, 255, 255, .12);
   color: #fff; display: flex; align-items: center; justify-content: center;
   cursor: pointer; transition: background .2s;
 }
 .status-ico-wrap { cursor: default; }
 .status-btn:hover { background: rgba(60, 60, 68, .7); }
-.status-btn svg, .status-ico-wrap svg { width: 30px; height: 30px; }
+.status-btn svg, .status-ico-wrap svg { width: 25px; height: 25px; }
 .status-btn:focus-visible { outline: none; background: rgba(60, 60, 68, .7); }
 .avatar {
-  width: 66px; height: 66px; border-radius: 50%;
+  width: 55px; height: 55px; border-radius: 50%;
   background: var(--glass-dark); border: 1px solid rgba(255, 255, 255, .12);
   color: #fff; display: flex; align-items: center; justify-content: center;
   font-size: var(--fp16); font-weight: 600;
 }
-.avatar svg { width: 32px; height: 32px; }
+.avatar svg { width: 27px; height: 27px; }
 
 /* ---------- Hero：实机居中大时钟 + 单行日期线 ---------- */
 /* 按智慧屏参考图：时钟顶落在屏高 20%，顶部留出大片壁纸 */
