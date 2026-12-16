@@ -2,7 +2,7 @@
    MateTV Desktop — 设计令牌驱动样式（重构版）
    设计源：HarmonyOS 2 Vision Component Library / Service Widget library /
    Connect 带屏设备控件参考 / HarmonyOSIcons / HarmonyOS Sans / 实机截图
-   舞台基准 1536×864 DIP（1920×1080 @125%），boot.js 等比缩放
+   舞台基准 1536×864（16:9 设计稿），boot.js 等比缩放到屏幕原生分辨率
    ===================================================================== */
 
 /* ---------- 字体（官方 HarmonyOS Sans SC） ---------- */

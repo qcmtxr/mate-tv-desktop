@@ -14,6 +14,11 @@ protocol.registerSchemesAsPrivileged([
 ]);
 const ICON_SCHEME = 'matetv-icon';
 
+// 底层分辨率 = 屏幕原生像素：关掉 Chromium 的 DPI 缩放后，Electron 的 screen 模块随之返回
+// 原生尺寸（1920×1080 而非 1536×864 DIP），渲染层 dpr=1、视口即物理像素——
+// 主进程与渲染层整条链路都跑在物理像素上，布局不再经过任何 DIP 换算
+app.commandLine.appendSwitch('force-device-scale-factor', '1');
+
 // ---------- Win32 ----------
 const user32 = koffi.load('user32.dll');
 const SetWindowPos = user32.func('bool __stdcall SetWindowPos(void* hwnd, void* after, int x, int y, int cx, int cy, uint32_t flags)');
@@ -120,10 +125,18 @@ function resizeAll() {
   win.webContents.send('display-changed', displayInfo());
 }
 
+// 全屏模式：铺满整屏（覆盖任务栏区域）+ 隐藏任务栏。默认开启；
+// 兼容旧配置键 hideTaskbar
+function fullscreenOn() {
+  if (typeof config.fullscreen === 'boolean') return config.fullscreen;
+  if (typeof config.hideTaskbar === 'boolean') return config.hideTaskbar;
+  return true;
+}
+
 function displayInfo() {
   const d = screen.getPrimaryDisplay();
-  // 隐藏任务栏时不再为它预留底部空间，桌面铺满整屏
-  const taskbar = config.hideTaskbar ? 0 : d.size.height - d.workAreaSize.height;
+  // 全屏模式不再为任务栏预留底部空间，桌面铺满整屏
+  const taskbar = fullscreenOn() ? 0 : d.size.height - d.workAreaSize.height;
   return { taskbar, width: d.size.width, height: d.size.height };
 }
 
@@ -137,8 +150,8 @@ function setTaskbarHidden(hidden) {
     catch (e) { console.error('[taskbar] show/hide failed', e); }
   }
 }
-function applyTaskbar() {
-  setTaskbarHidden(config.hideTaskbar === true);
+function applyFullscreen() {
+  setTaskbarHidden(fullscreenOn());
   // 工作区变化是异步的，等它生效后再铺屏并通知渲染层重排
   setTimeout(() => {
     fillScreen();
@@ -154,7 +167,7 @@ function currentSettings() {
     glow: config.glow !== false,
     defaultScene: config.defaultScene || 'home',
     autostart: app.getLoginItemSettings().openAtLogin,
-    hideTaskbar: config.hideTaskbar === true,
+    fullscreen: fullscreenOn(),
     wallpaper: config.wallpaper || null,
     aiAgent: config.aiAgent || null,
     pages: config.pages || [],
@@ -168,7 +181,7 @@ function currentSettings() {
 }
 function setSetting(key, val) {
   if (key === 'autostart') app.setLoginItemSettings({ openAtLogin: !!val });
-  else if (key === 'hideTaskbar') { config.hideTaskbar = !!val; saveConfig(config); applyTaskbar(); }
+  else if (key === 'fullscreen') { config.fullscreen = !!val; delete config.hideTaskbar; saveConfig(config); applyFullscreen(); }
   else if (['glass', 'glow', 'defaultScene', 'aiAgent', 'removedCards', 'lastPage', 'dockApps', 'folderApps', 'videoApps', 'musicApps'].includes(key)) { config[key] = val; saveConfig(config); }
   // 切页是高频操作：只落盘，不广播 settings-changed、也不重建托盘菜单
   if (key === 'lastPage') return currentSettings();
@@ -975,10 +988,10 @@ if (!gotLock) {
     });
     // 隐藏任务栏必须先于建窗：窗口按工作区尺寸创建，任务栏还在时会被钳到工作区高度，
     // 底部就铺不满；先隐藏再建窗，画布才是完整的 1920×1080
-    if (config.hideTaskbar) setTaskbarHidden(true);
+    if (fullscreenOn()) setTaskbarHidden(true);
     createWindow();
     createTray();
-    applyTaskbar(); // 跟随配置：开启隐藏任务栏时桌面铺满整屏
+    applyFullscreen(); // 跟随配置：全屏模式铺满整屏并隐藏任务栏
     extractIcons(scanApps()).catch((e) => console.error('[icons] extract crashed:', e));
     // 首次采集延后：避免登录瞬间窗口绘制、图标缓存与 PowerShell 启动/Add-Type 编译同时抢 CPU
     setTimeout(() => computeQuick(), 4000);
@@ -1344,7 +1357,7 @@ if (!gotLock) {
   app.on('before-quit', () => {
     sys.kill();
     smtc.kill();
-    if (config.hideTaskbar) setTaskbarHidden(false); // 退出必须把任务栏还回去
+    if (fullscreenOn()) setTaskbarHidden(false); // 退出必须把任务栏还回去
     if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; writeConfigNow(); }
   });
   app.on('will-quit', () => globalShortcut.unregisterAll());

@@ -1,4 +1,6 @@
-// 舞台定标：设计基准 1536x864 DIP（= 1920x1080 物理 @125%），等比缩放到任意视口
+// 舞台定标：设计基准 1536×864（16:9 设计稿），等比缩放到当前屏幕的原生分辨率。
+// 底层分辨率已是原生像素（main.js 强制 force-device-scale-factor=1，视口 = 物理像素），
+// 这里只负责把设计稿按比例映射到原生画布。
 function applyScale() {
   const s = innerWidth / 1536;
   const root = document.documentElement.style;
