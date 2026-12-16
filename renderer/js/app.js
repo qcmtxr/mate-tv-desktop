@@ -73,11 +73,11 @@ let clickGuard = null;    // 长按后抑制误触 click
 let keyHold = null;       // 键盘确认键长按
 let lastDragTs = 0;       // 拖拽结束后短暂屏蔽切页手势
 
-const PANEL_SEL = '#ctx-menu, #mini-prompt, #drawer, #folder-pop, #settings, #control-pop, #notif-pop, #search-pop, #organize-bar, #toast';
+const PANEL_SEL = '#ctx-menu, #mini-prompt, #drawer, #settings, #control-pop, #notif-pop, #search-pop, #organize-bar, #toast';
 function isBlankTarget(t) {
   if (!(t instanceof Element)) return false;
   if (t.closest(PANEL_SEL)) return false;
-  return !t.closest('button, input, select, textarea, label, a, [data-tv-menu], .card, [data-home], .ext-cell, .dock-item');
+  return !t.closest('button, input, select, textarea, label, a, [data-tv-menu], [data-home], .ext-cell, .dock-item');
 }
 function menuEvent(el) {
   const r = el.getBoundingClientRect();
@@ -155,7 +155,6 @@ function showConfirm(x, y, { title = '请确认', desc = '', ok = '确定', dang
 function closeMenuOnlyOthers() {
   if (!$('#search-pop').hidden) closeSearch();
   if (!$('#drawer').hidden) closeDrawer();
-  if (!$('#folder-pop').hidden) closeFolder();
 }
 function handleMenuKey(e) {
   if (!menuEl) return false;
@@ -489,8 +488,10 @@ let drawerDirty = false; // 图标到位时抽屉若未打开，标记待刷新�
 window.desktop.onIconsReady((map) => {
   icons = map;
   if ($('#drawer').hidden) drawerDirty = true; else buildDrawer();
-  buildDock(); buildFolders(); buildHome();
-  if (currentExt()) renderExt();
+  // 图标只影响图标本体：就地回填 <img>，不再整块重建 Dock 与首页
+  // （整块重建会让几十个 <img> 全部重新发起请求，且丢失现有焦点节点）
+  syncZoneIcons();
+  renderMusicCard(); // 音乐卡封面 / 已绑定应用图标来自 icons
 });
 function hueOf(name) {
   let h = 0;
@@ -516,6 +517,23 @@ function makeTile(app) {
   t.className = 'tile';
   fillIcon(t, app);
   return t;
+}
+// 图标就绪后把已有节点里的图标就地换成 <img>：不重建按钮、不重挂监听、保留焦点
+function syncZoneIcons() {
+  const byPath = new Map(allApps().map(a => [a.path, a]));
+  for (const sel of ['#dock-freq', '#dock-recent', '#wide-icons', '#hs-ico', '#hs-list', '#home-folder', '#ext-grid']) {
+    const root = $(sel);
+    if (!root) continue;
+    for (const el of root.querySelectorAll('[data-path]')) {
+      const app = byPath.get(el.dataset.path);
+      const src = app && icons[app.path];
+      if (!src) continue;
+      const holder = el.querySelector('.tile') || el; // Dock 项直接填在按钮上，卡片/文件夹项填在 .tile 上
+      const img = holder.querySelector('img');
+      if (img) { if (img.getAttribute('src') !== src) img.src = src; }
+      else fillIcon(holder, app);
+    }
+  }
 }
 
 // ---------- 数据 ----------
@@ -625,9 +643,11 @@ function launchApp(app) {
   window.desktop.recordUsage({ path: app.path, name: app.name });
   notify(`已启动「${app.name}」`, 'launch');
 }
+// 使用记录只影响这三块：历史 Dock、最近使用卡、自动模式下的常用文件夹（整理过的固定列表不再跟随）
 window.desktop.onUsageChanged(async () => {
   usageList = await window.desktop.getUsage();
-  buildDock(); buildHome();
+  buildDockRecent(); buildHomeRecent();
+  if (!folderList) buildHomeFolder();
 });
 
 // ---------- 实机首页三件 ----------
@@ -793,43 +813,58 @@ function renderMusicCard() {
     : (musicApp ? `音乐 · ${musicApp.name}` : '音乐 · 未绑定');
   if (card.getAttribute('aria-label') !== aria) card.setAttribute('aria-label', aria);
 }
-function buildHome() {
-  // ---- 影视宽卡：自定义列表优先，否则按开始菜单自动匹配 ----
+// 区域级增量渲染：已有 [data-path] 节点按路径复用，只创建新增项、移除消失项、调整顺序。
+// Dock 与首页在每次打开应用（使用记录变化）、图标就绪时都会刷新，整块 innerHTML='' 重建
+// 会把几十个按钮与 <img> 全部丢弃重造；这里保持节点身份不变，只改真正变化的部分。
+function syncZone(zone, items, create, update) {
+  if (!zone) return;
+  const stale = new Map();
+  for (const el of zone.children) if (el.dataset.path) stale.set(el.dataset.path, el);
+  let prev = null;
+  for (const item of items) {
+    let el = stale.get(item.path);
+    if (el) stale.delete(item.path);
+    else el = create(item);
+    if (update) update(el, item);
+    const ref = prev ? prev.nextSibling : zone.firstChild;
+    if (el !== ref) zone.insertBefore(el, ref);
+    prev = el;
+  }
+  for (const el of stale.values()) el.remove();
+}
+function buildHomeWide() {
   const videoApps = videoList();
   const wi = $('#wide-icons');
-  wi.innerHTML = '';
-  if (videoApps.length) {
-    for (const app of videoApps) {
-      const btn = miniIconButton(app, app.name, (e) => showMenu(e.clientX, e.clientY, [
-        { label: '打开', ico: 'play', fn: () => launchApp(app) },
-        { label: '从影视宽卡移除', ico: 'delete', danger: true, fn: () => removeVideoApp(app) },
-      ]));
-      const name = document.createElement('span');
-      name.className = 'wide-name';
-      name.textContent = app.name;
-      btn.appendChild(name);
-      wi.appendChild(btn);
-    }
-  } else {
-    const tip = document.createElement('div');
-    tip.className = 'wide-empty';
-    const a = document.createElement('button');
-    a.className = 'wide-empty-ico mini-btn';
-    a.title = '添加影视应用';
-    a.setAttribute('aria-label', '添加影视应用');
-    a.innerHTML = icon('add');
-    a.addEventListener('click', (e) => { e.stopPropagation(); openDrawer('video'); });
-    tip.appendChild(a);
-    const s = document.createElement('span');
-    s.textContent = '添加影视应用';
-    tip.appendChild(s);
-    wi.appendChild(tip);
-  }
-
-  // ---- 音乐卡：launcher 态 / SMTC 播放态统一由 renderMusicCard() 增量渲染 ----
-  renderMusicCard();
-
-  // ---- 最近使用方卡：历史列表（3）+ 播放键 + 空态 ----
+  syncZone(wi, videoApps, (app) => {
+    const btn = miniIconButton(app, app.name, (e) => showMenu(e.clientX, e.clientY, [
+      { label: '打开', ico: 'play', fn: () => launchApp(app) },
+      { label: '从影视宽卡移除', ico: 'delete', danger: true, fn: () => removeVideoApp(app) },
+    ]));
+    const name = document.createElement('span');
+    name.className = 'wide-name';
+    name.textContent = app.name;
+    btn.appendChild(name);
+    return btn;
+  });
+  // 空态提示不带 data-path，由这里单独增删
+  const tip = wi.querySelector('.wide-empty');
+  if (videoApps.length) { if (tip) tip.remove(); return; }
+  if (tip) return;
+  const box = document.createElement('div');
+  box.className = 'wide-empty';
+  const a = document.createElement('button');
+  a.className = 'wide-empty-ico mini-btn';
+  a.title = '添加影视应用';
+  a.setAttribute('aria-label', '添加影视应用');
+  a.innerHTML = icon('add');
+  a.addEventListener('click', (e) => { e.stopPropagation(); openDrawer('video'); });
+  box.appendChild(a);
+  const s = document.createElement('span');
+  s.textContent = '添加影视应用';
+  box.appendChild(s);
+  wi.appendChild(box);
+}
+function buildHomeRecent() {
   const recents = recentApps(3);
   const hsText = $('#hs-text');
   if (recents.length) {
@@ -840,17 +875,16 @@ function buildHome() {
     hsText.title = '点击浏览全部应用';
   }
   const hi = $('#hs-ico');
-  hi.innerHTML = '';
-  if (recents.length) hi.appendChild(miniIconButton(recents[0], `打开 ${recents[0].name}`, (e) => showMenu(e.clientX, e.clientY, [
-    { label: '打开', ico: 'play', fn: () => launchApp(recents[0]) },
-    { label: '添加到常用文件夹', ico: 'add', fn: () => addFolderApp(recents[0]) },
+  syncZone(hi, recents.slice(0, 1), (app) => miniIconButton(app, `打开 ${app.name}`, (e) => showMenu(e.clientX, e.clientY, [
+    { label: '打开', ico: 'play', fn: () => launchApp(app) },
+    { label: '添加到常用文件夹', ico: 'add', fn: () => addFolderApp(app) },
     { sep: true },
-    { label: '不再显示', ico: 'delete', danger: true, fn: () => dropRecent(recents[0]) },
+    { label: '不再显示', ico: 'delete', danger: true, fn: () => dropRecent(app) },
   ])));
-  else { const d = document.createElement('div'); d.className = 'tile'; d.innerHTML = icon('view_grid'); hi.appendChild(d); }
-  const hl = $('#hs-list');
-  hl.innerHTML = '';
-  for (const app of recents.slice(1, 3)) hl.appendChild(miniIconButton(app, app.name, (e) => {
+  const empty = hi.querySelector('.hs-empty');
+  if (recents.length) { if (empty) empty.remove(); }
+  else if (!empty) { const d = document.createElement('div'); d.className = 'tile hs-empty'; d.innerHTML = icon('view_grid'); hi.appendChild(d); }
+  syncZone($('#hs-list'), recents.slice(1, 3), (app) => miniIconButton(app, app.name, (e) => {
     showMenu(e.clientX, e.clientY, [
       { label: '打开', ico: 'play', fn: () => launchApp(app) },
       { label: '添加到常用文件夹', ico: 'add', fn: () => addFolderApp(app) },
@@ -858,11 +892,11 @@ function buildHome() {
       { label: '不再显示', ico: 'delete', danger: true, fn: () => dropRecent(app) },
     ]);
   }));
-
-  const f = $('#home-folder');
-  f.innerHTML = '';
+}
+function buildHomeFolder() {
   const list = folderCurrent();
-  for (const app of list) {
+  const f = $('#home-folder');
+  syncZone(f, list, (app) => {
     const b = document.createElement('button');
     b.className = 'mini-btn';
     b.dataset.path = app.path;
@@ -883,16 +917,29 @@ function buildHome() {
         } },
       ]);
     });
-    f.appendChild(b);
-  }
+    return b;
+  });
+  // 「添加」键恒在末尾，只在未满 9 格时存在
+  let add = f.querySelector('.folder-add');
   if (list.length < 9) {
-    const add = document.createElement('button');
-    add.className = 'mini-btn folder-add';
-    add.title = '添加应用到文件夹';
-    add.innerHTML = icon('add');
-    add.addEventListener('click', (e) => { e.stopPropagation(); openDrawer('folder'); });
-    f.appendChild(add);
-  }
+    if (!add) {
+      add = document.createElement('button');
+      add.className = 'mini-btn folder-add';
+      add.title = '添加应用到文件夹';
+      add.innerHTML = icon('add');
+      add.addEventListener('click', (e) => { e.stopPropagation(); openDrawer('folder'); });
+    }
+    if (f.lastElementChild !== add) f.appendChild(add);
+  } else if (add) add.remove();
+}
+function buildHome() {
+  // ---- 影视宽卡：自定义列表优先，否则按开始菜单自动匹配 ----
+  buildHomeWide();
+  // ---- 音乐卡：launcher 态 / SMTC 播放态统一由 renderMusicCard() 增量渲染 ----
+  renderMusicCard();
+  // ---- 最近使用方卡 + 3×3 常用文件夹 ----
+  buildHomeRecent();
+  buildHomeFolder();
 }
 // 影视宽卡只展示应用图标，不再提供“全部”入口；点击卡片空白处不打开列表
 // 文件夹卡片空白处：进入管理抽屉，避免只能点小图标
@@ -1032,23 +1079,29 @@ function showDockMenu(e, app, zone) {
   }
   showMenu(e.clientX, e.clientY, items);
 }
-function buildDock() {
-  const freq = $('#dock-freq');
-  freq.innerHTML = '';
-  for (const app of dockFreqApps()) freq.appendChild(dockButton(app, 'freq'));
-  const all = document.createElement('button');
-  all.className = 'dock-item';
-  all.dataset.name = '全部应用';
-  all.innerHTML = icon('view_grid');
-  all.addEventListener('click', () => openDrawer(false));
-  freq.appendChild(all);
-
+function buildDockRecent() {
   // 历史区按时间独立展示，不参与首页固定区域去重
   const rec = $('#dock-recent');
-  rec.innerHTML = '';
-  const recentUsage = dockHistoryApps();
-  $('#dock-sep').hidden = recentUsage.length === 0;
-  for (const app of recentUsage) rec.appendChild(dockButton(app, 'usage'));
+  syncZone(rec, dockHistoryApps(), (app) => dockButton(app, 'usage'), (el, app) => {
+    const title = app.name + (app.ts ? ` · 最近打开 ${formatHistoryTime(app.ts)}` : '');
+    if (el.title !== title) { el.title = title; el.setAttribute('aria-label', title); }
+  });
+  $('#dock-sep').hidden = !rec.children.length;
+}
+function buildDock() {
+  const freq = $('#dock-freq');
+  syncZone(freq, dockFreqApps(), (app) => dockButton(app, 'freq'));
+  // 「全部应用」键恒在末尾（不带 data-path，拖拽排序时不会被当成可排序项）
+  let all = freq.querySelector('.dock-all');
+  if (!all) {
+    all = document.createElement('button');
+    all.className = 'dock-item dock-all';
+    all.dataset.name = '全部应用';
+    all.innerHTML = icon('view_grid');
+    all.addEventListener('click', () => openDrawer(false));
+  }
+  if (freq.lastElementChild !== all) freq.appendChild(all);
+  buildDockRecent();
 }
 function addDockApp(app) {
   materializeDock();
@@ -1368,7 +1421,7 @@ function renderSearch() {
 }
 function openSearch(initial = '') {
   closeMenu();
-  closeDrawer(); closeFolder(); closeSettings(); closeControl(); closeNotifs();
+  closeDrawer(); closeSettings(); closeControl(); closeNotifs();
   markOpener();
   searchQuery = initial;
   $('#search-input').value = initial;
@@ -1433,8 +1486,6 @@ const FOLDERS = {
     'Spotify', 'Apple Music', 'iTunes', 'YouTube Music', 'Tidal', 'Amazon Music', 'Deezer', 'SoundCloud',
     'MusicBee', 'foobar2000', 'AIMP', 'Winamp', 'Clementine', 'Strawberry', 'VLC', 'Media Player', 'Groove', 'Zune', 'Music',
   ] },
-  office: { title: '办公', max: 4, match: ['Word', 'Excel', 'PowerPoint', 'OneNote', 'Outlook', 'WPS'] },
-  games: { title: '游戏', max: 4, match: ['Steam', 'Epic', 'Xbox', 'WeGame', 'Battle.net', '米哈游', '原神'] },
 };
 function folderApps(key) {
   const def = FOLDERS[key];
@@ -1452,63 +1503,6 @@ function folderApps(key) {
   }
   return out;
 }
-function buildFolders() {
-  for (const key of Object.keys(FOLDERS)) {
-    const minis = $('#minis-' + key);
-    if (!minis) continue;
-    minis.innerHTML = '';
-    for (const app of folderApps(key)) {
-      const b = document.createElement('button');
-      b.className = 'mini-btn';
-      b.title = app.name;
-      b.appendChild(makeTile(app));
-      b.addEventListener('click', (e) => { e.stopPropagation(); launchApp(app); });
-      minis.appendChild(b);
-    }
-  }
-  const all = $('#minis-all');
-  if (all) {
-    all.innerHTML = '';
-    for (const app of allApps().slice(0, 8)) {
-      const b = document.createElement('button');
-      b.className = 'mini-btn';
-      b.title = app.name;
-      b.appendChild(makeTile(app));
-      b.addEventListener('click', (e) => { e.stopPropagation(); launchApp(app); });
-      all.appendChild(b);
-    }
-  }
-}
-function openFolder(key) {
-  // 宽卡与弹层的影视列表必须同源，否则删掉的应用会在弹层里“复活”
-  const apps = key === 'video' ? videoList() : folderApps(key);
-  if (!apps.length) return openDrawer(key === 'video' ? 'video' : false);
-  markOpener();
-  $('#folder-title').textContent = FOLDERS[key].title;
-  const grid = $('#folder-grid');
-  grid.innerHTML = '';
-  for (const app of apps) {
-    const b = document.createElement('button');
-    b.className = 'folder-app';
-    b.dataset.path = app.path;
-    b.dataset.name = app.name;
-    b.appendChild(makeTile(app));
-    const s = document.createElement('span');
-    s.textContent = app.name;
-    b.appendChild(s);
-    b.addEventListener('click', () => { launchApp(app); closeFolder(); });
-    grid.appendChild(b);
-  }
-  $('#folder-pop').hidden = false;
-  openPanelFocus('#folder-pop');
-}
-function closeFolder() {
-  if ($('#folder-pop').hidden) return;
-  $('#folder-pop').hidden = true;
-  closePanelFocus();
-}
-$('#folder-pop').addEventListener('click', (e) => { if (e.target.id === 'folder-pop') closeFolder(); });
-
 // ---------- 页模型：首页 + 拓展页 ----------
 const BUILTIN = [{ id: 'home', name: '首页' }];
 let extPages = [];
@@ -1640,7 +1634,7 @@ function switchPage(i) {
 let drag = null;
 document.addEventListener('pointerdown', (e) => {
   if (organizing || dragSess) return; // 整理态由拖拽引擎接管，不触发切页
-  if (e.target.closest('.card, #dock, button, input, select, .mini-btn, .ext-cell, #drawer, #folder-pop, #settings')) return;
+  if (e.target.closest('#dock, button, input, select, .mini-btn, .ext-cell, #drawer, #settings')) return;
   drag = { x: e.clientX, dx: 0, idx: pageIdx };
 });
 document.addEventListener('pointermove', (e) => { if (drag) drag.dx = e.clientX - drag.x; });
@@ -1658,27 +1652,20 @@ document.addEventListener('wheel', (e) => {
 }, { passive: true });
 
 // ---------- 卡片动作 ----------
-const CARD_ACTIONS = {
-  apps: () => openDrawer(false),
-  'folder-video': () => openFolder('video'),
-  'folder-music': () => openFolder('music'),
-  'folder-office': () => openFolder('office'),
-  'folder-games': () => openFolder('games'),
-};
 let removedCards = [];
 const HOME_NAMES = { wide: '影视宽卡', recent: '最近使用卡', music: '音乐卡', folder: '常用文件夹' };
 function applyRemovedCards() {
-  $$('.card, [data-home]').forEach(c => {
-    const key = c.dataset.action || c.dataset.home;
+  $$('[data-home]').forEach(c => {
+    const key = c.dataset.home;
     c.style.display = removedCards.includes(key) ? 'none' : '';
   });
 }
-$$('.card, [data-home]').forEach(card => {
+$$('[data-home]').forEach(card => {
   const openCardMenu = (e) => {
     if (e.target.closest('.mini-btn')) return; // 图标有自己的菜单
-    const key = card.dataset.action || card.dataset.home;
+    const key = card.dataset.home;
     if (!key) return;
-    const name = card.querySelector('.card-title')?.textContent || HOME_NAMES[card.dataset.home] || key;
+    const name = HOME_NAMES[key] || key;
     const del = () => {
       removedCards.push(key);
       window.desktop.setSetting('removedCards', removedCards);
@@ -1709,25 +1696,6 @@ $$('.card, [data-home]').forEach(card => {
       const btn = card.querySelector(sel);
       if (btn) bindLongPress(btn, openCardMenu);
     }
-  }
-  if (card.classList.contains('card')) {
-    card.addEventListener('click', () => CARD_ACTIONS[card.dataset.action]?.());
-    card.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); CARD_ACTIONS[card.dataset.action]?.(); }
-    });
-    card.addEventListener('mousemove', (e) => {
-      const r = card.getBoundingClientRect();
-      const px = (e.clientX - r.left) / r.width;
-      const py = (e.clientY - r.top) / r.height;
-      card.style.setProperty('--mx', (px * 100).toFixed(1) + '%');
-      card.style.setProperty('--my', (py * 100).toFixed(1) + '%');
-      card.style.setProperty('--ry', ((px - .5) * 5).toFixed(2) + 'deg');
-      card.style.setProperty('--rx', ((.5 - py) * 5).toFixed(2) + 'deg');
-    });
-    card.addEventListener('mouseleave', () => {
-      card.style.setProperty('--rx', '0deg');
-      card.style.setProperty('--ry', '0deg');
-    });
   }
 });
 
@@ -1956,7 +1924,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (organizing) { exitOrganize(); return; } // 返回键：完成整理
     const hadPanel = anyPanelOpen();
-    closeDrawer(); closeFolder(); closeSettings(); closeControl(); closeNotifs(); closeSearch();
+    closeDrawer(); closeSettings(); closeControl(); closeNotifs(); closeSearch();
     // 返回键：无弹层时从拓展页回到首页（遥控器 Back 语义）
     if (!hadPanel && pageIdx > 0) switchPage(0);
     return;
@@ -2010,13 +1978,18 @@ document.addEventListener('keyup', (e) => {
   videoOrder = cfg.videoApps || null;
   musicApps = cfg.musicApps || null;
   appsData = await loadApps();
-  // 图标提取完成得很快时可能错过 icons-ready 广播：主动拉一次兜底
-  const cachedIcons = await window.desktop.getIcons();
-  if (cachedIcons && Object.keys(cachedIcons).length) icons = cachedIcons;
   const st = await window.desktop.getSettings();
   applySettings(st);
   populateSettings(st);
-  buildDock(); buildDrawer(); buildFolders(); buildHome();
+  buildDock(); buildDrawer(); buildHome(); // 先用占位图标出首屏，不等图标提取
   renderNotifs();
   switchPage(Math.min(cfg.lastPage || 0, pages().length - 1));
+  // 图标兜底：主进程的 get-icons 会等到提取结束才返回，因此不依赖一次性的 icons-ready 广播是
+  // 否被错过（缓存命中时它可能早于页面注册监听）；syncZoneIcons 只替换图标本体，重复调用无副作用
+  window.desktop.getIcons().then((map) => {
+    if (!map || !Object.keys(map).length) return;
+    icons = map;
+    syncZoneIcons();
+    renderMusicCard();
+  }).catch(() => {});
 })();

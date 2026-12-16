@@ -84,7 +84,11 @@ function createWindow() {
   const { width, height } = screen.getPrimaryDisplay().size;
   win = new BrowserWindow({
     x: 0, y: 0, width, height,
-    frame: false, transparent: false, backgroundColor: '#0b0b16',
+    // thickFrame 默认 true 会保留 WS_THICKFRAME 的不可见缩放边框：窗口外框比客户区
+    // 多出 1px（实测 0,0,1920,1080 → DWM -1,0,1921,1081），顶边/左右各露一条桌面；
+    // 且带框窗口被 DWM 按 DWMWCP_ROUND 裁圆角，四角同样露底。关掉后窗口=DWM 可视区，
+    // DWM 也不再圆角（cornerPref 读回 DONOTROUND），整屏无缝隙。
+    frame: false, transparent: false, backgroundColor: '#0b0b16', thickFrame: false,
     icon: appIcon(),
     skipTaskbar: true, resizable: false, movable: false,
     minimizable: true, maximizable: false, fullscreenable: false,
@@ -279,13 +283,16 @@ function scanApps() {
   return list;
 }
 ipcMain.handle('get-apps', () => scanApps());
-ipcMain.handle('get-icons', () => iconMap);
+// 图标提取可能几秒才完成：get-icons 等到提取结束再返回，渲染层因此不必依赖一次性的 icons-ready 广播
+ipcMain.handle('get-icons', async () => { await iconReady; return iconMap; });
 
 // ---------- 应用图标：koffi 直调 Win32，全程零子进程 ----------
 // PrivateExtractIconsW 直接取 256px jumbo 帧（拿不到退 48/32px），.lnk 目标用内置解析器解出；
 // 解不出的再经 SHGetFileInfoW 让 shell 解析关联图标（.chm/.url/IDList→imageres 等），最后 shell 直取小尺寸兑底。
 // HICON→GetDIBits→RGBA→PNG（zlib 手写编码）。缓存目录 icon-cache-v<算法版本>，文件名 md5(版本|路径)，改算法升版本即整体失效。
-let iconMap = {}; // 路径→matetv-icon:// URL 映射（图标本体不再经 IPC base64 传输）；渲染层错过广播时主动拉取
+let iconMap = {}; // 路径→matetv-icon:// URL 映射（图标本体不再经 IPC base64 传输）
+let iconReadyResolve = null;
+const iconReady = new Promise((r) => { iconReadyResolve = r; }); // extractIcons 收尾时 resolve（含失败路径）
 let iconCache = null; // { dir, idOf, allowed } — extractIcons 登记，matetv-icon 协议按需供图
 
 const gdi32 = koffi.load('gdi32.dll');
@@ -557,6 +564,7 @@ async function extractIcons(apps) {
   };
   const finishIcons = (icons, tag) => {
     iconMap = icons;
+    if (iconReadyResolve) { iconReadyResolve(); iconReadyResolve = null; }
     let dim = 'n/a';
     if (iconCache) { try { const sf0 = apps.map((a) => path.join(iconCache.dir, iconCache.idOf(a.path) + '.png')).find(fs.existsSync); if (sf0) { const b = fs.readFileSync(sf0); dim = `${b.readUInt32BE(16)}x${b.readUInt32BE(20)}`; } } catch { /* 取样失败不致命 */ } }
     console.log(`[icons] ${tag} ${Object.keys(icons).length} @ ${dim}`);
@@ -976,6 +984,8 @@ if (!gotLock) {
       } catch { return new Response('not found', { status: 404 }); }
     });
     // 图标协议：渲染层按需加载 PNG（启动时只传路径→URL 映射，不再全量 base64 IPC）
+    // URL 里的 p 即内容地址（缓存文件名是 md5(算法版本|路径)，同 URL 内容永不改变），
+    // 因此给 immutable 长缓存：Dock/首页局部重建时同一图标不再回源读盘 + 重新解码
     protocol.handle(ICON_SCHEME, async (req) => {
       try {
         const p = new URL(req.url).searchParams.get('p') || '';
@@ -983,7 +993,7 @@ if (!gotLock) {
         const f = path.join(iconCache.dir, iconCache.idOf(p) + '.png');
         if (!fs.existsSync(f)) return new Response('not found', { status: 404 });
         const resp = await net.fetch(pathToFileURL(f).toString());
-        return new Response(resp.body, { status: resp.status, headers: { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' } });
+        return new Response(resp.body, { status: resp.status, headers: { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=31536000, immutable' } });
       } catch { return new Response('error', { status: 500 }); }
     });
     // 隐藏任务栏必须先于建窗：窗口按工作区尺寸创建，任务栏还在时会被钳到工作区高度，
@@ -992,7 +1002,10 @@ if (!gotLock) {
     createWindow();
     createTray();
     applyFullscreen(); // 跟随配置：全屏模式铺满整屏并隐藏任务栏
-    extractIcons(scanApps()).catch((e) => console.error('[icons] extract crashed:', e));
+    extractIcons(scanApps()).catch((e) => {
+      console.error('[icons] extract crashed:', e);
+      if (iconReadyResolve) { iconReadyResolve(); iconReadyResolve = null; } // 别让等待图标的渲染层挂住
+    });
     // 首次采集延后：避免登录瞬间窗口绘制、图标缓存与 PowerShell 启动/Add-Type 编译同时抢 CPU
     setTimeout(() => computeQuick(), 4000);
     if (!MEDIA_MOCK && !process.env.SMOKE_NO_MEDIA) setTimeout(() => smtc.start(), 5000); // 音乐卡 SMTC 媒体会话：再晚 1s，错开冷启动

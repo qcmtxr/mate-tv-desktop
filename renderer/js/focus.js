@@ -8,7 +8,7 @@
 //  · 键盘专属：只在按键时移动焦点；鼠标悬停不抢焦点，焦点环交给 :focus-visible 区分来源
 
 // 弹层优先级：高层在前（同时只应有一个打开）
-const PANELS = ['#search-pop', '#mini-prompt', '#drawer', '#folder-pop', '#settings', '#control-pop', '#notif-pop'];
+const PANELS = ['#search-pop', '#mini-prompt', '#drawer', '#settings', '#control-pop', '#notif-pop'];
 const LEAF = 'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
 
 let opener = null;                 // 打开弹层前的焦点元素

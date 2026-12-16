@@ -331,23 +331,21 @@ body.wall-light .music-sub { color: var(--ink-2); }
 }
 
 /* ---------- 弹层通用（Vision Dialog 圆角 24 + 白玻璃） ---------- */
-#drawer, #folder-pop, #settings {
+#drawer, #settings {
   position: absolute; inset: 0; z-index: 10;
   background: rgba(5, 5, 12, .35);
   display: flex; align-items: center; justify-content: center;
 }
-#folder-pop { z-index: 11; }
 #settings { z-index: 12; }
-#drawer[hidden], #folder-pop[hidden], #settings[hidden] { display: none; }
-#drawer-panel, #folder-panel, #settings-panel {
+#drawer[hidden], #settings[hidden] { display: none; }
+#drawer-panel, #settings-panel {
   background: var(--glass-strong); color: var(--ink);
   border-radius: var(--r-card);
   box-shadow: inset 0 1px 0 var(--glass-hi), var(--shadow);
 }
 #drawer-panel { width: 848px; max-height: 78%; padding: 22px 26px; display: flex; flex-direction: column; }
-#folder-panel { width: 416px; padding: 21px 24px; }
 #settings-panel { width: 460px; padding: 21px 24px; }
-#drawer-head, #settings-head, #folder-head {
+#drawer-head, #settings-head {
   display: flex; justify-content: space-between; align-items: center;
   font-size: var(--fp20); font-weight: 500; letter-spacing: 2px; margin-bottom: 16px;
 }
@@ -486,17 +484,6 @@ body.wall-light .music-sub { color: var(--ink-2); }
   font-size: var(--fp12); color: var(--ink-3);
 }
 #search-foot b { font-weight: 600; color: var(--ink-2); }
-
-/* ---------- 文件夹弹层 ---------- */
-#folder-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(77px, 1fr)); gap: 8px; }
-.folder-app {
-  display: flex; flex-direction: column; align-items: center; gap: 7px;
-  padding: 10px 5px; background: none; border: 1px solid transparent; border-radius: var(--r-row);
-  color: var(--ink); font-size: var(--fp12); cursor: pointer; transition: all .18s; outline: none;
-}
-.folder-app:hover, .folder-app:focus-visible { background: rgba(255, 255, 255, .55); border-color: var(--ink-line); transform: translateY(-2px); }
-.folder-app .tile { width: 42px; height: 42px; border-radius: 12px; font-size: var(--fp16); }
-.folder-app span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- 设置：List 行 + Connect Switch ---------- */
 .set-group { font-size: var(--fp12); letter-spacing: 3px; color: var(--ink-3); margin: 14px 0 6px; }
@@ -729,7 +716,7 @@ body.wall-light .hs-play { background: rgba(28, 29, 36, .35); color: #fff; }
 /* ===== 清透为默认；高斯模糊为可选开关（body.glass-blur） ===== */
 body.glass-blur .home-wide, body.glass-blur .home-square, body.glass-blur .home-folder,
 body.glass-blur .dock-group, body.glass-blur .status-btn,
-body.glass-blur .avatar, body.glass-blur #drawer-panel, body.glass-blur #folder-panel,
+body.glass-blur .avatar, body.glass-blur #drawer-panel,
 body.glass-blur #settings-panel, body.glass-blur #control-pop, body.glass-blur #notif-pop,
 body.glass-blur #search-panel, body.glass-blur #scene-pill, body.glass-blur #toast,
 body.glass-blur #mini-prompt, body.glass-blur #organize-bar {
@@ -779,7 +766,7 @@ body.wall-light .wide-name { color: var(--ink-2); text-shadow: none; }
 .hs-ico { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); }
 .hs-ico .tile { width: 64px; height: 64px; border-radius: 18px; font-size: var(--fp24); }
 /* 面板可读性：较高 tint（独立于模糊开关） */
-#drawer-panel, #folder-panel, #settings-panel, #control-pop, #notif-pop { background: rgba(255, 255, 255, .62); }
+#drawer-panel, #settings-panel, #control-pop, #notif-pop { background: rgba(255, 255, 255, .62); }
 
 /* ---------- 影视卡空态 ---------- */
 .wide-empty {
@@ -975,10 +962,10 @@ body.organizing .ext-app:hover { transform: none; }
 @keyframes card-in { from { opacity: 0; transform: translateY(16px) scale(.985); } to { opacity: 1; transform: none; } }
 
 /* ---------- 弹层：遮罩淡入 + 面板弹性入场 ---------- */
-#drawer:not([hidden]), #folder-pop:not([hidden]), #settings:not([hidden]), #search-pop:not([hidden]) { animation: overlay-in .22s var(--ease-out); }
+#drawer:not([hidden]), #settings:not([hidden]), #search-pop:not([hidden]) { animation: overlay-in .22s var(--ease-out); }
 @keyframes overlay-in { from { opacity: 0; } }
 #drawer-panel { animation: dialog-up .34s var(--ease-spring); }
-#folder-panel, #settings-panel { animation: dialog-pop .34s var(--ease-spring); }
+#settings-panel { animation: dialog-pop .34s var(--ease-spring); }
 #search-panel { animation: dialog-up .34s var(--ease-spring); }
 @keyframes dialog-up { from { opacity: 0; transform: translateY(20px) scale(.97); } to { opacity: 1; transform: none; } }
 @keyframes dialog-pop { from { opacity: 0; transform: scale(.95); } to { opacity: 1; transform: none; } }
@@ -990,7 +977,7 @@ body.organizing .ext-app:hover { transform: none; }
 #toast { transition: opacity .2s var(--ease-out), transform .28s var(--ease-spring); }
 
 /* ---------- 焦点/悬停统一弹簧曲线 ---------- */
-.mini-btn, .ext-app, .hs-play, .set-btn, .drawer-app, .folder-app, .cc-tile, .dock-item, .scene-dot, .status-btn, .ob-btn {
+.mini-btn, .ext-app, .hs-play, .set-btn, .drawer-app, .cc-tile, .dock-item, .scene-dot, .status-btn, .ob-btn {
   transition-timing-function: var(--ease-spring);
 }
 .mini-btn, .ext-app { transition-duration: .22s; }
@@ -1086,7 +1073,6 @@ body.wall-light .hw-title { text-shadow: none; }
 .ext-app.tv-focus { transform: scale(1.12) translateY(-3px); }
 .dock-item.tv-focus { transform: translateY(-7px) scale(1.22); z-index: 3; }
 .dock-item.tv-focus::after { opacity: 1; transform: translateX(-50%) translateY(0); }
-.folder-app.tv-focus { background: rgba(255, 255, 255, .55); border-color: var(--ink-line); transform: translateY(-2px); }
 .drawer-app.tv-focus { background: rgba(255, 255, 255, .6); border-color: var(--ink-line); }
 .cc-tile.tv-focus { background: rgba(255, 255, 255, .7); }
 /* 弹层内键盘焦点同样只复用 hover 反馈，不再描边 */
@@ -1098,9 +1084,9 @@ body.wall-light .hw-title { text-shadow: none; }
 /* ---------- 减弱动态偏好 ---------- */
 @media (prefers-reduced-motion: reduce) {
   .scene.active, .scene.active[data-scene="home"] #home-row > *,
-  #drawer:not([hidden]), #folder-pop:not([hidden]), #settings:not([hidden]),
+  #drawer:not([hidden]), #settings:not([hidden]),
   #search-pop:not([hidden]), #search-panel,
-  #drawer-panel, #folder-panel, #settings-panel, #control-pop:not([hidden]),
+  #drawer-panel, #settings-panel, #control-pop:not([hidden]),
   #notif-pop:not([hidden]), #ctx-menu, #mini-prompt:not([hidden]),
   #wallpaper > img, #wallpaper > video, #wallpaper > svg { animation: none !important; }
 }
