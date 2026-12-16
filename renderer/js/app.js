@@ -66,6 +66,7 @@ const DRAG_TOL = 8;       // 整理态下进入拖拽的位移
 
 let menuEl = null, menuIdx = -1;
 let menuOpener = null;    // 菜单弹出前的焦点，关闭后归还给遥控器
+let menuOpenerHint;       // 右键入口显式指定的焦点归还目标（undefined = 未指定；null = 不归还）
 let organizing = false;   // 整理模式（TV 编辑页面）
 let press = null;         // 当前按压会话（指针 OK 键）
 let dragSess = null;      // 拖拽会话
@@ -92,19 +93,25 @@ function activateTv(el) {
   t.click?.();
 }
 
-function closeMenu() {
+function closeMenu(restore = true) {
   if (menuEl) { menuEl.remove(); menuEl = null; }
   menuIdx = -1;
-  // 焦点归还：遥控器关闭菜单后仍停在此前的图标上
-  if (menuOpener && menuOpener.isConnected && menuOpener !== document.body) {
+  // 焦点归还：遥控器关闭菜单后仍停在此前的图标上；鼠标点击别处关闭时不抢焦点
+  if (restore && menuOpener && menuOpener.isConnected && menuOpener !== document.body) {
     try { menuOpener.focus({ preventScroll: true }); } catch { /* 忽略 */ }
   }
   menuOpener = null;
 }
+function menuItems() {
+  return menuEl ? [...menuEl.querySelectorAll('.menu-item:not(:disabled)')] : [];
+}
 function showMenu(x, y, items, opts = {}) {
-  closeMenu(); closeControl(); closeNotifs(); closeMenuOnlyOthers();
+  closeMenu(false); // 切换/重开菜单时不把焦点闪回旧打开者
+  if (!opts.keepPanels) { closeControl(); closeNotifs(); closeMenuOnlyOthers(); }
   const active = document.activeElement;
-  menuOpener = active && active !== document.body ? active : null;
+  menuOpener = opts.opener !== undefined ? opts.opener
+    : menuOpenerHint !== undefined ? menuOpenerHint
+    : (active && active !== document.body ? active : null);
   const m = document.createElement('div');
   m.id = 'ctx-menu';
   m.setAttribute('role', 'menu');
@@ -130,20 +137,40 @@ function showMenu(x, y, items, opts = {}) {
     const b = document.createElement('button');
     b.className = 'menu-item' + (it.danger ? ' danger' : '');
     b.setAttribute('role', 'menuitem');
-    b.innerHTML = `<span class="menu-ico">${icon(it.ico || 'more')}</span><span></span>`;
+    b.disabled = !!it.disabled;
+    b.innerHTML = `<span class="menu-ico">${it.svg || icon(it.ico || 'more')}</span><span></span>`;
     b.lastElementChild.textContent = it.label;
     if (it.key) { const k = document.createElement('span'); k.className = 'menu-key'; k.textContent = it.key; b.appendChild(k); }
     b.addEventListener('click', (e) => { e.stopPropagation(); closeMenu(); it.fn && it.fn(); });
-    b.addEventListener('pointerenter', () => { menuIdx = [...m.querySelectorAll('.menu-item')].indexOf(b); });
+    if (!it.disabled) b.addEventListener('pointerenter', () => {
+      const enabled = menuItems();
+      const i = enabled.indexOf(b);
+      if (i < 0) return;
+      menuIdx = i;
+      // 悬停与键盘索引同步：仅悬停后按 Enter 也命中当前高亮项
+      if (!opts.keepFocus) { try { b.focus({ preventScroll: true }); } catch { /* 忽略 */ } }
+    });
     m.appendChild(b);
   }
-  document.body.appendChild(m);
+  // 菜单挂在缩放舞台 #ui 内：字号/圆角/最大高度随舞台缩放，高分屏不再缩成半尺寸
+  const s = stageScale();
+  const vw = innerWidth / s, vh = innerHeight / s;
+  m.style.maxHeight = Math.min(Math.round(vh * 0.7), 560) + 'px';
+  ($('#ui') || document.body).appendChild(m);
   const r = m.getBoundingClientRect();
-  m.style.left = Math.min(Math.max(8, x), innerWidth - r.width - 8) + 'px';
-  m.style.top = Math.min(Math.max(8, y), innerHeight - r.height - 8) + 'px';
+  const w = r.width / s, h = r.height / s;
+  const sx = x / s, sy = y / s;
+  const left = Math.min(Math.max(8, sx), Math.max(8, vw - w - 8));
+  const top = Math.min(Math.max(8, sy), Math.max(8, vh - h - 8));
+  m.style.left = left + 'px';
+  m.style.top = top + 'px';
+  // 弹出动画从点击点展开：水平对准光标，贴底翻转时原点改到底部
+  m.style.transformOrigin = `${Math.min(Math.max(12, sx - left), Math.max(12, w - 12))}px ${top < sy ? 'bottom' : 'top'}`;
   menuEl = m;
-  menuIdx = opts.safe ? Math.max(0, m.querySelectorAll('.menu-item').length - 1) : 0;
-  [...m.querySelectorAll('.menu-item')][menuIdx]?.focus({ preventScroll: true }); // 遥控器焦点默认落在首项（危险确认默认取消）
+  const enabled = menuItems();
+  menuIdx = opts.safe ? Math.max(0, enabled.length - 1) : 0;
+  // 编辑菜单 keepFocus：不抢输入框焦点，光标与选区保持可见
+  if (!opts.keepFocus) enabled[menuIdx]?.focus({ preventScroll: true }); // 遥控器焦点默认落在首项（危险确认默认取消）
 }
 // 原生 confirm 的 TV 风格替代：列表式确认菜单（方向键上下 + 确认键 / Esc 返回）
 function showConfirm(x, y, { title = '请确认', desc = '', ok = '确定', danger = false, fn }) {
@@ -158,7 +185,7 @@ function closeMenuOnlyOthers() {
 }
 function handleMenuKey(e) {
   if (!menuEl) return false;
-  const items = [...menuEl.querySelectorAll('.menu-item')];
+  const items = menuItems();
   if (!items.length) return false;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault(); e.stopPropagation();
@@ -348,13 +375,64 @@ function cancelPress() {
   press = null;
 }
 
-// 右键 = 菜单键：图标出自身菜单，空白出桌面菜单；全局屏蔽 Chromium 原生菜单
+// 右键 = 菜单键：图标出自身菜单，空白出桌面菜单，输入框出编辑菜单；全局屏蔽 Chromium 原生菜单
+const EDIT_ICONS = {
+  cut: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6.5" cy="17.5" r="2.7"/><circle cx="17.5" cy="17.5" r="2.7"/><path d="M8.4 15.6L18 4M15.6 15.6L6 4"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 5.5v-.2a1.8 1.8 0 0 0-1.8-1.8H6A2 2 0 0 0 4 5.5v7.7a1.8 1.8 0 0 0 1.8 1.8h.2"/></svg>',
+  paste: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1M9 11h6M9 15h4"/></svg>',
+  selectAll: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="3.5" width="17" height="17" rx="3" stroke-dasharray="3.2 2.6"/><rect x="8" y="8" width="8" height="8" rx="1.6" fill="currentColor" stroke="none"/></svg>',
+};
+function isTextEditable(el) {
+  if (!el || el.tagName === 'SELECT' || el.tagName === 'BUTTON') return false;
+  if (el.isContentEditable) return true;
+  if (el.tagName === 'TEXTAREA') return true;
+  if (el.tagName !== 'INPUT') return false;
+  return ['text', 'search', 'email', 'url', 'tel', 'password', 'number'].includes((el.type || 'text').toLowerCase());
+}
+function showEditMenu(x, y, field) {
+  const writable = !field.disabled && !field.readOnly && !field.hasAttribute('readonly');
+  let hasSel = false, hasContent = false;
+  if (field.tagName === 'INPUT' || field.tagName === 'TEXTAREA') {
+    try {
+      hasSel = field.selectionEnd > field.selectionStart;
+      hasContent = (field.value || '').length > 0;
+    } catch { /* 部分 input 类型不支持 selection API */ }
+  } else {
+    hasSel = !!String(getSelection() || '').length;
+    hasContent = (field.textContent || '').length > 0;
+  }
+  const act = (cmd) => () => {
+    try { field.focus({ preventScroll: true }); } catch { /* 忽略 */ }
+    window.desktop.editAction(cmd);
+  };
+  showMenu(x, y, [
+    { label: '剪切', svg: EDIT_ICONS.cut, key: 'Ctrl+X', disabled: !writable || !hasSel, fn: act('cut') },
+    { label: '复制', svg: EDIT_ICONS.copy, key: 'Ctrl+C', disabled: !hasSel, fn: act('copy') },
+    { label: '粘贴', svg: EDIT_ICONS.paste, key: 'Ctrl+V', disabled: !writable, fn: act('paste') },
+    { sep: true },
+    { label: '全选', svg: EDIT_ICONS.selectAll, key: 'Ctrl+A', disabled: !hasContent, fn: act('selectAll') },
+  ], { organize: false, keepFocus: true, keepPanels: true, opener: field });
+}
 document.addEventListener('contextmenu', (e) => {
   e.preventDefault();
+  const field = e.target.closest?.('input, textarea, [contenteditable]');
+  if (field && isTextEditable(field)) {
+    e.stopPropagation();
+    showEditMenu(e.clientX, e.clientY, field);
+    return;
+  }
   const el = e.target.closest?.('[data-tv-menu]');
-  if (el && el.__tvMenu) { e.stopPropagation(); el.__tvMenu(e); return; } // 右键不产生 click，无需抑制
-  if (isBlankTarget(e.target)) showBlankMenu(e.clientX, e.clientY);
+  // 右键目标就是本次菜单的焦点归还对象；空白右键不继承旧焦点，避免关闭后焦点乱跳
+  menuOpenerHint = el || null;
+  try {
+    if (el && el.__tvMenu) { e.stopPropagation(); el.__tvMenu(e); return; } // 右键不产生 click，无需抑制
+    if (isBlankTarget(e.target)) showBlankMenu(e.clientX, e.clientY);
+  } finally {
+    menuOpenerHint = undefined;
+  }
 });
+// 舞台缩放/窗口尺寸变化后菜单定位会失效：直接收起，避免悬空在旧像素位置
+addEventListener('resize', () => closeMenu(false));
 // 指针按压 = OK 键按住：800ms 触发；松开保留菜单，按住移动则菜单消失进入拖拽
 document.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
@@ -432,7 +510,7 @@ function showPrompt(x, y, value, cb) {
   input.onkeydown = (e) => { if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); };
 }
 document.addEventListener('pointerdown', (e) => {
-  if (!e.target.closest('#ctx-menu')) closeMenu();
+  if (!e.target.closest('#ctx-menu')) closeMenu(false); // 点别处收起：不把焦点抢回旧菜单打开者
   if (!e.target.closest('#mini-prompt')) $('#mini-prompt').hidden = true;
 });
 // 编辑页面工具条：卡片 / 常驻 Dock / 壁纸 / 完成
@@ -1097,8 +1175,20 @@ function buildDock() {
     all = document.createElement('button');
     all.className = 'dock-item dock-all';
     all.dataset.name = '全部应用';
+    all.title = '全部应用（长按 / 右键打开菜单）';
     all.innerHTML = icon('view_grid');
     all.addEventListener('click', () => openDrawer(false));
+    // Dock「全部应用」键补齐右键菜单：此前右键它是全 Dock 唯一的无响应热区
+    bindLongPress(all, (e) => {
+      e.stopPropagation();
+      showMenu(e.clientX, e.clientY, [
+        { label: '浏览全部应用', ico: 'view_grid', fn: () => openDrawer(false) },
+        { label: '搜索应用…', ico: 'search', fn: () => openSearch() },
+        { sep: true },
+        { label: '新建拓展屏', ico: 'add', fn: addExtPage },
+        { label: '桌面设置', ico: 'settings', fn: openSettings },
+      ]);
+    });
   }
   if (freq.lastElementChild !== all) freq.appendChild(all);
   buildDockRecent();
@@ -1911,9 +2001,15 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (menuEl) { if (!handleMenuKey(e)) e.preventDefault(); return; }
-  if (e.key === 'ContextMenu') {                // 菜单键：焦点元素 / 桌面空白
+  if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { // 菜单键 / Shift+F10：焦点元素 / 输入框 / 桌面空白
     e.preventDefault();
-    const el = document.activeElement?.closest?.('[data-tv-menu]');
+    const ae0 = document.activeElement;
+    if (ae0 && isTextEditable(ae0)) {
+      const r0 = ae0.getBoundingClientRect();
+      showEditMenu(r0.left + r0.width / 2, r0.bottom, ae0);
+      return;
+    }
+    const el = ae0?.closest?.('[data-tv-menu]');
     if (el && el.__tvMenu) fireMenu(el, menuEvent(el));
     else showBlankMenu(innerWidth / 2, innerHeight / 2);
     return;

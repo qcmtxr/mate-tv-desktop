@@ -903,7 +903,10 @@ body.organizing .dock-item:hover, body.organizing .mini-btn:hover,
 body.organizing .ext-app:hover { transform: none; }
 
 /* TV 列表菜单：标题/说明 + 遥控器焦点态 */
-#ctx-menu { max-height: min(70vh, 560px); overflow-y: auto; }
+/* 菜单随 #ui 舞台缩放：最大高度由 showMenu 按舞台视口换算写入（vh 在 zoom 内不可直接复用） */
+#ctx-menu { overflow-y: auto; }
+.menu-item:disabled { opacity: .38; cursor: default; }
+.menu-item:disabled:hover { background: none; }
 #ctx-menu::-webkit-scrollbar { width: 5px; }
 #ctx-menu::-webkit-scrollbar-thumb { background: rgba(28, 29, 36, .25); border-radius: 3px; }
 .menu-head { padding: 10px 14px 9px; margin-bottom: 6px; border-bottom: 1px solid var(--ink-line); }

@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('desktop', {
   showOriginalDesktop: () => ipcRenderer.invoke('show-original-desktop'),
   setPages: (pages) => ipcRenderer.invoke('set-pages', pages),
   copyText: (t) => ipcRenderer.invoke('copy-text', t),
+  editAction: (action) => ipcRenderer.invoke('edit-action', action),
   pickWallpaper: () => ipcRenderer.invoke('pick-wallpaper'),
   getWallpaperData: () => ipcRenderer.invoke('get-wallpaper-data'),
   onWallpaperChanged: (cb) => ipcRenderer.on('wallpaper-changed', (_e, p) => cb(p)),

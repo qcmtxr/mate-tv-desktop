@@ -211,6 +211,11 @@ ipcMain.handle('set-pages', (_e, pages) => {
 ipcMain.handle('copy-text', (_e, t) => {
   require('electron').clipboard.writeText(String(t || ''));
 });
+// 输入框右键编辑菜单（剪切 / 复制 / 粘贴 / 全选）：走 webContents 原生编辑命令，焦点元素由渲染层先还原
+ipcMain.handle('edit-action', (e, action) => {
+  const wc = e.sender;
+  if (['cut', 'copy', 'paste', 'selectAll'].includes(action)) wc[action]();
+});
 
 function refreshTrayMenu() {
   if (!tray) return;
@@ -1078,6 +1083,69 @@ if (!gotLock) {
         Object.assign(config, JSON.parse(before)); saveConfig(config);
         console.log('[smoke] dock done'); app.quit();
       }, 10400);
+    } else if (process.env.SMOKE_TEST && process.env.SMOKE_MENU) {
+      // 右键菜单回归：菜单随舞台缩放 / 空白焦点 / Dock 全部应用 / 输入框编辑菜单（复制粘贴闭环）
+      const js = (c) => win.webContents.executeJavaScript(c);
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const cap = async (name) => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); } };
+      setTimeout(async () => {
+        try {
+          const s = parseFloat(await js("getComputedStyle(document.documentElement).getPropertyValue('--s')"));
+          console.log('[smoke] menu-blank', s, await js(`(() => {
+            document.querySelector('#wallpaper').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 280, clientY: 620 }));
+            const m = document.querySelector('#ctx-menu'); if (!m) return 'no-menu';
+            const r = m.getBoundingClientRect();
+            return JSON.stringify({ parent: m.parentElement?.id, left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom), vw: innerWidth, vh: innerHeight, font: getComputedStyle(m.querySelector('.menu-item')).fontSize, title: m.querySelector('.menu-title')?.textContent, hit: document.elementFromPoint(r.left + r.width / 2, r.top + 20)?.closest('#ctx-menu')?.id || null });
+          })()`));
+          await wait(250);
+          console.log('[smoke] menu-blank-before-cap', await js("!!document.querySelector('#ctx-menu')"));
+          await cap('preview-menu-blank.png');
+          await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true");
+          await wait(120);
+          console.log('[smoke] menu-blank-closed', await js("!document.querySelector('#ctx-menu') && document.activeElement === document.body"));
+          console.log('[smoke] menu-dock-all', await js(`(() => {
+            const el = document.querySelector('#dock-freq .dock-all'); if (!el) return 'no-dock-all';
+            el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 1200, clientY: 1000 }));
+            const out = [...document.querySelectorAll('#ctx-menu .menu-item')].map(x => x.textContent).join('|');
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            return out;
+          })()`));
+          await js("document.querySelector('#dock-freq .dock-all').click(); true");
+          await wait(400);
+          console.log('[smoke] menu-edit-empty', await js(`(() => {
+            const i = document.querySelector('#drawer-search'); if (!i) return 'no-input';
+            i.value = ''; i.focus();
+            i.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 320 }));
+            const m = document.querySelector('#ctx-menu'); if (!m) return 'no-menu';
+            return JSON.stringify({ inUi: m.parentElement?.id, keepFocus: document.activeElement === i, drawerOpen: !document.querySelector('#drawer').hidden, items: [...m.querySelectorAll('.menu-item')].map(b => b.textContent + ':' + (b.disabled ? 'off' : 'on')) });
+          })()`));
+          await cap('preview-menu-edit.png');
+          console.log('[smoke] menu-edit-selected', await js(`(() => {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            const i = document.querySelector('#drawer-search'); i.value = 'QQ音乐'; i.focus();
+            i.setSelectionRange(0, 2);
+            i.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 320 }));
+            return JSON.stringify([...document.querySelectorAll('#ctx-menu .menu-item')].map(b => b.textContent + ':' + (b.disabled ? 'off' : 'on')));
+          })()`));
+          await wait(200);
+          await cap('preview-menu-edit-selected.png');
+          await js("(() => { const b = [...document.querySelectorAll('#ctx-menu .menu-item')].find(x => x.textContent.includes('复制')); if (!b || b.disabled) return 'no-copy'; b.click(); return 'copied'; })()");
+          await wait(180);
+          // 粘贴闭环：清空输入框 → 右键 → 粘贴 → 应回填刚复制的选区文本
+          console.log('[smoke] menu-paste-ready', await js(`(() => {
+            const i = document.querySelector('#drawer-search'); i.value = ''; i.focus();
+            i.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 320 }));
+            const b = [...document.querySelectorAll('#ctx-menu .menu-item')].find(x => x.textContent.includes('粘贴'));
+            return b ? !b.disabled : 'no-paste';
+          })()`));
+          await js("(() => { const b = [...document.querySelectorAll('#ctx-menu .menu-item')].find(x => x.textContent.includes('粘贴')); if (b) b.click(); return !!b; })()");
+          await wait(300);
+          console.log('[smoke] menu-pasted', JSON.stringify(await js("document.querySelector('#drawer-search').value")), 'closed', await js("!document.querySelector('#ctx-menu')"), 'focus', await js("document.activeElement?.id"));
+          await cap('preview-menu-pasted.png');
+          console.log('[smoke] menu done');
+          app.quit();
+        } catch (e) { console.error('[smoke] menu failed', e); app.quit(); }
+      }, 9000);
     } else if (process.env.SMOKE_TEST && process.env.SMOKE_CONTROL) {
       setTimeout(() => { win.webContents.executeJavaScript("document.querySelector('#btn-control').click(); true").catch(() => {}); }, 8000);
       setTimeout(async () => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath('preview-control.png'), img.toPNG()); } catch (e) {} console.log('[smoke] control done'); app.quit(); }, 10000);

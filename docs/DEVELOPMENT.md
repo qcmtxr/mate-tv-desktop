@@ -196,7 +196,10 @@ appstore/close/add/folder 九枚为 `renderer/js/hmos-icons.js`（currentColor �
 - 整理模式：全桌面图标抖动 + 编辑页面工具条（卡片 / 壁纸 / 完成）；ghost 浮起拖拽 + 虚线占位 + 实时让位，支持 Dock 常用区 / 首页 3×3 文件夹 / 拓展屏 / 影视宽卡的同区排序与跨区移动，顺序落到 `dockApps` / `folderApps` / `pages` / `videoApps`；「最近使用」为时间序只读区，允许拖出到其它区域
 - 舞台 `zoom` 修正：ghost 提到 body 层、占位符尺寸反缩放，避免 1920×1080@125% 下 fixed 坐标二次缩放
 - 菜单改为 90% 白底 + 弱模糊（小面积层仍保留清透偏好），亮壁纸上文字清晰；全局屏蔽 Chromium 原生右键菜单；桌面空白菜单含整理桌面 / 添加卡片 / 壁纸 / 新建拓展屏 / 设置 / 恢复卡片 / 原桌面
+- 上下文菜单挂到缩放舞台 `#ui` 内（坐标按舞台 `--s` 反算、最大高度按舞台视口写入），字号/圆角/宽度随 UI 等比缩放；右键目标显式作为焦点归还对象，空白右键不继承旧焦点；悬停同步键盘索引与焦点，支持 `disabled` 项（键盘导航自动跳过）；窗口缩放时收起菜单
+- 输入框右键编辑菜单（`input[type=text/search/...]` / `textarea` / `contenteditable`）：剪切 / 复制 / 粘贴 / 全选，按选区与只读态置灰，`keepFocus` 保持输入焦点与选区；执行经 preload `editAction` → 主进程 `webContents.cut/copy/paste/selectAll`，粘贴后仍停在原输入框
 - 回归自检：`env -u ELECTRON_RUN_AS_NODE SMOKE_TEST=1 SMOKE_ORGANIZE=1 electron .`（Windows 下用 `node_modules/electron/dist/electron.exe`），产出 `preview-organize.png`、`preview-organize-drag.png`、`preview-blankmenu.png`；日志校验 800ms 长按进整理、拖拽后 Dock 顺序变化、空白菜单出现，退出前自动还原测试前的布局配置
+- 右键菜单回归：`SMOKE_TEST=1 SMOKE_MENU=1`（建议配 `SMOKE_NO_MEDIA=1` 与独立 `SMOKE_USERDATA`）校验菜单父节点为 `#ui`、位置不越界、空白菜单 Esc 关闭后焦点落回 body、Dock 全部应用菜单项、输入框编辑菜单禁用态与复制→粘贴闭环（产出 `preview-menu-*.png`）
 
 ## 音乐卡按 Service Widget 2×2 模板复核（2026-12-16）
 
