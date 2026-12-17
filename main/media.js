@@ -16,24 +16,27 @@ function createMedia({ getWindow, safeHandle, appRoot, pngEncode }) {
     }
     const thumb = 'data:image/png;base64,' + pngEncode(24, 24, px).toString('base64');
     const noThumb = !!process.env.SMOKE_MEDIA_NO_THUMB; // 模拟无封面、无歌手的通用播放器（如浏览器视频）
+    const noTimeline = !!process.env.SMOKE_MEDIA_NO_TIMELINE; // 模拟不上报时间轴的播放器（如网易云音乐 SMTC）
+    const tl = (pos, dur) => noTimeline ? { pos: 0, dur: 0 } : { pos, dur };
     if (process.env.SMOKE_MEDIA_LONG_TITLE) return {
       has: true, status: 'playing',
       title: '这是一首名字特别特别长的测试歌曲用来验证单行省略效果',
       artist: '一位名字同样很长的测试歌手', album: '超长专辑名称测试',
       app: 'MockPlayer', canNext: true, canPrev: true, canPlayPause: true,
-      pos: 65000, dur: 245000, thumb,
+      ...tl(65000, 245000), thumb,
     };
     return noThumb ? {
       has: true, status: 'playing', title: '示例视频标题', artist: '', album: '',
       app: 'chrome.exe', canNext: true, canPrev: true, canPlayPause: true,
-      pos: 18000, dur: 245000, thumb: '',
+      ...tl(18000, 245000), thumb: '',
     } : {
       has: true, status: 'playing', title: '测试歌曲·起风了', artist: '测试歌手', album: '测试专辑',
       app: 'MockPlayer', canNext: true, canPrev: true, canPlayPause: true,
-      pos: 42000, dur: 213000, thumb,
+      ...tl(42000, 213000), thumb,
     };
   })() : null;
   let mediaMockIgnoreOnce = false;
+  const noTimelineMock = () => !!process.env.SMOKE_MEDIA_NO_TIMELINE;
   let mediaMockTimer = null;
   const mediaState = { has: false };
   let mediaProgress = { pos: 0, dur: 0 };
@@ -155,10 +158,10 @@ function createMedia({ getWindow, safeHandle, appRoot, pngEncode }) {
     else if (cmd === 'pause') MEDIA_MOCK.status = 'paused';
     else if (cmd === 'next') {
       MEDIA_MOCK.title = '第二首测试曲'; MEDIA_MOCK.artist = '另一个歌手'; MEDIA_MOCK.album = '测试专辑';
-      MEDIA_MOCK.status = 'playing'; MEDIA_MOCK.pos = 5000; MEDIA_MOCK.dur = 198000;
+      MEDIA_MOCK.status = 'playing'; MEDIA_MOCK.pos = noTimelineMock() ? 0 : 5000; MEDIA_MOCK.dur = noTimelineMock() ? 0 : 198000;
     } else if (cmd === 'prev') {
       MEDIA_MOCK.title = '测试歌曲·起风了'; MEDIA_MOCK.artist = '测试歌手'; MEDIA_MOCK.album = '测试专辑';
-      MEDIA_MOCK.status = 'playing'; MEDIA_MOCK.pos = 12000; MEDIA_MOCK.dur = 213000;
+      MEDIA_MOCK.status = 'playing'; MEDIA_MOCK.pos = noTimelineMock() ? 0 : 12000; MEDIA_MOCK.dur = noTimelineMock() ? 0 : 213000;
     } else return false;
     mediaSend('media-state', { ...MEDIA_MOCK });
     return true;

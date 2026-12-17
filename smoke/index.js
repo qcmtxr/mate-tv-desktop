@@ -301,6 +301,66 @@ function startSmoke(c) {
       await click('#music-prev'); await wait(1800); await state('after-prev');
       console.log('[smoke] smtc done'); app.quit();
     }, 14000);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_MEDIA && process.env.SMOKE_MEDIA_NO_TIMELINE && !process.env.SMOKE_LYRICS) {
+    // 无时间轴会话（dur=0 / pos=0，如网易云音乐开启 SMTC 后不上报 TimelineProperties）：
+    // 进度条不能消失，也不能停在 0:00/0:00 —— 显示不确定进度条 + 已播时间 m:ss，本地时钟 500ms 推进，暂停冻结，切歌归零
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const state = async (tag) => {
+      const j = JSON.parse(await js(`(() => {
+        const q = (s) => document.querySelector(s);
+        const card = q('#home-music'), prog = q('#music-progress');
+        return JSON.stringify({
+          cls: card.className, name: q('#music-name').textContent, tag: q('#music-tag').textContent,
+          playMode: q('#music-play').dataset.mode, progressShown: !prog.hidden,
+          indeterminate: prog.classList.contains('is-indeterminate'),
+          time: q('#music-time').textContent, width: q('#music-progress-fill').style.width,
+          ariaText: q('#music-bar').getAttribute('aria-valuetext'),
+          toggleShown: !q('#music-lyrics-toggle').hidden,
+          fillAnim: getComputedStyle(q('#music-progress-fill')).animationName,
+        });
+      })()`));
+      console.log(`[smoke] ${tag}`, JSON.stringify(j));
+      return j;
+    };
+    setTimeout(async () => {
+      try {
+        await wait(600);
+        const st0 = await state('nt-initial');
+        const t0 = st0.time;
+        await wait(1700);
+        const st1 = await state('nt-ticking');
+        // 暂停：时间冻结、保持不确定进度条
+        await js("document.querySelector('#music-play').click(); true");
+        await wait(400);
+        const stPaused = await state('nt-paused');
+        await wait(1500);
+        const stHold = await state('nt-paused-hold');
+        // 恢复：继续走
+        await js("document.querySelector('#music-play').click(); true");
+        await wait(1300);
+        const stResume = await state('nt-resumed');
+        // 切歌：时间归零重计
+        await js("document.querySelector('#music-next').click(); true");
+        await wait(700);
+        const stNext = await state('nt-next');
+        const toSec = (t) => { const m = /^(\d+):(\d{2})$/.exec(t); return m ? Number(m[1]) * 60 + Number(m[2]) : -1; };
+        const checks = {
+          progressShown: st0.progressShown === true && st0.progressVisible !== false,
+          indeterminate: st0.indeterminate === true && stPaused.indeterminate === true,
+          elapsedOnly: toSec(st0.time) >= 0 && parseFloat(st0.width) === 0 && st0.ariaText === st0.time,
+          ticking: toSec(st1.time) === toSec(t0) + 2 && parseFloat(st1.width) === 0 && st1.cls === st0.cls,
+          pauseFreezes: stPaused.tag === '已暂停' && stPaused.playMode === 'play' && stHold.time === stPaused.time,
+          resumeContinues: toSec(stResume.time) > toSec(stHold.time) || (toSec(stResume.time) === 0 && stResume.time !== stHold.time),
+          nextResets: stNext.name === '第二首测试曲' && toSec(stNext.time) >= 0 && toSec(stNext.time) <= 1 && stNext.indeterminate === true,
+          toggleHidden: st0.toggleShown === false,
+        };
+        const failed = Object.keys(checks).filter(k => !checks[k]);
+        console.log('[smoke] no-timeline-checks', JSON.stringify({ ...checks, all: failed.length === 0, failed }));
+        console.log('[smoke] no-timeline done');
+        app.quit();
+      } catch (e) { console.error('[smoke] no-timeline failed', e); app.quit(); }
+    }, 9000);
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_MEDIA && process.env.SMOKE_LYRICS) {
     // 音乐卡 v4 歌词模式回归（SMOKE_LYRICS mock 歌词，不联网）：
     // 切换按钮 / 同步高亮 / 暂停保持 / 切歌重置 / 设置开关（SMOKE_LYRICS_PLAIN 走无时间轴静态歌词）
@@ -364,6 +424,7 @@ function startSmoke(c) {
         checks.ready = !!ready && ready.shown === true && ready.pressed === 'false' && ready.head === '正在播放';
         const stReady = await state('ready-cover');
         checks.coverMode = stReady.cardW === 502 && stReady.cardH === 238 && stReady.toggleShown === true && stReady.lyricsShown === false && stReady.togglePressed === 'false' && stReady.coverShown === true;
+        checks.estimatedProgress = stReady.progressShown === true && stReady.time.includes('/ 3:33') && parseFloat(stReady.barWidth) > 0;
         await capCard('preview-music-media-playing.png');
         // 封面 → 歌词
         console.log('[smoke] action lyrics-toggle', await js("(() => { document.querySelector('#music-lyrics-toggle').click(); return 'clicked'; })()"));
@@ -570,6 +631,7 @@ function startSmoke(c) {
         musicClass: document.querySelector('#home-music').className,
         order: [...document.querySelector('#home-row').children].map(e => e.id).join(','),
         toggleShown: !document.querySelector('#music-lyrics-toggle').hidden,
+        videoAfter: getComputedStyle(document.querySelector('#home-wide'), '::after').content,
       });
     })()`));
     setTimeout(async () => { await state('initial'); await capCard('preview-music-card.png'); }, 9000);

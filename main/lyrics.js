@@ -9,7 +9,7 @@ const https = require('https');
 const MAX_TITLE = 200, MAX_ARTIST = 200, MAX_ALBUM = 200;
 const MAX_LYRICS_LEN = 60000;
 const CACHE_MAX = 40, TIMEOUT_MS = 8000, MAX_RESP_BYTES = 512 * 1024;
-const EMPTY = Object.freeze({ synced: '', plain: '' });
+const EMPTY = Object.freeze({ synced: '', plain: '', duration: 0 });
 
 // mock 歌词（仅冒烟）：每 4s 一句，SMOKE_MEDIA 初始进度 42s 落在 0:40 句，约 2s 后推进到 0:44 句
 const MOCK_SYNCED = [
@@ -56,7 +56,10 @@ function pickRecord(rec) {
   const synced = sanitizeLyrics(rec.syncedLyrics);
   const plain = sanitizeLyrics(rec.plainLyrics);
   if (!synced && !plain) return null;
-  return { synced, plain };
+  // duration 供无时间轴播放器（如网易云音乐）的卡片进度条作总时长估算
+  const ds = Number(rec.duration);
+  const duration = Number.isFinite(ds) && ds > 0 && ds <= 86400 ? Math.round(ds * 1000) : 0;
+  return { synced, plain, duration };
 }
 // 搜索结果打分：有同步歌词优先、标题一致优先、时长接近（±2s 最佳）优先
 function scoreRecord(rec, target) {
@@ -166,8 +169,8 @@ function createLyrics({ safeHandle, getConfig, version }) {
     if (cfg && cfg.lyrics === false) return EMPTY; // 用户关闭：不缓存、不联网
     if (smoke) {
       if (!process.env.SMOKE_LYRICS) return EMPTY; // 冒烟默认不联网
-      if (process.env.SMOKE_LYRICS_PLAIN) return { synced: '', plain: MOCK_PLAIN };
-      return { synced: MOCK_SYNCED, plain: '' };
+      if (process.env.SMOKE_LYRICS_PLAIN) return { synced: '', plain: MOCK_PLAIN, duration: 213000 };
+      return { synced: MOCK_SYNCED, plain: '', duration: 213000 };
     }
     const key = [title.toLowerCase(), artist.toLowerCase(), album.toLowerCase(), dur].join('\u001f');
     if (cache.has(key)) {

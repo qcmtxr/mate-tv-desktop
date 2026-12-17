@@ -782,10 +782,11 @@ let lyricsViewOn = false;         // 用户当前是否切到歌词视图
 let lyricsTrackKey = '';
 let lyricsFillSig = '';
 let lyricsSeq = 0;                // 曲目/开关变化时自增，丢弃过期请求回执
-let lyricsState = { status: 'idle', mode: '', lines: [] }; // status: idle|loading|ready|none
+let lyricsState = { status: 'idle', mode: '', lines: [], duration: 0 }; // status: idle|loading|ready|none
 let lyricsActiveIdx = -1;
 let lyricsClock = null;           // { pos, at, playing }：暂停冻结，播放按经过时间外推
 let lyricsTimer = 0;
+let progressTimer = 0;            // 无时间轴会话（dur=0）的进度重绘定时器（500ms）
 function mediaActive() {
   return !!(media && media.has && (media.status === 'playing' || media.status === 'paused' || media.status === 'changing'));
 }
@@ -832,7 +833,7 @@ function renderMusicCard() {
   if (lyrKey !== lyricsTrackKey) {
     lyricsTrackKey = lyrKey;
     lyricsSeq++;
-    lyricsState = { status: 'idle', mode: '', lines: [] };
+    lyricsState = { status: 'idle', mode: '', lines: [], duration: 0 };
     lyricsViewOn = false;
     lyricsActiveIdx = -1;
     lyricsFillSig = '';
@@ -935,6 +936,7 @@ function renderMusicCard() {
   // 进度区：仅播放态显示；render 时全量对齐一次，之后由 onMediaProgress 增量刷宽度/时间
   $('#music-progress').hidden = !active;
   if (active) updateMusicProgress();
+  syncProgressTimer();
 
   // 歌词视图显隐与内容（增量更新，不重建节点）；同步时钟在视图打开时推进高亮
   const lyrView = $('#music-lyrics-view');
@@ -967,20 +969,39 @@ function formatMediaTime(ms) {
   return `${m}:${s < 10 ? '0' : ''}${s}`;
 }
 // 进度专用增量更新：只改进度条宽度、时间文本与 aria 值，不重建整卡、不碰封面
+// 有 SMTC 时间轴：用主进程推送的 pos/dur；无时间轴（dur=0，如网易云音乐）：
+// 位置由本地时钟 lyricsClock 推算，总时长借用歌词匹配返回的曲目时长；都没有则只显示已播时间 + 不确定进度条
 function updateMusicProgress() {
-  const fill = $('#music-progress-fill'), timeEl = $('#music-time'), bar = $('#music-bar');
+  const fill = $('#music-progress-fill'), timeEl = $('#music-time'), bar = $('#music-bar'), wrap = $('#music-progress');
   if (!fill || !timeEl || !bar) return;
-  const dur = Math.max(0, Number(media.dur) || 0);
-  const rawPos = Math.max(0, Number(media.pos) || 0);
+  const realDur = Math.max(0, Number(media.dur) || 0);
+  const estDur = realDur <= 0 && lyricsState.status === 'ready' ? Math.max(0, Number(lyricsState.duration) || 0) : 0;
+  const dur = realDur > 0 ? realDur : estDur;
+  const rawPos = realDur > 0 ? Math.max(0, Number(media.pos) || 0) : Math.max(0, lyricsPosition());
   const pos = dur > 0 ? Math.min(rawPos, dur) : rawPos;
   const pct = dur > 0 ? Math.max(0, Math.min(100, (pos / dur) * 100)) : 0;
   const width = pct.toFixed(2) + '%';
   if (fill.style.width !== width) fill.style.width = width;
-  const text = `${formatMediaTime(pos)} / ${formatMediaTime(dur)}`;
+  const elapsed = formatMediaTime(pos);
+  const text = dur > 0 ? `${elapsed} / ${formatMediaTime(dur)}` : elapsed;
   if (timeEl.textContent !== text) timeEl.textContent = text;
+  if (wrap) wrap.classList.toggle('is-indeterminate', dur <= 0);
   const now = String(Math.round(pct));
   if (bar.getAttribute('aria-valuenow') !== now) bar.setAttribute('aria-valuenow', now);
   if (bar.getAttribute('aria-valuetext') !== text) bar.setAttribute('aria-valuetext', text);
+}
+// 无时间轴会话不会收到主进程 progress 推送：播放态每 500ms 用本地时钟刷新一次进度显示（只改宽度/文本）
+function syncProgressTimer() {
+  const need = !!(mediaActive() && media.status === 'playing' && !(Number(media.dur) > 0));
+  if (!need) {
+    if (progressTimer) { clearInterval(progressTimer); progressTimer = 0; }
+    return;
+  }
+  if (progressTimer) return;
+  progressTimer = setInterval(() => {
+    if (!mediaActive() || media.status !== 'playing' || Number(media.dur) > 0) { syncProgressTimer(); return; }
+    updateMusicProgress();
+  }, 500);
 }
 function restartMusicTrackIn() {
   const els = [...document.querySelectorAll('#music-art, .mc-meta')];
@@ -1130,24 +1151,25 @@ function maybeRequestLyrics() {
   if (!mediaActive() || media.status !== 'playing') return;
   if (lyricsState.status === 'loading' || lyricsState.status === 'ready') return;
   const key = lyricsTrackKeyOf();
-  if (!key || !media.title || !media.artist) { lyricsState = { status: 'none', mode: '', lines: [] }; return; }
+  if (!key || !media.title || !media.artist) { lyricsState = { status: 'none', mode: '', lines: [], duration: 0 }; return; }
   const seq = ++lyricsSeq;
-  lyricsState = { status: 'loading', mode: '', lines: [] };
+  lyricsState = { status: 'loading', mode: '', lines: [], duration: 0 };
   window.desktop.getLyrics({
     title: media.title, artist: media.artist || '', album: media.album || '', duration: Number(media.dur) || 0,
   }).then((res) => {
     if (seq !== lyricsSeq || key !== lyricsTrackKey) return;
     const synced = parseLrc(res && res.synced);
     const plain = parsePlain(res && res.plain);
-    if (synced.length) lyricsState = { status: 'ready', mode: 'synced', lines: synced };
-    else if (plain.length) lyricsState = { status: 'ready', mode: 'plain', lines: plain };
-    else lyricsState = { status: 'none', mode: '', lines: [] };
+    const matchDur = Math.max(0, Number(res && res.duration) || 0);
+    if (synced.length) lyricsState = { status: 'ready', mode: 'synced', lines: synced, duration: matchDur };
+    else if (plain.length) lyricsState = { status: 'ready', mode: 'plain', lines: plain, duration: matchDur };
+    else lyricsState = { status: 'none', mode: '', lines: [], duration: 0 };
     lyricsFillSig = '';
     lyricsActiveIdx = -1;
     renderMusicCard();
   }).catch(() => {
     if (seq !== lyricsSeq || key !== lyricsTrackKey) return;
-    lyricsState = { status: 'none', mode: '', lines: [] };
+    lyricsState = { status: 'none', mode: '', lines: [], duration: 0 };
     renderMusicCard();
   });
 }
@@ -1159,7 +1181,7 @@ function setLyricsEnabled(on) {
     lyricsViewOn = false;
     stopLyricsTimer();
   } else if (mediaActive() && (lyricsState.status === 'idle' || lyricsState.status === 'none')) {
-    lyricsState = { status: 'idle', mode: '', lines: [] };
+    lyricsState = { status: 'idle', mode: '', lines: [], duration: 0 };
     maybeRequestLyrics();
   }
   renderMusicCard();
@@ -1366,6 +1388,7 @@ window.desktop.onMediaProgress((p) => {
   media = { ...media, pos: Number(p.pos) || 0, dur: Number(p.dur) || 0 };
   updateMusicProgress();
   noteLyricsProgress(); // 歌词时钟随 ≤1Hz 进度校正
+  syncProgressTimer();  // 真实时间轴到达后停掉本地估算定时器
 });
 window.desktop.getMediaState().then((s) => { if (s && s.has && !media.has) { media = s; renderMusicCard(); } }).catch(() => {});
 window.desktop.getDeviceInfo().then(info => {
