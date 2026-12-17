@@ -1,8 +1,10 @@
 'use strict';
-// 歌词匹配模块（0.1.7）：主进程内请求 LRCLIB 开放 API，网络请求绝不进入渲染层。
+// 歌词匹配模块（0.1.7）：主进程内请求歌词开放接口，网络请求绝不进入渲染层。
 // - 仅由渲染层在「播放态」按需调用 get-lyrics；按曲目（标题/歌手/专辑/时长秒）缓存，含无结果负缓存
-// - GET /api/get 精确匹配（duration 要求 ±2s）；404 后回退 GET /api/search 打分挑选，失败一律静默返回空
-// - 遵守 429/503 Retry-After 冷却，不重试风暴；单请求 8s 超时 + 512KB 响应上限
+// - 主源 LRCLIB：GET /api/get 精确匹配（duration 要求 ±2s）；404 后回退 GET /api/search 打分挑选
+// - 兜底源 网易云音乐公开歌词接口（0.1.11）：LRCLIB 无结果时按 歌名+歌手 搜索候选、按标题/歌手/时长打分，
+//   再取 /api/song/lyric 的 LRC；覆盖 LRCLIB 未收录的中文/独立音乐。仍只发歌名/歌手，不带账号与设备信息
+// - 失败一律静默返回空，不重试风暴；单请求 8s 超时 + 512KB 响应上限；LRCLIB 429/503 遵守 Retry-After 冷却
 // - SMOKE_TEST 下完全禁止联网：仅当 SMOKE_LYRICS 时返回固定 mock（SMOKE_LYRICS_PLAIN 返回无时间轴歌词）
 const https = require('https');
 
@@ -80,13 +82,14 @@ function scoreRecord(rec, target) {
 }
 
 // 单次 HTTPS GET JSON（不跟随重定向；非 2xx / 超限 / 解析失败一律 { status: 0, body: null }）
-function httpJson(url, userAgent) {
+function httpJson(url, userAgent, extraHeaders) {
   return new Promise((resolve) => {
     let done = false;
     const finish = (r) => { if (!done) { done = true; resolve(r); } };
     let req;
     try {
-      req = https.get(url, { headers: { 'User-Agent': userAgent, Accept: 'application/json' }, timeout: TIMEOUT_MS }, (res) => {
+      const headers = { 'User-Agent': userAgent, Accept: 'application/json', ...(extraHeaders || {}) };
+      req = https.get(url, { headers, timeout: TIMEOUT_MS }, (res) => {
         const status = res.statusCode || 0;
         const retryAfter = Number(res.headers && res.headers['retry-after']) || 0;
         if (status === 429 || status === 503) { res.resume(); finish({ status, body: null, retryAfter }); return; }
@@ -110,6 +113,39 @@ function httpJson(url, userAgent) {
   });
 }
 
+function normText(s) {
+  return String(s || '').toLowerCase().replace(/[\s\-_.,!?，。！？、·'"“”‘’（）()\[\]【】]/g, '');
+}
+function artistTokens(s) {
+  return String(s || '').toLowerCase().split(/[\s/、,;,&]+/).map(normText).filter(Boolean);
+}
+// 网易云候选曲目打分：歌名必须相同/包含，歌手有交集 +30，时长接近加分；同名不同歌手降权
+function scoreNeteaseSong(song, track) {
+  const got = normText(song.name), want = normText(track.title);
+  if (!got || !want) return -1;
+  let score = 0;
+  if (got === want) score += 40;
+  else if (got.includes(want) || want.includes(got)) score += 15;
+  else return -1;
+  const names = (Array.isArray(song.artists) ? song.artists : []).map((a) => normText(a && a.name)).filter(Boolean);
+  const candAll = names.join(' ');
+  const wantArt = normText(track.artist);
+  let artistHit = false;
+  for (const t of artistTokens(track.artist)) if (candAll.includes(t)) { artistHit = true; break; }
+  if (!artistHit) for (const n of names) if (n && wantArt && (wantArt.includes(n) || n.includes(wantArt))) { artistHit = true; break; }
+  if (artistHit) score += 30;
+  else if (names.length) score -= 10;
+  const dm = Number(song.duration); // 网易云返回毫秒
+  const ds = Number.isFinite(dm) && dm > 0 ? dm / 1000 : 0;
+  if (track.dur > 0 && ds > 0) {
+    const diff = Math.abs(ds - track.dur);
+    if (diff <= 3) score += 20;
+    else if (diff <= 8) score += 5;
+    else if (diff > 25) score -= 10;
+  }
+  return score;
+}
+
 function createLyrics({ safeHandle, getConfig, version }) {
   const userAgent = `MateTV-Desktop/${version || '0.1.7'} (Electron desktop launcher)`;
   const smoke = !!process.env.SMOKE_TEST;
@@ -123,7 +159,7 @@ function createLyrics({ safeHandle, getConfig, version }) {
     return res;
   }
 
-  async function fetchLyrics(track) {
+  async function fetchLrclib(track) {
     const qs = new URLSearchParams();
     qs.set('track_name', track.title);
     qs.set('artist_name', track.artist);
@@ -132,7 +168,7 @@ function createLyrics({ safeHandle, getConfig, version }) {
     const direct = await httpJson('https://lrclib.net/api/get?' + qs.toString(), userAgent);
     if (direct.status === 429 || direct.status === 503) {
       cooldownUntil = Date.now() + Math.max(5, direct.retryAfter || 15) * 1000;
-      return EMPTY;
+      return null;
     }
     const hit = pickRecord(direct.body);
     if (hit) return hit;
@@ -145,16 +181,52 @@ function createLyrics({ safeHandle, getConfig, version }) {
     const sr = await httpJson('https://lrclib.net/api/search?' + sq.toString(), userAgent);
     if (sr.status === 429 || sr.status === 503) {
       cooldownUntil = Date.now() + Math.max(5, sr.retryAfter || 15) * 1000;
-      return EMPTY;
+      return null;
     }
-    if (!Array.isArray(sr.body)) return EMPTY;
+    if (!Array.isArray(sr.body)) return null;
     let best = null, bestScore = 0;
     for (const rec of sr.body.slice(0, 20)) {
       const sc = scoreRecord(rec, track);
       if (sc > bestScore) { bestScore = sc; best = rec; }
     }
-    const picked = best ? pickRecord(best) : null;
-    return picked || EMPTY;
+    return best ? pickRecord(best) : null;
+  }
+
+  // 网易云公开接口兜底：搜索候选 → 打分 ≥45（歌名命中 + 歌手有交集）→ 取 LRC
+  async function fetchNetease(track) {
+    const hdr = { Referer: 'https://music.163.com/', Origin: 'https://music.163.com' };
+    const sq = new URLSearchParams({ s: `${track.title} ${track.artist}`.trim(), type: '1', limit: '8', offset: '0' });
+    const sr = await httpJson('https://music.163.com/api/search/get/web?' + sq.toString(), userAgent, hdr);
+    const body = sr.body;
+    const songs = body && body.code === 200 && body.result && Array.isArray(body.result.songs) ? body.result.songs : null;
+    if (!songs || !songs.length) return null;
+    let best = null, bestScore = 45;
+    for (const s of songs.slice(0, 8)) {
+      if (!s || !Number.isFinite(Number(s.id))) continue;
+      const sc = scoreNeteaseSong(s, track);
+      if (sc > bestScore) { bestScore = sc; best = s; }
+    }
+    if (!best) return null;
+    const lq = new URLSearchParams({ id: String(best.id), lv: '1', kv: '1', tv: '-1' });
+    const lr = await httpJson('https://music.163.com/api/song/lyric?' + lq.toString(), userAgent, hdr);
+    const raw = lr.body && lr.body.lrc && lr.body.lrc.lyric;
+    const text = sanitizeLyrics(typeof raw === 'string' ? raw : '');
+    if (!text.trim()) return null;
+    const dm = Number(best.duration);
+    const duration = Number.isFinite(dm) && dm > 0 && dm <= 86400000 ? Math.round(dm) : 0;
+    if (/\[\d{1,3}:\d{1,2}/.test(text)) return { synced: text, plain: '', duration };
+    return { synced: '', plain: text, duration };
+  }
+
+  async function fetchLyrics(track) {
+    let res = null;
+    if (Date.now() >= cooldownUntil) {
+      try { res = await fetchLrclib(track); } catch { res = null; }
+    }
+    if (!res) {
+      try { res = await fetchNetease(track); } catch { res = null; }
+    }
+    return res || EMPTY;
   }
 
   safeHandle('get-lyrics', (_e, raw) => {

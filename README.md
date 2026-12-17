@@ -17,7 +17,7 @@
   - **进度与数据**：`scripts/smtc.ps1` 读取 `GetTimelineProperties()`（按 `LastUpdatedTime` 外推播放位置）输出毫秒 `pos/dur`；封面只在元数据变化时下发，进度以 ≤1Hz 的轻量消息单独推送，只更新进度条宽度与时间文本，不重建整卡。**无时间轴兜底**：部分播放器（如网易云音乐开启 SMTC 后）只上报歌名 / 歌手 / 封面 / 播放状态，`pos/dur` 恒为 0——此时卡片改用本地时钟从检测到播放起推算位置，总时长取歌词匹配返回的曲目时长；无歌词或时长为 0 时显示已播 `m:ss` + 不确定进度条；暂停冻结、切歌归零。受限于播放器不上报时间轴，拖进度条或中途启动时位置会偏移，切歌后恢复准确
   - **播放器接入前提（SMTC）**：卡片播放态依赖 Windows 媒体会话（SMTC，Win10 1809+）。**网易云音乐 Win32 客户端默认不向系统注册会话**，须在 网易云音乐 → 设置 → 常规 → 系统 → 勾选「开启SMTC」（勾选后切一次歌生效）；不开启时 Windows 枚举到的会话数为 0，音乐卡只能作为启动器（点击打开应用），播放控制 / 进度 / 歌词都不会出现。QQ 音乐、Spotify、Apple Music、YouTube Music 网页版、浏览器内音视频等遵循 SMTC 的播放器无需额外设置
   - **保留能力**：播放/暂停/切歌、乐观更新回滚、无 SMTC 回退、长按/遥控器焦点与右键菜单；「更换音乐应用…」可指定任意已安装应用，抽屉顶部「自动匹配」可取消指定（覆盖网易云/QQ 音乐/酷狗/酷我/咪咕/汽水、Spotify/Apple Music/iTunes/YouTube Music/Tidal/Amazon Music、foobar2000/MusicBee/AIMP/VLC/Media Player 等常见播放器，不限制播放器品牌）
-  - **歌词数据与隐私**：仅播放态由**主进程**懒加载请求 [LRCLIB](https://lrclib.net/) 开放 API（`/api/get` 精确匹配 title/artist/album/duration，404 时回退 `/api/search` 打分挑选；8s 超时、512KB 响应上限、按曲目缓存含无结果负缓存、429/503 遵守 `Retry-After` 冷却），网络请求不进入 renderer、不依赖任何账号；失败或无结果静默隐藏切换按钮。请求只发送歌名 / 歌手 / 专辑 / 时长，不发送设备或使用信息。可在 **桌面设置 → 音乐 → 歌词匹配** 关闭；关闭后主进程不发起任何歌词网络请求
+  - **歌词数据与隐私**：仅播放态由**主进程**懒加载请求歌词接口，网络请求不进入 renderer、不依赖任何账号；LRCLIB（`/api/get` 精确匹配 title/artist/album/duration，404 时回退 `/api/search` 打分挑选）优先，**无结果时回退到网易云音乐公开歌词接口**（按歌名 + 歌手搜索候选，按歌名/歌手/时长打分后取 LRC，覆盖 LRCLIB 未收录的中文与独立音乐）；8s 超时、512KB 响应上限、按曲目缓存含无结果负缓存、LRCLIB 429/503 遵守 `Retry-After` 冷却，失败或无结果静默隐藏切换按钮。请求只发送歌名 / 歌手 / 专辑 / 时长，不发送设备或使用信息。可在 **桌面设置 → 音乐 → 歌词匹配** 关闭；关闭后主进程不发起任何歌词网络请求
 - **双区独立玻璃 Dock**：常用区最多 6 个常驻应用，支持统一整理与拖拽排序，也可在抽屉的「自定义常驻 Dock」里勾选添加 / 移除；历史 Dock 是独立时间线，显示最近最多 3 个真实使用应用，允许与其他区域重复，悬停可查看最近打开时间
 - **全局搜索**：`Ctrl+K` 唤起；空查询只给 4 个快捷入口（桌面设置 / 更换壁纸… / 整理桌面 / 全部应用），输入后按「应用 / 功能 / 页面」单行列表检索，匹配高亮，`↑↓` 循环高亮 + `Enter` 直达，输入法组词期间不误触
 - **控制中心与通知**：WLAN SSID、蓝牙/护眼/深色模式快捷入口、亮度与音量滑杆、系统通知列表；弹层与 Dock 使用统一的浅色玻璃材质
@@ -85,8 +85,8 @@ node node_modules/electron/install.js
 ```bash
 npm run dist
 # → dist/win-unpacked/MateTV Desktop.exe （免安装目录版，整个目录约 384 MB；直接运行，约 1 秒启动）
-# → dist/MateTV-Desktop-0.1.10-win.zip （同内容的压缩包，约 163 MB；解压一次后运行，约 1 秒启动）
-# → dist/MateTV-Desktop-0.1.10-setup.exe （NSIS 安装版，约 131 MB；安装一次，从开始菜单 / 桌面启动）
+# → dist/MateTV-Desktop-0.1.11-win.zip （同内容的压缩包，约 163 MB；解压一次后运行，约 1 秒启动）
+# → dist/MateTV-Desktop-0.1.11-setup.exe （NSIS 安装版，约 131 MB；安装一次，从开始菜单 / 桌面启动）
 ```
 
 `dir` 目标输出免安装目录，`zip` 与 `nsis` 是给分发的单文件：zip 解压一次即可运行，安装版装一次即可，两者都不会像已移除的 `portable` 那样每次启动都把约 384 MB 自解压到 `%TEMP%`（那会让启动慢十几秒）。`asar: true`，`koffi` 原生模块与 `scripts/` 通过 `asarUnpack` 外置。未配置代码签名证书时 EXE 为未签名，首次运行可能被 Windows SmartScreen 拦截。打包工具下载受阻时可用镜像：`$env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"`。
