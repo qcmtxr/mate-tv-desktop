@@ -14,6 +14,7 @@ const {
 const { createWin32 } = require('./main/win32');
 const { createMedia } = require('./main/media');
 const { createApps } = require('./main/apps');
+const { createSystem } = require('./main/system');
 
 // 壁纸经自定义协议流式加载（注册必须在 app ready 之前）
 protocol.registerSchemesAsPrivileged([
@@ -282,142 +283,11 @@ safeHandle('open-videos', () => { require('child_process').exec('explorer.exe sh
 safeHandle('open-music', () => { require('child_process').exec('explorer.exe shell:My Music'); });
 safeHandle('get-device-info', () => ({ hostname: require('os').hostname(), username: require('os').userInfo().username }));
 
-// 实时网络状态：走常驻 sysinfo 通道的 net 命令（Get-NetConnectionProfile 免权限），
-// 不再每 30 秒 spawn 一次 PowerShell；30s 内复用结果 + 合并并发请求
-let netCache = null, netCacheTs = 0, netPending = null;
-function networkInfo() {
-  if (netCache && Date.now() - netCacheTs < 30000) return Promise.resolve(netCache);
-  if (netPending) return netPending;
-  netPending = (async () => {
-    let r = { connected: false, unknown: true };
-    const raw = await sys.request('net', 12000);
-    if (raw) {
-      try {
-        const info = JSON.parse(raw);
-        if (info && typeof info.connected === 'boolean') {
-          r = { connected: info.connected, ssid: info.ssid || null, signal: null };
-        }
-      } catch { /* 解析失败时保留 unknown */ }
-    }
-    // 瞬时失败不覆盖最后一次有效连接
-    if (r.unknown && netCache?.connected) r = { ...netCache, stale: true };
-    netCache = r; netCacheTs = Date.now(); netPending = null;
-    return r;
-  })();
-  return netPending;
-}
-safeHandle('get-network-info', networkInfo);
-
-// ---------- 控制中心：快捷状态 / 音量 / 亮度 ----------
-// 一个常驻 PowerShell 通道（scripts/sysinfo.ps1）替代历次 spawn：
-// 冷启动一次（含 Add-Type 编译 COM 声明），此后每条查询/设置只需 stdin 写一行，毫秒级返回；
-// 音量/亮度本质是 COM/WMI，koffi 无法调 vtable，这是不引入子进程风暴的最稳替代。
-const { spawn } = require('child_process');
-const sys = (() => {
-  let proc = null, buf = '', queue = [];
-  const start = () => {
-    proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'scripts', 'sysinfo.ps1').replace('app.asar', 'app.asar.unpacked')], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-    proc.stdout.setEncoding('utf8');
-    proc.stdout.on('data', (d) => {
-      buf += d;
-      let i;
-      while ((i = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-        const job = queue.shift();
-        if (job) { clearTimeout(job.timer); job.resolve(line); }
-        const next = queue[0];
-        if (next) next.arm(); // 下一条等到真正轮到它才开始计时
-      }
-    });
-    proc.stderr.resume(); // 防止警告堆积撑爆管道
-    const drop = () => {
-      const q = queue; queue = []; buf = ''; proc = null;
-      q.forEach((j) => { clearTimeout(j.timer); j.resolve(null); });
-    };
-    proc.on('exit', drop);
-    proc.on('error', drop);
-    return proc;
-  };
-  return {
-    request(cmd, timeout = 8000) {
-      return new Promise((resolve) => {
-        const p = proc || start();
-        const job = { resolve, timer: null };
-        // 超时只在轮到队首时才开始计时：排队等待不消耗 timeout，
-        // 否则慢查询（net/bt 各 ~6-8s）会把后面 vol/bri 的 8s 定时器耗光并误杀整个进程
-        job.arm = () => {
-          if (job.timer) return;
-          job.timer = setTimeout(() => {
-            const i = queue.indexOf(job);
-            if (i >= 0) queue.splice(i, 1);
-            try { p.kill(); } catch { /* 已退出 */ }
-            resolve(null); // 超时杀掉进程，下次请求自动重启，避免流错位
-          }, timeout);
-        };
-        queue.push(job);
-        if (queue.length === 1) job.arm(); // 只有队首开始计时
-        try { p.stdin.write(cmd + '\n'); } catch {
-          const i = queue.indexOf(job);
-          if (i >= 0) queue.splice(i, 1);
-          clearTimeout(job.timer);
-          resolve(null);
-          const next = queue[0];
-          if (next) next.arm();
-        }
-      });
-    },
-    kill() { try { proc && proc.kill(); } catch { /* 已退出 */ } },
-  };
-})();
+// ---------- 系统通道与快捷状态（详见 main/system.js） ----------
+const system = createSystem({ getWindow: () => win, safeHandle, appRoot: __dirname });
 
 // ---------- 音乐卡：Windows SMTC 媒体会话（详见 main/media.js） ----------
 const media = createMedia({ getWindow: () => win, safeHandle, appRoot: __dirname, pngEncode: apps.pngEncode });
-
-let quickCache = null, quickCacheTs = 0, quickPending = null;
-function computeQuick() {
-  if (quickPending) return quickPending; // 并发请求合并：一次刷新只跑一轮查询
-  quickPending = (async () => {
-    const [net, bt, vol, bri] = await Promise.all([
-      networkInfo(),
-      sys.request('bt', 15000),
-      sys.request('vol'),
-      sys.request('bri'),
-    ]);
-    quickCache = {
-      net,
-      bt: bt != null && +bt > 0,
-      // 注意 \d：PowerShell 输出的是数字，之前写成 /^d+$/ 永远匹配失败
-      volume: vol != null && /^\d+$/.test(vol) ? +vol : null,
-      brightness: bri != null && /^\d+$/.test(bri) ? +bri : null,
-    };
-    quickCacheTs = Date.now();
-    quickPending = null;
-    // 结果主动推给渲染层，取代渲染层每 30s 轮询 getQuickState()（避免两路轮询叠加触发额外查询）
-    if (win && !win.isDestroyed() && !win.webContents.isDestroyed() && !win.webContents.isLoading()) {
-      win.webContents.send('quick-state', quickCache);
-    }
-    return quickCache;
-  })().catch((e) => { quickPending = null; console.error('[quick]', e); return quickCache; });
-  return quickPending;
-}
-safeHandle('get-quick-state', () => {
-  // 首次启动尚未采集时返回占位值，不在这里触发采集（首次采集已延后，见 whenReady）；
-  // 有过缓存且已过期时才顺带刷新（面板打开时拿到的就是新值）
-  if (!quickCache) return { net: { connected: false, unknown: true }, bt: false, volume: null, brightness: null };
-  return (Date.now() - quickCacheTs < 15000) ? quickCache : computeQuick();
-});
-safeHandle('set-volume', (_e, v) => {
-  const val = clampInt(v, 0, 100);
-  if (val === null) return false; // 非数值：拒绝，避免 NaN|0 落到 0 把音量打成静音
-  if (quickCache) quickCache.volume = val; // 立即回写，避免面板轮询拿旧值把滑杆弹回去
-  return sys.request('vol! ' + val, 4000);
-});
-safeHandle('set-brightness', (_e, v) => {
-  const val = clampInt(v, 0, 100);
-  if (val === null) return false;
-  if (quickCache) quickCache.brightness = val;
-  return sys.request('bri! ' + val, 4000);
-});
 
 // ---------- 通知中心：事件流持久化 ----------
 safeHandle('push-notification', (_e, n) => {
@@ -540,22 +410,8 @@ if (!gotLock) {
       console.error('[icons] extract crashed:', e);
       apps.abortIcons(); // 别让等待图标的渲染层挂住
     });
-    // 首次采集延后：避免登录瞬间窗口绘制、图标缓存与 PowerShell 启动/Add-Type 编译同时抢 CPU
-    setTimeout(() => computeQuick(), 4000);
+    system.bindWindow(win); // 快捷状态：首次采集延后 4s + 聚焦/失焦采集节拍
     media.start(); // 音乐卡：假数据进度或真实 SMTC（延后 5s 错开冷启动）
-    // 最小化到任务栏时没人看面板：跳过周期采集，避免后台白跑 PowerShell/netsh
-    // 状态面板只在看得见时才有意义：聚焦 30s 一轮，失焦/最小化降为 3min 一轮；聚焦瞬间立即刷新
-    const POLL_ACTIVE = 30000, POLL_IDLE = 3 * 60 * 1000;
-    let pollTimer = setInterval(pollTick, POLL_IDLE);
-    function pollTick() {
-      if (!win || win.isDestroyed()) return;
-      const visible = !win.isMinimized() && win.isFocused();
-      computeQuick();
-      clearInterval(pollTimer);
-      pollTimer = setInterval(pollTick, visible ? POLL_ACTIVE : POLL_IDLE);
-    }
-    win.on('focus', () => { clearInterval(pollTimer); pollTimer = setInterval(pollTick, POLL_ACTIVE); });
-    win.on('show', () => { if (quickCache) computeQuick(); }); // 启动时的首次 show 不触发；之后从最小化恢复才刷新
     screen.on('display-metrics-changed', resizeAll);
     powerMonitor.on('resume', resizeAll);
     if (!globalShortcut.register('CommandOrControl+Alt+M', () => { if (win) { win.restore(); win.show(); win.focus(); sendToBottom(); } })) {
@@ -574,7 +430,7 @@ if (!gotLock) {
   });
   app.on('window-all-closed', () => { /* 常驻托盘 */ });
   app.on('before-quit', () => {
-    sys.kill();
+    system.kill();
     media.kill();
     if (fullscreenOn()) setTaskbarHidden(false); // 退出必须把任务栏还回去
     configStore.flush();

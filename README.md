@@ -115,7 +115,8 @@ npm run dist
 ## 目录结构
 
 ```
-main.js  preload.js          主进程 / contextBridge 安全桥
+main.js  preload.js          主进程组合根 / contextBridge 安全桥
+main/                        主进程有限模块（config / win32 / media / apps / system）
 renderer/                    index.html、css/、js/、fonts/（含字体许可原文）
 scripts/                     运行时与构建脚本（图标生成、图标提取、系统音量）
 tools/                       一次性素材加工脚本（需自备设计资产，不参与运行与打包）
