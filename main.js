@@ -12,6 +12,7 @@ const {
   isStr, clampInt, stripCtrl, validPathList, sanitizePages,
   fullscreenOn: isFullscreen, currentSettings: buildSettings,
 } = require('./main/config');
+const { createWin32 } = require('./main/win32');
 
 // 壁纸经自定义协议流式加载（注册必须在 app ready 之前）
 protocol.registerSchemesAsPrivileged([
@@ -33,16 +34,6 @@ if (process.env.SMOKE_TEST) {
   app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 }
 
-// ---------- Win32 ----------
-const user32 = koffi.load('user32.dll');
-const SetWindowPos = user32.func('bool __stdcall SetWindowPos(void* hwnd, void* after, int x, int y, int cx, int cy, uint32_t flags)');
-// 隐藏任务栏用：FindWindowW 定位任务栏窗口，ShowWindow 切换显隐
-const FindWindowW = user32.func('void* __stdcall FindWindowW(const wchar_t* cls, const wchar_t* name)');
-const ShowWindow = user32.func('bool __stdcall ShowWindow(void* hwnd, int cmd)');
-const SW_HIDE = 0, SW_SHOW = 5;
-const HWND_BOTTOM = 1;
-const SWP_NOACTIVATE = 0x0010, SWP_SHOWWINDOW = 0x0040, SWP_NOMOVE = 0x0001, SWP_NOSIZE = 0x0002;
-
 // ---------- 配置（详见 main/config.js） ----------
 const configStore = createConfig(app);
 const { config, saveConfig } = configStore;
@@ -61,6 +52,9 @@ function getSmoke() {
 // ---------- 窗口 ----------
 let win = null;
 let tray = null;
+// Win32 置底/铺屏/任务栏/显示信息（详见 main/win32.js；窗口创建仍在本文件）
+const win32 = createWin32({ screen, getWindow: () => win, isFullscreen: fullscreenOn });
+const { sendToBottom, fillScreen, displayInfo, setTaskbarHidden, resizeAll, applyFullscreen } = win32;
 
 // ---------- IPC 安全边界 ----------
 // 渲染层只能通过 preload 白名单与主进程通信；主进程侧再做一层来源与参数校验：
@@ -99,22 +93,6 @@ function appIcon() {
   const ico = path.join(__dirname, 'assets', 'tray.ico');
   const png = path.join(__dirname, 'assets', 'tray.png');
   return nativeImage.createFromPath(fs.existsSync(ico) ? ico : png);
-}
-
-function hwndOf(w) { return w.getNativeWindowHandle().readBigUInt64LE(0); }
-function sendToBottom() {
-  if (!win || win.isDestroyed()) return;
-  SetWindowPos(hwndOf(win), HWND_BOTTOM, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
-}
-
-// 铺满整屏：窗口创建时会被系统按工作区钳制（1536×864 → 1542×819），
-// setBounds 走 DIP 且能突破这个钳制，SetWindowPos 对被钳住的窗口无效——
-// 实测 setBounds(1536×864) 后 contentSize 正好 1536×864（= 1920×1080 物理像素）
-function fillScreen() {
-  if (!win || win.isDestroyed()) return;
-  const d = screen.getPrimaryDisplay();
-  win.setBounds({ x: 0, y: 0, width: d.size.width, height: d.size.height });
-  sendToBottom();
 }
 
 function createWindow() {
@@ -165,37 +143,6 @@ function createWindow() {
   win.on('closed', () => { win = null; });
 }
 
-function resizeAll() {
-  if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
-  fillScreen(); // 铺满整屏（含沉底）
-  win.webContents.send('display-changed', displayInfo());
-}
-
-function displayInfo() {
-  const d = screen.getPrimaryDisplay();
-  // --tb 只用于 Dock 的贴底偏移（全屏时任务栏藏起来 → 0，布局本体不依赖它）
-  const taskbar = fullscreenOn() ? 0 : Math.max(0, d.size.height - d.workAreaSize.height);
-  return { taskbar, width: d.size.width, height: d.size.height };
-}
-
-// ---------- 隐藏 Windows 任务栏 ----------
-// Shell_TrayWnd = 主任务栏；Shell_SrayWnd = 副屏任务栏
-function setTaskbarHidden(hidden) {
-  for (const cls of ['Shell_TrayWnd', 'Shell_SrayWnd']) {
-    const h = FindWindowW(cls, null);
-    if (!h) continue;
-    try { ShowWindow(h, hidden ? SW_HIDE : SW_SHOW); }
-    catch (e) { console.error('[taskbar] show/hide failed', e); }
-  }
-}
-function applyFullscreen() {
-  setTaskbarHidden(fullscreenOn());
-  // 工作区变化是异步的，等它生效后再铺屏并通知渲染层重排
-  setTimeout(() => {
-    fillScreen();
-    if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('display-changed', displayInfo());
-  }, 300);
-}
 safeHandle('get-display-info', displayInfo);
 
 // ---------- 托盘 ----------
@@ -346,6 +293,7 @@ let iconReadyResolve = null;
 const iconReady = new Promise((r) => { iconReadyResolve = r; }); // extractIcons 收尾时 resolve（含失败路径）
 let iconCache = null; // { dir, idOf, allowed } — extractIcons 登记，matetv-icon 协议按需供图
 
+const user32 = koffi.load('user32.dll');
 const gdi32 = koffi.load('gdi32.dll');
 const PrivateExtractIconsW = user32.func('int __stdcall PrivateExtractIconsW(const wchar_t *szFileName, int nIconIndex, int cxIcon, int cyIcon, void *phicon, void *piconid, uint32_t nIcons, uint32_t flags)');
 const DestroyIcon = user32.func('bool __stdcall DestroyIcon(void *hIcon)');
