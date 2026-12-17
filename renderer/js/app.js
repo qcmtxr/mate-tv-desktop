@@ -812,14 +812,13 @@ function sendMediaCommand(cmd) {
     }, 1300);
   }
 }
-// 音乐卡唯一渲染入口（宽卡 v4）：只做节点内容与状态类增量更新；进度另有 updateMusicProgress() 轻量路径
+// 音乐卡唯一渲染入口（方卡 v4 单卡）：只做节点内容与状态类增量更新；进度另有 updateMusicProgress() 轻量路径
 function renderMusicCard() {
   const musicApp = currentMusicApp();
   const active = mediaActive();
   const playing = active && media.status === 'playing';
   const paused = active && media.status === 'paused';
   const card = $('#home-music');
-  const backdrop = $('#music-backdrop');
   const coverImg = $('#music-cover');
   const neutral = $('#music-neutral');
   const record = $('#music-record');
@@ -846,19 +845,13 @@ function renderMusicCard() {
   card.classList.toggle('is-paused', paused);
   card.classList.toggle('has-cover', hasCover);
 
-  // 播放态：有封面 → 满卡模糊封面 + 前景清晰封面；无封面 → 中性渐变封面（绝不借用无关应用图标）
-  if (hasCover) {
-    if (coverImg.dataset.src !== media.thumb) {
-      coverImg.dataset.src = media.thumb;
-      coverImg.src = media.thumb;
-    }
-    if (backdrop.dataset.src !== media.thumb) {
-      backdrop.dataset.src = media.thumb;
-      backdrop.style.backgroundImage = `url("${media.thumb}")`;
-    }
+  // 播放态：有封面 → 居中清晰正方形封面；无封面 → 中性渐变封面（绝不借用无关应用图标）
+  // 单卡清透玻璃：不做整卡模糊背景 / 深色 scrim / 底部渐变
+  if (hasCover && coverImg.dataset.src !== media.thumb) {
+    coverImg.dataset.src = media.thumb;
+    coverImg.src = media.thumb;
   }
   coverImg.hidden = !hasCover;
-  backdrop.hidden = !hasCover;
   neutral.hidden = !active || hasCover;
   record.hidden = active;
   // launcher：已绑定/自动匹配到应用图标 → 唱片中心应用图标；无图标或未绑定 → 中性音符唱片
@@ -893,9 +886,7 @@ function renderMusicCard() {
   const sub = active
     ? ([media.artist, media.album].filter(Boolean).join(' · ') || '正在播放')
     : (musicApp ? '点击打开音乐应用' : '浏览本地音乐');
-  $('#music-head').textContent = active
-    ? (lyrOn ? ([media.title || '正在播放', media.artist].filter(Boolean).join(' · ')) : '正在播放')
-    : '音乐';
+  $('#music-head').textContent = active ? '正在播放' : '音乐';
   const tag = $('#music-tag');
   let statusText = '';
   if (active) statusText = media.status === 'playing' ? '播放中' : media.status === 'paused' ? '已暂停' : '切换中';

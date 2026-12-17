@@ -280,7 +280,7 @@ function startSmoke(c) {
       const cover = q('#music-cover'), ico = q('#music-app-icon');
       return JSON.stringify({
         head: q('#music-head').textContent, tag: q('#music-tag').textContent, name: q('#music-name').textContent, sub: q('#music-sub').textContent,
-        cover: !!cover && !cover.hidden, neutral: !q('#music-neutral').hidden, backdrop: !q('#music-backdrop').hidden,
+        cover: !!cover && !cover.hidden, neutral: !q('#music-neutral').hidden,
         ico: ico && !ico.hidden ? Math.round(ico.getBoundingClientRect().width) : 0,
         playMode: q('#music-play').dataset.mode, playTitle: q('#music-play').title,
         prevHidden: q('#music-prev').hidden, nextHidden: q('#music-next').hidden,
@@ -385,6 +385,7 @@ function startSmoke(c) {
           head: q('#music-head').textContent,
           tag: q('#music-tag').textContent,
           name: q('#music-name').textContent,
+          sub: q('#music-sub').textContent,
           toggleShown: !toggle.hidden && getComputedStyle(toggle).display !== 'none',
           togglePressed: toggle.getAttribute('aria-pressed'),
           toggleTitle: toggle.title,
@@ -423,7 +424,7 @@ function startSmoke(c) {
         console.log('[smoke] lyrics-ready', JSON.stringify(ready));
         checks.ready = !!ready && ready.shown === true && ready.pressed === 'false' && ready.head === '正在播放';
         const stReady = await state('ready-cover');
-        checks.coverMode = stReady.cardW === 502 && stReady.cardH === 238 && stReady.toggleShown === true && stReady.lyricsShown === false && stReady.togglePressed === 'false' && stReady.coverShown === true;
+        checks.coverMode = stReady.cardW === 238 && stReady.cardH === 238 && stReady.toggleShown === true && stReady.lyricsShown === false && stReady.togglePressed === 'false' && stReady.coverShown === true;
         checks.estimatedProgress = stReady.progressShown === true && stReady.time.includes('/ 3:33') && parseFloat(stReady.barWidth) > 0;
         await capCard('preview-music-media-playing.png');
         // 封面 → 歌词
@@ -433,12 +434,16 @@ function startSmoke(c) {
         await capCard(plainMode ? 'preview-music-lyrics-plain.png' : 'preview-music-lyrics.png');
         if (plainMode) {
           checks.plainLyrics = stLyrics.lyricsShown === true && stLyrics.isLyrics === true && stLyrics.togglePressed === 'true'
-            && stLyrics.mode === 'plain' && stLyrics.visibleCount === 5 && stLyrics.curFont === '15px' && stLyrics.curWeight === '600'
-            && stLyrics.head.includes('·') && stLyrics.progressShown === true;
+            && stLyrics.mode === 'plain' && stLyrics.visibleCount === 5 && stLyrics.curFont === '14px' && stLyrics.curWeight === '600'
+            && stLyrics.head === '正在播放' && stLyrics.progressShown === true
+            && stLyrics.artDisplay === 'none' && stLyrics.metaDisplay !== 'none' && stLyrics.name === '测试歌曲·起风了';
+          checks.lyricsMeta = stLyrics.sub.includes('测试歌手');
         } else {
           checks.syncedLyrics = stLyrics.lyricsShown === true && stLyrics.isLyrics === true && stLyrics.togglePressed === 'true'
-            && stLyrics.mode === 'synced' && stLyrics.visibleCount === 3 && stLyrics.curFont === '18px' && stLyrics.curWeight === '700'
-            && stLyrics.head.includes('·') && stLyrics.toggleTitle === '显示封面' && stLyrics.progressShown === true;
+            && stLyrics.mode === 'synced' && stLyrics.visibleCount === 3 && stLyrics.curFont === '16px' && stLyrics.curWeight === '700'
+            && stLyrics.head === '正在播放' && stLyrics.toggleTitle === '显示封面' && stLyrics.progressShown === true
+            && stLyrics.artDisplay === 'none' && stLyrics.metaDisplay !== 'none' && stLyrics.name === '测试歌曲·起风了';
+          checks.lyricsMeta = stLyrics.sub.includes('测试歌手');
           // 同步高亮：进度 tick 越过下一句 LRC 时间戳后，当前行应变为下一句
           const before = { cur: stLyrics.curText, time: stLyrics.time };
           let advanced = null;
@@ -509,7 +514,7 @@ function startSmoke(c) {
     const state = async (tag) => console.log(`[smoke] ${tag}`, await js(`(() => {
       const q = (s) => document.querySelector(s);
       const card = q('#home-music');
-      const cover = q('#music-cover'), neutral = q('#music-neutral'), backdrop = q('#music-backdrop'), ico = q('#music-app-icon');
+      const cover = q('#music-cover'), neutral = q('#music-neutral'), ico = q('#music-app-icon');
       const name = q('#music-name'), sub = q('#music-sub');
       const nameCs = getComputedStyle(name), subCs = getComputedStyle(sub);
       const bar = q('#music-bar'), fill = q('#music-progress-fill'), timeEl = q('#music-time'), tagEl = q('#music-tag');
@@ -525,8 +530,7 @@ function startSmoke(c) {
         nameFont: nameCs.fontSize, nameWeight: nameCs.fontWeight, subFont: subCs.fontSize, subColor: subCs.color,
         coverShown: !cover.hidden, coverWidth: cover.hidden ? 0 : Math.round(cover.getBoundingClientRect().width),
         coverSrc: cover.hidden ? '' : (cover.getAttribute('src') || '').slice(0, 22),
-        backdropShown: !backdrop.hidden, backdropSrc: backdrop.hidden ? '' : (backdrop.style.backgroundImage || '').slice(0, 34),
-        backdropFilter: getComputedStyle(backdrop).filter,
+        noMask: getComputedStyle(card, '::after').content === 'none' && !q('#music-backdrop') && !q('.mc-shade'),
         artOpacity: getComputedStyle(q('#music-art')).opacity, metaOpacity: getComputedStyle(q('.mc-meta')).opacity,
         neutralShown: !neutral.hidden, neutralWidth: neutral.hidden ? 0 : Math.round(neutral.getBoundingClientRect().width),
         recordShown: !q('#music-record').hidden, ico: icoBox ? Math.round(icoBox.width) : 0,
@@ -632,6 +636,7 @@ function startSmoke(c) {
         order: [...document.querySelector('#home-row').children].map(e => e.id).join(','),
         toggleShown: !document.querySelector('#music-lyrics-toggle').hidden,
         videoAfter: getComputedStyle(document.querySelector('#home-wide'), '::after').content,
+        musicAfter: getComputedStyle(document.querySelector('#home-music'), '::after').content,
       });
     })()`));
     setTimeout(async () => { await state('initial'); await capCard('preview-music-card.png'); }, 9000);
