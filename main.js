@@ -67,6 +67,80 @@ function getSmoke() {
 let win = null;
 let tray = null;
 
+// ---------- IPC 安全边界 ----------
+// 渲染层只能通过 preload 白名单与主进程通信；主进程侧再做一层来源与参数校验：
+// 1) 只接受本窗口渲染进程、且 frame 指向本地 renderer/index.html（允许 smoke query）的调用；
+// 2) 所有入参按类型/白名单校验，非法值一律忽略，不落盘、不广播、不执行。
+const RENDERER_INDEX = path.join(__dirname, 'renderer', 'index.html');
+const ALLOWED_URI_SCHEMES = ['ms-settings:'];        // 渲染层实际只用到 Windows 设置
+const NOTIF_TYPES = new Set(['launch', 'page', 'card', 'info', 'wall']);
+const SETTING_BOOL = new Set(['fullscreen', 'glass', 'glow', 'aiAgent', 'autostart']);
+const SETTING_INT = new Set(['lastPage', 'defaultScene']);
+const SETTING_LIST = new Set(['removedCards', 'dockApps', 'folderApps', 'videoApps', 'musicApps']);
+const MAX_PATH_LEN = 1024, MAX_NAME_LEN = 256, MAX_TEXT_LEN = 512, MAX_PAGES = 24, MAX_PAGE_APPS = 64;
+
+// 本地 index.html 的 URL（file://，允许 ?smoke=1）；其余路径/协议一律不认
+function isLocalIndexUrl(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'file:') return false;
+    for (const [k, v] of u.searchParams) if (k !== 'smoke' || v !== '1') return false;
+    const p = decodeURIComponent(u.pathname).replace(/^\/([a-zA-Z]:)/, '$1');
+    return path.normalize(p) === path.normalize(RENDERER_INDEX);
+  } catch { return false; }
+}
+function trustedSender(event) {
+  if (!win || win.isDestroyed()) return false;
+  if (event.sender !== win.webContents) return false;
+  try { return !!event.senderFrame && isLocalIndexUrl(event.senderFrame.url); } catch { return false; }
+}
+// 统一包装：非受信来源直接拒绝，业务逻辑根本不会被触达
+function safeHandle(channel, handler) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    if (!trustedSender(event)) { console.warn('[ipc] rejected ' + channel); return undefined; }
+    return handler(event, ...args);
+  });
+}
+
+// ---------- 入参校验 ----------
+const isStr = (v) => typeof v === 'string';
+const clampInt = (v, lo, hi) => (typeof v === 'number' && Number.isFinite(v)) ? Math.max(lo, Math.min(hi, Math.round(v))) : null;
+const stripCtrl = (s) => s.replace(/[\u0000-\u001f\u007f]/g, '').trim();
+// 字符串数组或 null；非法返回 undefined（调用方忽略该设置）
+function validPathList(v) {
+  if (v === null) return null;
+  if (!Array.isArray(v) || v.length > 64) return undefined;
+  const out = [];
+  for (const p of v) {
+    if (!isStr(p) || !p || p.length > MAX_PATH_LEN) return undefined;
+    out.push(p);
+  }
+  return out;
+}
+// 拓展页：只保留已知字段，限制页数与字符串长度；非法返回 null（调用方忽略）
+function sanitizePages(pages) {
+  if (!Array.isArray(pages) || pages.length > MAX_PAGES) return null;
+  const out = [];
+  for (const p of pages) {
+    if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
+    const o = {};
+    if (isStr(p.id)) o.id = p.id.slice(0, 64);
+    if (isStr(p.name)) o.name = stripCtrl(p.name).slice(0, MAX_NAME_LEN);
+    if (p.apps !== undefined) {
+      if (!Array.isArray(p.apps) || p.apps.length > MAX_PAGE_APPS) return null;
+      const apps = [];
+      for (const a of p.apps) {
+        if (!isStr(a) || !a || a.length > MAX_PATH_LEN) return null;
+        apps.push(a);
+      }
+      o.apps = apps;
+    }
+    out.push(o);
+  }
+  return out;
+}
+
+
 // 多尺寸 ICO：高 DPI 下系统可选 16/24/32/48/256 原生帧，不再把 32px 位图放大
 function appIcon() {
   const ico = path.join(__dirname, 'assets', 'tray.ico');
@@ -103,8 +177,13 @@ function createWindow() {
     skipTaskbar: true, resizable: false, movable: false,
     minimizable: true, maximizable: false, fullscreenable: false,
     show: false,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
+    // sandbox: true：渲染进程不挂 Node，只能经 preload 的 contextBridge 白名单与主进程通信
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
+  // 桌面是单窗口应用：禁止开新窗、禁止页面跳转到外部地址、默认拒绝一切权限请求
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e, url) => { if (!isLocalIndexUrl(url)) e.preventDefault(); });
+  win.webContents.session.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'), {
     query: process.env.SMOKE_TEST ? { smoke: '1' } : {},
   });
@@ -172,7 +251,7 @@ function applyFullscreen() {
     if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('display-changed', displayInfo());
   }, 300);
 }
-ipcMain.handle('get-display-info', displayInfo);
+safeHandle('get-display-info', displayInfo);
 
 // ---------- 托盘 ----------
 function currentSettings() {
@@ -193,10 +272,34 @@ function currentSettings() {
     musicApps: config.musicApps || null,
   };
 }
+function recordRecent(appPath, name) {
+  if (!isStr(name) || !name) return;
+  const recent = (config.recent || []).filter(r => r.path !== appPath);
+  recent.unshift({ path: appPath, name: stripCtrl(name).slice(0, MAX_NAME_LEN) });
+  config.recent = recent.slice(0, 4);
+  saveConfig(config);
+}
+
 function setSetting(key, val) {
-  if (key === 'autostart') app.setLoginItemSettings({ openAtLogin: !!val });
-  else if (key === 'fullscreen') { config.fullscreen = !!val; delete config.hideTaskbar; saveConfig(config); applyFullscreen(); }
-  else if (['glass', 'glow', 'defaultScene', 'aiAgent', 'removedCards', 'lastPage', 'dockApps', 'folderApps', 'videoApps', 'musicApps'].includes(key)) { config[key] = val; saveConfig(config); }
+  // 参数校验：按 key 分组白名单，非法值直接忽略（不落盘、不广播、不改托盘）
+  if (SETTING_BOOL.has(key)) {
+    if (typeof val !== 'boolean') return currentSettings();
+    if (key === 'autostart') { app.setLoginItemSettings({ openAtLogin: val }); return currentSettings(); }
+    if (key === 'fullscreen') { config.fullscreen = val; delete config.hideTaskbar; saveConfig(config); applyFullscreen(); }
+    else { config[key] = val; saveConfig(config); }
+  } else if (SETTING_INT.has(key)) {
+    const n = clampInt(val, 0, 1024);
+    if (n === null) return currentSettings();
+    config[key] = n;
+    saveConfig(config);
+  } else if (SETTING_LIST.has(key)) {
+    const list = validPathList(val);
+    if (list === undefined) return currentSettings();
+    config[key] = list;
+    saveConfig(config);
+  } else {
+    return currentSettings(); // 未知 key：忽略
+  }
   // 切页是高频操作：只落盘，不广播 settings-changed、也不重建托盘菜单
   if (key === 'lastPage') return currentSettings();
   const s = currentSettings();
@@ -204,25 +307,28 @@ function setSetting(key, val) {
   refreshTrayMenu();
   return s;
 }
-ipcMain.handle('get-settings', currentSettings);
-ipcMain.handle('set-setting', (_e, key, val) => setSetting(key, val));
-ipcMain.handle('clear-wallpaper', () => {
+safeHandle('get-settings', currentSettings);
+safeHandle('set-setting', (_e, key, val) => setSetting(key, val));
+safeHandle('clear-wallpaper', () => {
   delete config.wallpaper;
   saveConfig(config);
   win && win.webContents.send('wallpaper-changed', null);
 });
-ipcMain.handle('show-original-desktop', () => { if (win) win.minimize(); });
+safeHandle('show-original-desktop', () => { if (win) win.minimize(); });
 
 // ---------- 拓展页持久化 / 剪贴板 ----------
-ipcMain.handle('set-pages', (_e, pages) => {
-  config.pages = Array.isArray(pages) ? pages : [];
+safeHandle('set-pages', (_e, pages) => {
+  const list = sanitizePages(pages);
+  if (list === null) return; // 非法结构：整体忽略，不覆盖已有拓展页
+  config.pages = list;
   saveConfig(config);
 });
-ipcMain.handle('copy-text', (_e, t) => {
-  require('electron').clipboard.writeText(String(t || ''));
+safeHandle('copy-text', (_e, t) => {
+  if (!isStr(t)) return;
+  require('electron').clipboard.writeText(t.slice(0, 10000));
 });
 // 输入框右键编辑菜单（剪切 / 复制 / 粘贴 / 全选）：走 webContents 原生编辑命令，焦点元素由渲染层先还原
-ipcMain.handle('edit-action', (e, action) => {
+safeHandle('edit-action', (e, action) => {
   const wc = e.sender;
   if (['cut', 'copy', 'paste', 'selectAll'].includes(action)) wc[action]();
 });
@@ -261,8 +367,8 @@ async function pickWallpaper() {
 }
 
 // ---------- IPC ----------
-ipcMain.handle('get-config', () => config);
-ipcMain.handle('pick-wallpaper', pickWallpaper);
+safeHandle('get-config', () => config);
+safeHandle('pick-wallpaper', pickWallpaper);
 
 // 扫描开始菜单快捷方式
 // 启动时主进程（图标提取）与渲染进程（应用列表）各要一次：结果缓存 5 分钟，避免重复遍历
@@ -297,9 +403,9 @@ function scanApps() {
   appScan = { at: Date.now(), list };
   return list;
 }
-ipcMain.handle('get-apps', () => scanApps());
+safeHandle('get-apps', () => scanApps());
 // 图标提取可能几秒才完成：get-icons 等到提取结束再返回，渲染层因此不必依赖一次性的 icons-ready 广播
-ipcMain.handle('get-icons', async () => { await iconReady; return iconMap; });
+safeHandle('get-icons', async () => { await iconReady; return iconMap; });
 
 // ---------- 应用图标：koffi 直调 Win32，全程零子进程 ----------
 // PrivateExtractIconsW 直接取 256px jumbo 帧（拿不到退 48/32px），.lnk 目标用内置解析器解出；
@@ -644,21 +750,36 @@ async function extractIcons(apps) {
   finishIcons(icons, 'extracted');
 }
 
-ipcMain.handle('launch-app', async (_e, appPath, name) => {
-  if (name) {
-    const recent = (config.recent || []).filter(r => r.path !== appPath);
-    recent.unshift({ path: appPath, name });
-    config.recent = recent.slice(0, 4);
-    saveConfig(config);
+safeHandle('launch-app', async (_e, appPath, name) => {
+  if (!isStr(appPath) || !appPath) return false;
+  // Windows 盘符路径（C:\...）是路径不是协议：先排除盘符，再按 URI 协议判
+  const isDrivePath = /^[a-zA-Z]:[\\/]/.test(appPath);
+  if (!isDrivePath) {
+    const scheme = appPath.match(/^([a-z][a-z0-9+.-]+:)/i);
+    if (scheme) {
+      // 非文件 URI：只放行渲染层实际用到的 ms-settings:，其余协议一律拒绝
+      if (!ALLOWED_URI_SCHEMES.includes(appPath.slice(0, scheme[1].length).toLowerCase())) {
+        console.warn('[ipc] blocked uri scheme: ' + scheme[1]);
+        return false;
+      }
+      recordRecent(appPath, name);
+      return shell.openExternal(appPath);
+    }
   }
-  if (/^[a-z][a-z0-9+.-]+:/i.test(appPath)) return shell.openExternal(appPath);
+  // 文件路径：必须命中开始菜单扫描结果，不再把任意路径交给 shell.openPath
+  const hit = scanApps().some(a => a.path.toLowerCase() === appPath.toLowerCase());
+  if (!hit) {
+    console.warn('[ipc] blocked path not in app scan: ' + appPath.slice(0, 120));
+    return false;
+  }
+  recordRecent(appPath, name);
   return shell.openPath(appPath);
 });
 
-ipcMain.handle('open-pictures', () => { require('child_process').exec('explorer.exe shell:My Pictures'); });
-ipcMain.handle('open-videos', () => { require('child_process').exec('explorer.exe shell:My Video'); });
-ipcMain.handle('open-music', () => { require('child_process').exec('explorer.exe shell:My Music'); });
-ipcMain.handle('get-device-info', () => ({ hostname: require('os').hostname(), username: require('os').userInfo().username }));
+safeHandle('open-pictures', () => { require('child_process').exec('explorer.exe shell:My Pictures'); });
+safeHandle('open-videos', () => { require('child_process').exec('explorer.exe shell:My Video'); });
+safeHandle('open-music', () => { require('child_process').exec('explorer.exe shell:My Music'); });
+safeHandle('get-device-info', () => ({ hostname: require('os').hostname(), username: require('os').userInfo().username }));
 
 // 实时网络状态：走常驻 sysinfo 通道的 net 命令（Get-NetConnectionProfile 免权限），
 // 不再每 30 秒 spawn 一次 PowerShell；30s 内复用结果 + 合并并发请求
@@ -684,7 +805,7 @@ function networkInfo() {
   })();
   return netPending;
 }
-ipcMain.handle('get-network-info', networkInfo);
+safeHandle('get-network-info', networkInfo);
 
 // ---------- 控制中心：快捷状态 / 音量 / 亮度 ----------
 // 一个常驻 PowerShell 通道（scripts/sysinfo.ps1）替代历次 spawn：
@@ -838,8 +959,8 @@ const smtc = (() => {
     },
   };
 })();
-ipcMain.handle('get-media-state', () => MEDIA_MOCK || smtc.state());
-ipcMain.handle('media-command', (_e, cmd) => {
+safeHandle('get-media-state', () => MEDIA_MOCK || smtc.state());
+safeHandle('media-command', (_e, cmd) => {
   if (!MEDIA_MOCK) return smtc.command(cmd);
   if (cmd === 'toggle' && process.env.SMOKE_MEDIA_IGNORE_ONCE && !mediaMockIgnoreOnce) {
     mediaMockIgnoreOnce = true; // 模拟忽略命令、不刷新状态的播放器：验证乐观更新会被回执校验纠正
@@ -882,38 +1003,44 @@ function computeQuick() {
   })().catch((e) => { quickPending = null; console.error('[quick]', e); return quickCache; });
   return quickPending;
 }
-ipcMain.handle('get-quick-state', () => {
+safeHandle('get-quick-state', () => {
   // 首次启动尚未采集时返回占位值，不在这里触发采集（首次采集已延后，见 whenReady）；
   // 有过缓存且已过期时才顺带刷新（面板打开时拿到的就是新值）
   if (!quickCache) return { net: { connected: false, unknown: true }, bt: false, volume: null, brightness: null };
   return (Date.now() - quickCacheTs < 15000) ? quickCache : computeQuick();
 });
-ipcMain.handle('set-volume', (_e, v) => {
-  const val = Math.max(0, Math.min(100, v | 0));
+safeHandle('set-volume', (_e, v) => {
+  const val = clampInt(v, 0, 100);
+  if (val === null) return false; // 非数值：拒绝，避免 NaN|0 落到 0 把音量打成静音
   if (quickCache) quickCache.volume = val; // 立即回写，避免面板轮询拿旧值把滑杆弹回去
   return sys.request('vol! ' + val, 4000);
 });
-ipcMain.handle('set-brightness', (_e, v) => {
-  const val = Math.max(0, Math.min(100, v | 0));
+safeHandle('set-brightness', (_e, v) => {
+  const val = clampInt(v, 0, 100);
+  if (val === null) return false;
   if (quickCache) quickCache.brightness = val;
   return sys.request('bri! ' + val, 4000);
 });
 
 // ---------- 通知中心：事件流持久化 ----------
-ipcMain.handle('push-notification', (_e, n) => {
+safeHandle('push-notification', (_e, n) => {
+  if (!n || typeof n !== 'object') return;
+  const type = isStr(n.type) && NOTIF_TYPES.has(n.type) ? n.type : 'info';
+  const text = stripCtrl(isStr(n.text) ? n.text : '').slice(0, MAX_TEXT_LEN);
+  if (!text) return;
   const list = config.notifications || [];
-  list.unshift({ id: Date.now() + Math.random(), ts: Date.now(), type: n.type || 'info', text: String(n.text || '') });
+  list.unshift({ id: Date.now() + Math.random(), ts: Date.now(), type, text });
   config.notifications = list.slice(0, 50);
   saveConfig(config);
   win && win.webContents.send('notifications-changed');
 });
-ipcMain.handle('get-notifications', () => ({ list: config.notifications || [], readTs: config.notifRead || 0 }));
-ipcMain.handle('clear-notifications', () => {
+safeHandle('get-notifications', () => ({ list: config.notifications || [], readTs: config.notifRead || 0 }));
+safeHandle('clear-notifications', () => {
   config.notifications = [];
   saveConfig(config);
   win && win.webContents.send('notifications-changed');
 });
-ipcMain.handle('mark-notifications-read', () => {
+safeHandle('mark-notifications-read', () => {
   config.notifRead = Date.now();
   saveConfig(config);
   win && win.webContents.send('notifications-changed');
@@ -931,19 +1058,23 @@ if ((!config.usage || !Object.keys(config.usage).length) && config.recent?.lengt
   for (const r of config.recent) if (!isScheme(r.path) && !config.usage[r.path]) config.usage[r.path] = { name: r.name, count: 1, ts: 0 };
   saveConfig(config);
 }
-ipcMain.handle('record-usage', (_e, u) => {
-  if (isScheme(u.path)) return;
+safeHandle('record-usage', (_e, u) => {
+  if (!u || typeof u !== 'object') return;
+  const p = u.path, n = u.name;
+  if (!isStr(p) || !p || p.length > MAX_PATH_LEN) return;
+  if (isScheme(p)) return; // 系统 URI 不计入使用历史
+  const name = isStr(n) ? stripCtrl(n).slice(0, MAX_NAME_LEN) : '';
   config.usage = config.usage || {};
-  const prev = config.usage[u.path];
-  config.usage[u.path] = { name: u.name, count: (prev ? prev.count : 0) + 1, ts: Date.now() };
+  const prev = config.usage[p];
+  config.usage[p] = { name: name || (prev ? prev.name : ''), count: (prev ? prev.count : 0) + 1, ts: Date.now() };
   saveConfig(config);
   win && win.webContents.send('usage-changed');
 });
-ipcMain.handle('get-usage', () => Object.entries(config.usage || {})
+safeHandle('get-usage', () => Object.entries(config.usage || {})
   .map(([path, u]) => ({ path, ...u }))
   .sort((a, b) => b.ts - a.ts)
   .slice(0, 12));
-ipcMain.handle('remove-usage', (_e, path) => {
+safeHandle('remove-usage', (_e, path) => {
   if (config.usage && config.usage[path]) {
     delete config.usage[path];
     saveConfig(config);
@@ -964,7 +1095,7 @@ function wallpaperMeta() {
     isVideo: ext === '.mp4' || ext === '.webm',
   };
 }
-ipcMain.handle('get-wallpaper-data', wallpaperMeta);
+safeHandle('get-wallpaper-data', wallpaperMeta);
 
 // ---------- 生命周期 ----------
 const gotLock = app.requestSingleInstanceLock();
@@ -1041,7 +1172,7 @@ if (!gotLock) {
     }
 
     // 冒烟自检场景：仅 SMOKE_TEST 时加载 smoke/ 模块，生产模式完全不加载
-    const sm = getSmoke(); if (sm) sm.startSmoke({ app, win, config, saveConfig, smtc, MEDIA_MOCK, appRoot: __dirname, screen });
+    const sm = getSmoke(); if (sm) sm.startSmoke({ app, win, config, saveConfig, smtc, MEDIA_MOCK, appRoot: __dirname, screen, BrowserWindow, shell });
   });
   app.on('window-all-closed', () => { /* 常驻托盘 */ });
   app.on('before-quit', () => {

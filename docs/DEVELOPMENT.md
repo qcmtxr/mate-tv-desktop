@@ -203,6 +203,7 @@ appstore/close/add/folder 九枚为 `renderer/js/hmos-icons.js`（currentColor �
 - 回归自检：`env -u ELECTRON_RUN_AS_NODE SMOKE_TEST=1 SMOKE_ORGANIZE=1 electron .`（Windows 下用 `node_modules/electron/dist/electron.exe`），产出 `preview-organize.png`、`preview-organize-drag.png`、`preview-blankmenu.png`；日志校验 800ms 长按进整理、拖拽后 Dock 顺序变化、空白菜单出现，退出前自动还原测试前的布局配置
 - 右键菜单回归：`SMOKE_TEST=1 SMOKE_MENU=1`（建议配 `SMOKE_NO_MEDIA=1` 与独立 `SMOKE_USERDATA`）校验菜单父节点为 `#ui`、位置不越界、空白菜单 Esc 关闭后焦点落回 body、Dock 全部应用菜单项、输入框编辑菜单禁用态与复制→粘贴闭环（产出 `preview-menu-*.png`）
 - 搜索面板回归：`SMOKE_TEST=1 SMOKE_SEARCH=1` 校验 4 快捷入口与旧 chrome 清除、单行分组结果与 ↑↓ 循环高亮、空态无 chips、输入法组词 Enter 放行 / 结束后 Enter 直达「桌面设置」打开设置面板、快捷入口点击与 Esc 清空复位（产出 `preview-search-*.png`）
+- 安全自检：`SMOKE_TEST=1 SMOKE_SECURITY=1`（建议配独立 `SMOKE_USERDATA`）校验 IPC 来源与参数边界、窗口导航与 preload 订阅生命周期：非扫描路径与非法协议一律拒绝且不调用 shell（自检期间桩掉 `shell.openPath/openExternal`，放行与拒绝都能观测但不真的启动程序）、扫描内 `.lnk` 与 `ms-settings:` 正常放行、`window.open` 不产生新窗口、非法 settings/pages/通知/使用记录/音量亮度被忽略且不污染 `config.json`、preload API 面完整且退订后不再回调
 
 ## 音乐卡按 Service Widget 2×2 模板复核（2026-12-16）
 

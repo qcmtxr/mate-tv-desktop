@@ -30,7 +30,7 @@ function onIconsReady() {
 // 自检场景入口：ctx = { app, win, config, saveConfig, smtc, MEDIA_MOCK, appRoot, screen }
 function startSmoke(c) {
   ctx = c;
-  const { app, win, config, saveConfig, smtc, MEDIA_MOCK, appRoot, screen } = c;
+  const { app, win, config, saveConfig, smtc, MEDIA_MOCK, appRoot, screen, BrowserWindow, shell } = c;
   const smokeShotPath = (name) => shotPath(c, name);
   if (iconsReadyPending) { iconsReadyPending = false; onIconsReady(); }
   if (process.env.SMOKE_TEST && process.env.SMOKE_WALL) {
@@ -415,6 +415,123 @@ function startSmoke(c) {
     }, 11400);
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_ICONS) {
     // 只跑图标全量提取 + 截图（由 extractIcons 回调收尾）
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_SECURITY) {
+    // 安全自检：IPC 来源与参数校验 / 窗口导航 / preload 订阅生命周期
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const cfgPath = path.join(app.getPath('userData'), 'config.json');
+    const readCfg = () => { try { return JSON.parse(fs.readFileSync(cfgPath, 'utf8')); } catch { return {}; } };
+    // 桩掉 shell：既能验证“被放行时确实调用了 shell”，又不会真的启动任何程序
+    const shellCalls = [];
+    const realOpenPath = shell.openPath, realOpenExternal = shell.openExternal;
+    shell.openPath = (p) => { shellCalls.push({ fn: 'openPath', arg: p }); return Promise.resolve(''); };
+    shell.openExternal = (u) => { shellCalls.push({ fn: 'openExternal', arg: u }); return Promise.resolve(''); };
+    const warns = [];
+    const realWarn = console.warn;
+    console.warn = (...a) => { warns.push(a.map(String).join(' ')); realWarn.apply(console, a); };
+    setTimeout(async () => {
+      try {
+        const before = readCfg();
+        // ① launch-app：非法一律拒绝且不碰 shell；合法（扫描内路径 / ms-settings:）必须放行
+        const apps = await js('window.desktop.getApps()');
+        const sample = (apps || []).find(a => /\.lnk$/i.test(a.path || '')) || null;
+        const samplePath = sample ? sample.path : '';
+        const launchJs = `(async () => {
+          const d = window.desktop;
+          const out = {};
+          out.drivePath = await d.launchApp('C:\\\\Users\\\\Public\\\\smoke-marker.cmd', 'marker');
+          out.https = await d.launchApp('https://example.com/', 'evil');
+          out.fileUri = await d.launchApp('file:///C:/Windows/System32/calc.exe', 'calc');
+          out.custom = await d.launchApp('evilcmd://run', 'x');
+          out.notString = await d.launchApp(123, 'x');
+          out.scanned = await d.launchApp(${JSON.stringify(samplePath)}, 'scanned-app');
+          out.msSettings = await d.launchApp('ms-settings:bluetooth', '蓝牙');
+          return JSON.stringify(out);
+        })()`;
+        const launchRes = JSON.parse(await js(launchJs));
+        await wait(300);
+        const blocked = warns.filter(w => w.includes('[ipc] blocked'));
+        const calls = shellCalls.slice();
+        console.log('[smoke-sec] launch', JSON.stringify({
+          res: launchRes,
+          shellCalls: calls.map(c => c.fn + ':' + String(c.arg).slice(0, 48)),
+          blocked: blocked.map(w => w.slice(0, 72)),
+        }));
+        console.log('[smoke-sec] launch-checks', JSON.stringify({
+          illegalRejected: launchRes.drivePath === false && launchRes.https === false && launchRes.fileUri === false && launchRes.custom === false && launchRes.notString === false,
+          illegalNoShell: !calls.some(c => /smoke-marker|example\.com|calc\.exe|evilcmd/.test(String(c.arg))),
+          drivePathTreatedAsPath: blocked.some(w => w.includes('blocked path not in app scan')),
+          schemeRejected: blocked.some(w => w.includes('blocked uri scheme: https:')),
+          scannedPathAllowed: !!sample && launchRes.scanned !== false && calls.some(c => c.fn === 'openPath' && c.arg === samplePath),
+          msSettingsAllowed: launchRes.msSettings !== false && calls.some(c => c.fn === 'openExternal' && c.arg === 'ms-settings:bluetooth'),
+        }));
+        // ② window.open 不得产生新窗口
+        const openRes = JSON.parse(await js(`(() => {
+          let opened = false;
+          try { opened = !!window.open('about:blank', '_blank'); } catch (e) { opened = 'threw:' + e.message; }
+          return JSON.stringify({ opened });
+        })()`));
+        const winCount = BrowserWindow.getAllWindows().length;
+        console.log('[smoke-sec] window', JSON.stringify(Object.assign({}, openRes, { winCount })));
+        // ③ 非法 settings / pages / 通知 / 使用记录 / 音量亮度：必须被忽略
+        const cfgRes = JSON.parse(await js(`(async () => {
+          const d = window.desktop;
+          const s0 = await d.getSettings();
+          await d.setSetting('fullscreen', 'not-a-bool');
+          await d.setSetting('dockApps', 'not-an-array');
+          await d.setSetting('unknownKey', 'x');
+          await d.setSetting('lastPage', 'abc');
+          await d.setPages('not-an-array');
+          await d.setPages([{ evil: 1, name: 'x'.repeat(999), apps: 'no' }]);
+          await d.pushNotification({ type: 'evil-type', text: 'bad\u0000text' });
+          await d.pushNotification({ type: 'info', text: 'x'.repeat(9999) });
+          await d.recordUsage({ path: 'ms-settings:bluetooth', name: 'x' });
+          await d.recordUsage({ path: 123, name: 'x' });
+          await d.setVolume('abc');
+          await d.setBrightness(9999);
+          const s1 = await d.getSettings();
+          return JSON.stringify({ before: s0, after: s1 });
+        })()`));
+        await wait(400);
+        const after = readCfg();
+        const notif = after.notifications || [];
+        const usageKeys = Object.keys(after.usage || {});
+        console.log('[smoke-sec] config', JSON.stringify({
+          pagesUnchanged: JSON.stringify(before.pages) === JSON.stringify(after.pages),
+          fullscreenUnchanged: before.fullscreen === after.fullscreen,
+          dockUnchanged: JSON.stringify(before.dockApps) === JSON.stringify(after.dockApps),
+          lastPageUnchanged: before.lastPage === after.lastPage,
+          badType: notif.some(n => n.type === 'evil-type'),
+          ctrlText: notif.some(n => /[\u0000-\u001f]/.test(n.text || '')),
+          tooLong: notif.some(n => (n.text || '').length > 512),
+          schemeUsage: usageKeys.some(k => /^[a-z][a-z0-9+.-]+:/i.test(k)),
+          settingsSame: JSON.stringify(cfgRes.before) === JSON.stringify(cfgRes.after),
+        }));
+        // ④ preload API 面完整 + 退订后不再回调
+        const apiRes = JSON.parse(await js(`(async () => {
+          const d = window.desktop;
+          const expect = ${JSON.stringify(["getConfig","getApps","getIcons","launchApp","openPictures","openVideos","openMusic","getDeviceInfo","getNetworkInfo","getQuickState","onQuickState","setVolume","setBrightness","pushNotification","getNotifications","clearNotifications","markNotificationsRead","onNotificationsChanged","recordUsage","getUsage","removeUsage","onUsageChanged","onOpenSettings","getDisplayInfo","onDisplayChanged","onGlassChanged","getSettings","setSetting","clearWallpaper","onSettingsChanged","showOriginalDesktop","setPages","copyText","editAction","pickWallpaper","getWallpaperData","onWallpaperChanged","onIconsReady","getMediaState","onMediaState","mediaCommand"])};
+          const missing = expect.filter(k => typeof d[k] !== 'function');
+          const onKeys = expect.filter(k => k.startsWith('on'));
+          const noUnsub = onKeys.filter(k => { try { return typeof d[k](() => {}) !== 'function'; } catch (e) { return true; } });
+          let hits = 0;
+          const off = d.onSettingsChanged(() => { hits++; });
+          await d.setSetting('glow', false);
+          await new Promise(r => setTimeout(r, 400));
+          const fired = hits;
+          off();
+          await d.setSetting('glow', true);
+          await new Promise(r => setTimeout(r, 400));
+          return JSON.stringify({ missing, noUnsub, fired, afterUnsub: hits });
+        })()`));
+        console.log('[smoke-sec] preload', JSON.stringify(apiRes));
+        shell.openPath = realOpenPath;
+        shell.openExternal = realOpenExternal;
+        console.warn = realWarn;
+        console.log('[smoke] security done');
+        app.quit();
+      } catch (e) { console.error('[smoke] security failed', e); app.quit(); }
+    }, 9000);
   } else if (process.env.SMOKE_TEST) {
     const pagesBefore = JSON.stringify(config.pages || []);
     const click = (fx, fy) => {

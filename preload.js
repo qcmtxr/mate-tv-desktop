@@ -1,5 +1,13 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+// 订阅一律返回取消订阅函数：调用方（渲染层）可随时退订，避免重复订阅与残留回调。
+// 不向渲染层暴露裸 ipcRenderer。
+function subscribe(channel, cb) {
+  const handler = (_e, payload) => cb(payload);
+  ipcRenderer.on(channel, handler);
+  return () => ipcRenderer.removeListener(channel, handler);
+}
+
 contextBridge.exposeInMainWorld('desktop', {
   getConfig: () => ipcRenderer.invoke('get-config'),
   getApps: () => ipcRenderer.invoke('get-apps'),
@@ -11,36 +19,36 @@ contextBridge.exposeInMainWorld('desktop', {
   getDeviceInfo: () => ipcRenderer.invoke('get-device-info'),
   getNetworkInfo: () => ipcRenderer.invoke('get-network-info'),
   getQuickState: () => ipcRenderer.invoke('get-quick-state'),
-  onQuickState: (cb) => ipcRenderer.on('quick-state', (_e, s) => cb(s)),
+  onQuickState: (cb) => subscribe('quick-state', cb),
   setVolume: (v) => ipcRenderer.invoke('set-volume', v),
   setBrightness: (v) => ipcRenderer.invoke('set-brightness', v),
   pushNotification: (n) => ipcRenderer.invoke('push-notification', n),
   getNotifications: () => ipcRenderer.invoke('get-notifications'),
   clearNotifications: () => ipcRenderer.invoke('clear-notifications'),
   markNotificationsRead: () => ipcRenderer.invoke('mark-notifications-read'),
-  onNotificationsChanged: (cb) => ipcRenderer.on('notifications-changed', () => cb()),
+  onNotificationsChanged: (cb) => subscribe('notifications-changed', cb),
   recordUsage: (u) => ipcRenderer.invoke('record-usage', u),
   getUsage: () => ipcRenderer.invoke('get-usage'),
   removeUsage: (p) => ipcRenderer.invoke('remove-usage', p),
-  onUsageChanged: (cb) => ipcRenderer.on('usage-changed', () => cb()),
-  onOpenSettings: (cb) => ipcRenderer.on('open-settings', () => cb()),
+  onUsageChanged: (cb) => subscribe('usage-changed', cb),
+  onOpenSettings: (cb) => subscribe('open-settings', cb),
   getDisplayInfo: () => ipcRenderer.invoke('get-display-info'),
-  onDisplayChanged: (cb) => ipcRenderer.on('display-changed', (_e, info) => cb(info)),
-  onGlassChanged: (cb) => ipcRenderer.on('glass-changed', (_e, on) => cb(on)),
+  onDisplayChanged: (cb) => subscribe('display-changed', cb),
+  onGlassChanged: (cb) => subscribe('glass-changed', cb),
   getSettings: () => ipcRenderer.invoke('get-settings'),
   setSetting: (key, val) => ipcRenderer.invoke('set-setting', key, val),
   clearWallpaper: () => ipcRenderer.invoke('clear-wallpaper'),
-  onSettingsChanged: (cb) => ipcRenderer.on('settings-changed', (_e, s) => cb(s)),
+  onSettingsChanged: (cb) => subscribe('settings-changed', cb),
   showOriginalDesktop: () => ipcRenderer.invoke('show-original-desktop'),
   setPages: (pages) => ipcRenderer.invoke('set-pages', pages),
   copyText: (t) => ipcRenderer.invoke('copy-text', t),
   editAction: (action) => ipcRenderer.invoke('edit-action', action),
   pickWallpaper: () => ipcRenderer.invoke('pick-wallpaper'),
   getWallpaperData: () => ipcRenderer.invoke('get-wallpaper-data'),
-  onWallpaperChanged: (cb) => ipcRenderer.on('wallpaper-changed', (_e, p) => cb(p)),
-  onIconsReady: (cb) => ipcRenderer.on('icons-ready', (_e, icons) => cb(icons)),
+  onWallpaperChanged: (cb) => subscribe('wallpaper-changed', cb),
+  onIconsReady: (cb) => subscribe('icons-ready', cb),
   // 音乐卡：Windows SMTC 媒体会话（当前播放/暂停/切歌）
   getMediaState: () => ipcRenderer.invoke('get-media-state'),
-  onMediaState: (cb) => ipcRenderer.on('media-state', (_e, s) => cb(s)),
+  onMediaState: (cb) => subscribe('media-state', cb),
   mediaCommand: (cmd) => ipcRenderer.invoke('media-command', cmd),
 });
