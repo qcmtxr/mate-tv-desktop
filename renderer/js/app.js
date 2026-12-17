@@ -812,7 +812,7 @@ function sendMediaCommand(cmd) {
     }, 1300);
   }
 }
-// 音乐卡唯一渲染入口（方卡 v4 单卡）：只做节点内容与状态类增量更新；进度另有 updateMusicProgress() 轻量路径
+// 音乐卡唯一渲染入口（宽卡 v4，无遮罩）：只做节点内容与状态类增量更新；进度另有 updateMusicProgress() 轻量路径
 function renderMusicCard() {
   const musicApp = currentMusicApp();
   const active = mediaActive();
@@ -845,8 +845,8 @@ function renderMusicCard() {
   card.classList.toggle('is-paused', paused);
   card.classList.toggle('has-cover', hasCover);
 
-  // 播放态：有封面 → 居中清晰正方形封面；无封面 → 中性渐变封面（绝不借用无关应用图标）
-  // 单卡清透玻璃：不做整卡模糊背景 / 深色 scrim / 底部渐变
+  // 播放态：有封面 → 左侧清晰圆角封面；无封面 → 中性渐变封面（绝不借用无关应用图标）
+  // 清透玻璃单卡：不做整卡模糊背景 / 深色 scrim / 底部渐变
   if (hasCover && coverImg.dataset.src !== media.thumb) {
     coverImg.dataset.src = media.thumb;
     coverImg.src = media.thumb;
@@ -886,7 +886,9 @@ function renderMusicCard() {
   const sub = active
     ? ([media.artist, media.album].filter(Boolean).join(' · ') || '正在播放')
     : (musicApp ? '点击打开音乐应用' : '浏览本地音乐');
-  $('#music-head').textContent = active ? '正在播放' : '音乐';
+  $('#music-head').textContent = active
+    ? (lyrOn ? ([media.title || '正在播放', media.artist].filter(Boolean).join(' · ')) : '正在播放')
+    : '音乐';
   const tag = $('#music-tag');
   let statusText = '';
   if (active) statusText = media.status === 'playing' ? '播放中' : media.status === 'paused' ? '已暂停' : '切换中';
