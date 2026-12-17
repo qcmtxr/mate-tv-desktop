@@ -1,0 +1,516 @@
+'use strict';
+// 冒烟自检台：仅在 SMOKE_TEST=1 时由 main.js 动态加载；生产打包 build.files 不含本目录
+// 场景分支的执行顺序、SMOKE_* 名称、截图文件名与抽离前完全一致
+const fs = require('fs');
+const path = require('path');
+
+let ctx = null;                // main.js 注入的运行时上下文
+let iconsReadyPending = false;
+
+// 冒烟截图落盘目录：源码运行写仓库根（便于文档引用）；打包(asar)运行 appRoot 只读，改写 userData
+function shotPath(c, name) {
+  return path.join(c.appRoot.includes('app.asar') ? c.app.getPath('userData') : c.appRoot, name);
+}
+
+// 图标提取完成回调：SMOKE_ICONS 全量提取 + 首页截图后退出（由 extractIcons 收尾）
+function onIconsReady() {
+  if (!ctx) { iconsReadyPending = true; return; }
+  if (!process.env.SMOKE_ICONS) return;
+  const { app, win } = ctx;
+  setTimeout(async () => {
+    try {
+      const img = await win.webContents.capturePage();
+      fs.writeFileSync(shotPath(ctx, 'preview-icons.png'), img.toPNG());
+    } catch (e) { console.error('[smoke] icon capture failed', e); }
+    console.log('[smoke] icons done');
+    app.quit();
+  }, 1500);
+}
+
+// 自检场景入口：ctx = { app, win, config, saveConfig, smtc, MEDIA_MOCK, appRoot, screen }
+function startSmoke(c) {
+  ctx = c;
+  const { app, win, config, saveConfig, smtc, MEDIA_MOCK, appRoot, screen } = c;
+  const smokeShotPath = (name) => shotPath(c, name);
+  if (iconsReadyPending) { iconsReadyPending = false; onIconsReady(); }
+  if (process.env.SMOKE_TEST && process.env.SMOKE_WALL) {
+    // 壁纸协议诊断：img 加载状态 + 协议 fetch 状态 + 未处理 rejection 捕获
+    setTimeout(() => { win.webContents.executeJavaScript("window.addEventListener('unhandledrejection',e=>console.error('[diag] rejection:',e.reason&&e.reason.message)); true").catch(() => {}); }, 1000);
+    setTimeout(() => {
+      win.webContents.executeJavaScript(`(async () => {
+        const img = document.querySelector('#wallpaper img');
+        let proto = 'no-src';
+        if (img && img.src) { try { const r = await fetch(img.src); proto = r.status + ' ' + r.headers.get('content-type'); } catch (e) { proto = 'fetch-err ' + e.message; } }
+        return JSON.stringify({ hasImg: !!img, complete: img && img.complete, natural: img && img.naturalWidth, src: img && img.src ? img.src.slice(0, 80) : null, proto });
+      })()`).then((r) => console.log('[smoke-wall]', r)).catch((e) => console.error('[smoke-wall] eval failed:', e.message));
+    }, 6000);
+    setTimeout(() => { console.log('[smoke-wall] done'); app.quit(); }, 9000);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_DOCK) {
+    // 常驻 Dock 选择器回归：长按 Dock 图标 → 菜单「自定义常驻 Dock」→ 多选加入/移出，配置自动还原
+    const before = JSON.stringify({ dockApps: config.dockApps ?? null, folderApps: config.folderApps ?? null, videoApps: config.videoApps ?? null, musicApps: config.musicApps ?? null });
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const cap = async (name) => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); } };
+    const state = async (tag) => console.log(`[smoke] ${tag}`, await js(
+      "JSON.stringify({drawer:!document.querySelector('#drawer').hidden,title:document.querySelector('#drawer-title').textContent,picked:[...document.querySelectorAll('#drawer-grid .drawer-app.is-dock')].map(e=>e.dataset.name),dock:[...document.querySelectorAll('#dock-freq .dock-item[data-path]')].map(e=>e.dataset.name)})"
+    ));
+    setTimeout(() => js(`(() => {
+      const el=document.querySelector('#dock-freq .dock-item[data-path]'); if(!el) return 'no-item';
+      const r=el.getBoundingClientRect();
+      el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,clientX:r.left+r.width/2,clientY:r.top+r.height/2,button:0,pointerId:1,pointerType:'mouse'}));
+      return 'down'; })()`), 7000);
+    setTimeout(() => js("document.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,clientX:0,clientY:0,button:0,pointerId:1,pointerType:'mouse'})); true"), 8100);
+    setTimeout(() => js(`(() => {
+      const b=[...document.querySelectorAll('#ctx-menu .menu-item')].find(x=>x.textContent.includes('自定义常驻 Dock')); if(!b) return 'no-menu';
+      b.click(); return 'opened'; })()`), 8400);
+    setTimeout(async () => { await state('after-open'); await cap('preview-dockpicker.png'); }, 8800);
+    setTimeout(() => js(`(() => {
+      const g=document.querySelector('#drawer-grid'); if(!g.classList.contains('dock-picker')) return 'not-picker';
+      const t=[...g.querySelectorAll('.drawer-app:not(.is-dock)')]; if(!t.length) return 'none-to-add';
+      t[0].click(); return 'add:' + t[0].dataset.name; })()`), 9200);
+    setTimeout(async () => { await state('after-add'); await cap('preview-dockpicker-add.png'); }, 9600);
+    setTimeout(() => js(`(() => {
+      const t=[...document.querySelectorAll('#drawer-grid .drawer-app.is-dock')]; if(!t.length) return 'none-to-remove';
+      const el=t[t.length-1]; el.click(); return 'remove:' + el.dataset.name; })()`), 10000);
+    setTimeout(async () => {
+      await state('after-remove');
+      Object.assign(config, JSON.parse(before)); saveConfig(config);
+      console.log('[smoke] dock done'); app.quit();
+    }, 10400);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_MENU) {
+    // 右键菜单回归：菜单随舞台缩放 / 空白焦点 / Dock 全部应用 / 输入框编辑菜单（复制粘贴闭环）
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const cap = async (name) => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); } };
+    setTimeout(async () => {
+      try {
+        const s = parseFloat(await js("getComputedStyle(document.documentElement).getPropertyValue('--s')"));
+        console.log('[smoke] menu-blank', s, await js(`(() => {
+          document.querySelector('#wallpaper').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 280, clientY: 620 }));
+          const m = document.querySelector('#ctx-menu'); if (!m) return 'no-menu';
+          const r = m.getBoundingClientRect();
+          return JSON.stringify({ parent: m.parentElement?.id, left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom), vw: innerWidth, vh: innerHeight, font: getComputedStyle(m.querySelector('.menu-item')).fontSize, title: m.querySelector('.menu-title')?.textContent, hit: document.elementFromPoint(r.left + r.width / 2, r.top + 20)?.closest('#ctx-menu')?.id || null });
+        })()`));
+        await wait(250);
+        console.log('[smoke] menu-blank-before-cap', await js("!!document.querySelector('#ctx-menu')"));
+        await cap('preview-menu-blank.png');
+        await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true");
+        await wait(120);
+        console.log('[smoke] menu-blank-closed', await js("!document.querySelector('#ctx-menu') && document.activeElement === document.body"));
+        console.log('[smoke] menu-dock-all', await js(`(() => {
+          const el = document.querySelector('#dock-freq .dock-all'); if (!el) return 'no-dock-all';
+          el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 1200, clientY: 1000 }));
+          const out = [...document.querySelectorAll('#ctx-menu .menu-item')].map(x => x.textContent).join('|');
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          return out;
+        })()`));
+        await js("document.querySelector('#dock-freq .dock-all').click(); true");
+        await wait(400);
+        console.log('[smoke] menu-edit-empty', await js(`(() => {
+          const i = document.querySelector('#drawer-search'); if (!i) return 'no-input';
+          i.value = ''; i.focus();
+          i.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 320 }));
+          const m = document.querySelector('#ctx-menu'); if (!m) return 'no-menu';
+          return JSON.stringify({ inUi: m.parentElement?.id, keepFocus: document.activeElement === i, drawerOpen: !document.querySelector('#drawer').hidden, items: [...m.querySelectorAll('.menu-item')].map(b => b.textContent + ':' + (b.disabled ? 'off' : 'on')) });
+        })()`));
+        await wait(250); // 等 menu-in 动画结束再截图
+        await cap('preview-menu-edit.png');
+        console.log('[smoke] menu-edit-selected', await js(`(() => {
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          const i = document.querySelector('#drawer-search'); i.value = 'QQ音乐'; i.focus();
+          i.setSelectionRange(0, 2);
+          i.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 320 }));
+          return JSON.stringify([...document.querySelectorAll('#ctx-menu .menu-item')].map(b => b.textContent + ':' + (b.disabled ? 'off' : 'on')));
+        })()`));
+        await wait(200);
+        await cap('preview-menu-edit-selected.png');
+        await js("(() => { const b = [...document.querySelectorAll('#ctx-menu .menu-item')].find(x => x.textContent.includes('复制')); if (!b || b.disabled) return 'no-copy'; b.click(); return 'copied'; })()");
+        await wait(180);
+        // 粘贴闭环：清空输入框 → 右键 → 粘贴 → 应回填刚复制的选区文本
+        console.log('[smoke] menu-paste-ready', await js(`(() => {
+          const i = document.querySelector('#drawer-search'); i.value = ''; i.focus();
+          i.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 320 }));
+          const b = [...document.querySelectorAll('#ctx-menu .menu-item')].find(x => x.textContent.includes('粘贴'));
+          return b ? !b.disabled : 'no-paste';
+        })()`));
+        await js("(() => { const b = [...document.querySelectorAll('#ctx-menu .menu-item')].find(x => x.textContent.includes('粘贴')); if (b) b.click(); return !!b; })()");
+        await wait(300);
+        console.log('[smoke] menu-pasted', JSON.stringify(await js("document.querySelector('#drawer-search').value")), 'closed', await js("!document.querySelector('#ctx-menu')"), 'focus', await js("document.activeElement?.id"));
+        await cap('preview-menu-pasted.png');
+        console.log('[smoke] menu done');
+        app.quit();
+      } catch (e) { console.error('[smoke] menu failed', e); app.quit(); }
+    }, 9000);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_SEARCH) {
+    // 搜索面板回归：4 快捷入口 / 单行分组结果 / ↑↓ 循环高亮 / 输入法 Enter 放行 / Enter 直达 / Esc 复位
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const cap = async (name) => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); } };
+    setTimeout(async () => {
+      try {
+        await js("document.querySelector('#btn-search').click(); true");
+        await wait(250);
+        console.log('[smoke] search-home', await js(`JSON.stringify({
+          open: !document.querySelector('#search-pop').hidden, focus: document.activeElement?.id,
+          quick: [...document.querySelectorAll('#search-body .search-quick')].map(b => b.textContent),
+          items: document.querySelectorAll('#search-body .search-item').length,
+          legacy: !!document.querySelector('#search-kbd, #search-foot, #search-chips'),
+          rect: (() => { const r = document.querySelector('#search-panel').getBoundingClientRect(); return { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) }; })()
+        })`));
+        await cap('preview-search-home.png');
+        console.log('[smoke] search-wallpaper', await js(`(() => {
+          const i = document.querySelector('#search-input'); i.value = '壁纸'; i.dispatchEvent(new Event('input', { bubbles: true }));
+          const groups = [...document.querySelectorAll('#search-body .search-group-title')].map(x => x.textContent);
+          const items = [...document.querySelectorAll('#search-body .search-item')].map(b => b.textContent);
+          const act = document.querySelector('.search-item.is-active')?.textContent;
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+          const afterDown = document.querySelector('.search-item.is-active')?.textContent;
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+          const afterUp = document.querySelector('.search-item.is-active')?.textContent;
+          return JSON.stringify({ groups, items, act, afterDown, afterUp, inline: { sub: document.querySelectorAll('.si-sub').length, go: document.querySelectorAll('.si-go').length }, focus: document.activeElement?.id });
+        })()`));
+        await wait(150);
+        await cap('preview-search-results.png');
+        console.log('[smoke] search-common', await js(`(() => {
+          const i = document.querySelector('#search-input');
+          const out = {};
+          for (const [k, q] of [['net', '网络'], ['bt', '蓝牙'], ['eye', '护眼'], ['win', 'Windows']]) {
+            i.value = q; i.dispatchEvent(new Event('input', { bubbles: true }));
+            out[k] = [...document.querySelectorAll('#search-body .search-item')].map(b => b.textContent);
+          }
+          return JSON.stringify(out);
+        })()`));
+        await js(`(() => { const i = document.querySelector('#search-input'); i.value = '网络'; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+        await wait(150);
+        await cap('preview-search-network.png');
+        console.log('[smoke] search-empty', await js(`(() => {
+          const i = document.querySelector('#search-input'); i.value = '不存在的应用xyz'; i.dispatchEvent(new Event('input', { bubbles: true }));
+          return JSON.stringify({ empty: document.querySelector('#search-empty')?.textContent, items: document.querySelectorAll('.search-item').length, chips: !!document.querySelector('#search-chips') });
+        })()`));
+        await wait(150);
+        await cap('preview-search-empty.png');
+        // 输入法组词期间的 Enter 不触发结果；组词结束后 Enter 直达首项（桌面设置 → 设置面板）
+        console.log('[smoke] search-ime-enter', await js(`(() => {
+          const i = document.querySelector('#search-input'); i.value = '桌面设置'; i.dispatchEvent(new Event('input', { bubbles: true }));
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }));
+          const composing = { search: !document.querySelector('#search-pop').hidden, settings: !document.querySelector('#settings').hidden };
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+          return JSON.stringify({ composing, afterEnter: { search: !document.querySelector('#search-pop').hidden, settings: !document.querySelector('#settings').hidden } });
+        })()`));
+        await wait(250);
+        await js("document.querySelector('#settings-close').click(); true");
+        await wait(120);
+        // 空查询点击快捷入口：直达设置并关闭搜索
+        console.log('[smoke] search-quick-click', await js(`(() => {
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+          const q = [...document.querySelectorAll('#search-body .search-quick')].find(b => b.textContent.includes('桌面设置'));
+          if (!q) return 'no-quick';
+          q.click();
+          return JSON.stringify({ search: !document.querySelector('#search-pop').hidden, settings: !document.querySelector('#settings').hidden });
+        })()`));
+        await wait(200);
+        await js("document.querySelector('#settings-close').click(); true");
+        await wait(100);
+        // Esc 关闭并清空；再次 Ctrl+K 打开回到快捷入口
+        console.log('[smoke] search-esc', await js(`(() => {
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+          const i = document.querySelector('#search-input'); i.value = 'QQ'; i.dispatchEvent(new Event('input', { bubbles: true }));
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          const closed = { search: !document.querySelector('#search-pop').hidden, value: i.value };
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+          return JSON.stringify({ closed, reopened: { open: !document.querySelector('#search-pop').hidden, quick: document.querySelectorAll('.search-quick').length, items: document.querySelectorAll('.search-item').length } });
+        })()`));
+        await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true");
+        console.log('[smoke] search done');
+        app.quit();
+      } catch (e) { console.error('[smoke] search failed', e); app.quit(); }
+    }, 9000);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_CONTROL) {
+    setTimeout(() => { win.webContents.executeJavaScript("document.querySelector('#btn-control').click(); true").catch(() => {}); }, 8000);
+    setTimeout(async () => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath('preview-control.png'), img.toPNG()); } catch (e) {} console.log('[smoke] control done'); app.quit(); }, 10000);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_ORGANIZE) {
+    // 回归自检：800ms 长按 → 整理模式 / 菜单，拖拽排序，桌面空白右键菜单
+    const before = JSON.stringify({ dockApps: config.dockApps ?? null, folderApps: config.folderApps ?? null, videoApps: config.videoApps ?? null, musicApps: config.musicApps ?? null });
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const cap = async (name) => {
+      try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath(name), img.toPNG()); }
+      catch (e) { console.error('[smoke] capture failed', e); }
+    };
+    const state = async (tag) => console.log(`[smoke] ${tag}`, await js(
+      "JSON.stringify({org:document.body.classList.contains('organizing'),menu:!!document.querySelector('#ctx-menu'),bar:!document.querySelector('#organize-bar').hidden,dock:[...document.querySelectorAll('#dock-freq .dock-item[data-path]')].map(e=>e.dataset.name)})"
+    ));
+    setTimeout(() => js(`(() => {
+      const el=document.querySelector('#dock-freq .dock-item[data-path]'); if(!el) return 'no-item';
+      const r=el.getBoundingClientRect();
+      el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,clientX:r.left+r.width/2,clientY:r.top+r.height/2,button:0,pointerId:1,pointerType:'mouse'}));
+      return 'down'; })()`), 7000);
+    setTimeout(() => js("document.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,clientX:0,clientY:0,button:0,pointerId:1,pointerType:'mouse'})); true"), 8100);
+    setTimeout(async () => { await state('after-longpress'); await cap('preview-organize.png'); }, 8400);
+    setTimeout(() => js(`(() => {
+      const items=[...document.querySelectorAll('#dock-freq .dock-item[data-path]')]; if(items.length<2) return 'few';
+      const a=items[0].getBoundingClientRect(), b=items[1].getBoundingClientRect();
+      const x1=a.left+a.width/2,y1=a.top+a.height/2,x2=b.left+b.width/2+18,y2=b.top+b.height/2;
+      items[0].dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,clientX:x1,clientY:y1,button:0,pointerId:2,pointerType:'mouse'}));
+      document.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:x2,clientY:y2,button:0,buttons:1,pointerId:2,pointerType:'mouse'}));
+      document.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,clientX:x2,clientY:y2,button:0,pointerId:2,pointerType:'mouse'}));
+      return 'dragged'; })()`), 8800);
+    setTimeout(async () => { await state('after-drag'); await cap('preview-organize-drag.png'); }, 9400);
+    setTimeout(() => js("document.querySelector('#wallpaper').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:280,clientY:620})); true"), 9800);
+    setTimeout(async () => { await state('after-blankmenu'); await cap('preview-blankmenu.png'); }, 10300);
+    setTimeout(() => { Object.assign(config, JSON.parse(before)); saveConfig(config); console.log('[smoke] organize done'); app.quit(); }, 11000);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_SMTC) {
+    // 真实 SMTC 端到端回归（需外部媒体正在播放，如 Edge）：状态推送 → 卡片渲染 → 切歌/暂停命令
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const capCard = async (name) => {
+      const r = JSON.parse(await js("(() => { const r=document.querySelector('#home-music').getBoundingClientRect(); return JSON.stringify({x:Math.round(r.left-24),y:Math.round(r.top-24),width:Math.round(r.width+48),height:Math.round(r.height+48)}); })()"));
+      try { const img = await win.webContents.capturePage(r); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); }
+    };
+    const state = async (tag) => console.log(`[smoke] ${tag}`, await js(`(() => {
+      const q = (s) => document.querySelector(s);
+      const ico = q('#music-art img.music-app-ico');
+      return JSON.stringify({
+        tag: q('#music-tag').textContent, name: q('#music-name').textContent, sub: q('#music-sub').textContent,
+        cover: !!q('#music-art .music-cover'), ico: ico ? Math.round(ico.getBoundingClientRect().width) : 0,
+        playMode: q('#music-play').dataset.mode, playTitle: q('#music-play').title,
+        prevHidden: q('#music-prev').hidden, nextHidden: q('#music-next').hidden,
+        aria: q('#home-music').getAttribute('aria-label'),
+      });
+    })()`));
+    setTimeout(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const click = async (sel) => console.log('[smoke] action', sel, await js(`(() => { document.querySelector('${sel}').click(); return 'clicked'; })()`));
+      await state('initial'); await capCard('preview-music-smtc.png');
+      if (process.env.SMOKE_SMTC_READONLY) { // 只读观察（不向真实播放器发送任何控制命令）
+        console.log('[smoke] smtc readonly done'); app.quit(); return;
+      }
+      await click('#music-next'); await wait(1800); await state('after-next');
+      await click('#music-play'); await wait(1800); await state('after-pause');
+      await click('#music-play'); await wait(1800); await state('after-resume');
+      await click('#music-prev'); await wait(1800); await state('after-prev');
+      console.log('[smoke] smtc done'); app.quit();
+    }, 14000);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_MEDIA) {
+    // 音乐卡 SMTC 播放态回归（MEDIA_MOCK 假数据）：封面 / 歌名 / 状态标签 / 暂停 / 下一首
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const capCard = async (name) => {
+      const r = JSON.parse(await js("(() => { const r=document.querySelector('#home-music').getBoundingClientRect(); return JSON.stringify({x:Math.round(r.left-24),y:Math.round(r.top-24),width:Math.round(r.width+48),height:Math.round(r.height+48)}); })()"));
+      try { const img = await win.webContents.capturePage(r); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); }
+    };
+    const state = async (tag) => console.log(`[smoke] ${tag}`, await js(`(() => {
+      const q = (s) => document.querySelector(s);
+      const ico = q('#music-art img.music-app-ico');
+      return JSON.stringify({
+        tag: q('#music-tag').textContent, tagShown: getComputedStyle(q('#music-tag')).display !== 'none',
+        name: q('#music-name').textContent, sub: q('#music-sub').textContent,
+        ico: ico ? Math.round(ico.getBoundingClientRect().width) : 0,
+        icoCover: !!ico && ico.classList.contains('is-cover'),
+        icoSrc: ico ? ico.getAttribute('src').slice(0, 22) : '',
+        playMode: q('#music-play').dataset.mode, playTitle: q('#music-play').title,
+        playDisabled: q('#music-play').disabled,
+        prevHidden: q('#music-prev').hidden, nextHidden: q('#music-next').hidden,
+        prevBox: (() => { const r = q('#music-prev').getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width)].join(','); })(),
+        nextBox: (() => { const r = q('#music-next').getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width)].join(','); })(),
+        artTop: getComputedStyle(q('#music-art')).top,
+        wallLight: document.body.classList.contains('wall-light'),
+        scrim: (() => { const c = getComputedStyle(q('#home-music'), '::after'); return c.content + ' ' + c.height + ' ' + c.backgroundImage.replace(/\s+/g, ' ').slice(0, 100); })(),
+        cover: !!q('#music-art .music-cover'),
+        aria: q('#home-music').getAttribute('aria-label'),
+      });
+    })()`));
+    setTimeout(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const ignoreOnce = !!process.env.SMOKE_MEDIA_IGNORE_ONCE;
+      await state('playing'); await capCard('preview-music-media-playing.png');
+      console.log('[smoke] action pause', await js("(() => { document.querySelector('#music-play').click(); return 'clicked'; })()"));
+      await wait(350);
+      await state('toggle-optimistic'); // 乐观更新：应显示「已暂停」
+      if (ignoreOnce) {
+        await wait(1600);
+        await state('toggle-reconciled'); // 播放器未响应：超时后用主进程真实状态纠正回「播放中」
+        console.log('[smoke] media done'); app.quit(); return;
+      }
+      await capCard('preview-music-media-paused.png');
+      console.log('[smoke] action next', await js("(() => { document.querySelector('#music-next').click(); return 'clicked'; })()"));
+      await wait(450);
+      await state('next'); await capCard('preview-music-media-next.png');
+      console.log('[smoke] action toggle', await js("(() => { document.querySelector('#music-play').click(); return 'clicked'; })()"));
+      await wait(450);
+      await state('toggled');
+      console.log('[smoke] media done'); app.quit();
+    }, 9000);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_MUSIC) {
+    // 音乐卡回归：长按菜单入口 → 更换音乐应用抽屉（单选）→ 卡片与配置同步（结束后还原配置）
+    const before = config.musicApps ?? null;
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const cap = async (name, rect) => { try { const img = await win.webContents.capturePage(rect || undefined); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); } };
+    const capCard = async (name) => {
+      const r = JSON.parse(await js("(() => { const r=document.querySelector('#home-music').getBoundingClientRect(); return JSON.stringify({x:Math.round(r.left-24),y:Math.round(r.top-24),width:Math.round(r.width+48),height:Math.round(r.height+48)}); })()"));
+      await cap(name, r);
+    };
+    const state = async (tag) => console.log(`[smoke] ${tag}`, await js(`(async () => {
+      const cfg = await window.desktop.getConfig();
+      const ico = document.querySelector('#music-art img.music-app-ico');
+      const tagEl = document.querySelector('#music-tag');
+      return JSON.stringify({
+        tag: tagEl.textContent, tagShown: getComputedStyle(tagEl).display !== 'none',
+        tagColor: getComputedStyle(tagEl).color, tagBg: getComputedStyle(tagEl).backgroundColor,
+        name: document.querySelector('#music-name').textContent,
+        sub: document.querySelector('#music-sub').textContent,
+        aria: document.querySelector('#home-music').getAttribute('aria-label'),
+        ico: ico ? Math.round(ico.getBoundingClientRect().width) : 0,
+        autoRow: !!document.querySelector('#drawer-grid .drawer-auto'),
+        autoPicked: !!document.querySelector('#drawer-grid .drawer-auto.is-picked'),
+        autoSub: document.querySelector('#drawer-grid .drawer-auto-sub')?.textContent || '',
+        toast: document.querySelector('#toast').hidden ? '' : document.querySelector('#toast').textContent,
+        menu: [...document.querySelectorAll('#ctx-menu .menu-item')].map(e => e.textContent),
+        drawer: !document.querySelector('#drawer').hidden,
+        drawerTitle: document.querySelector('#drawer-title').textContent,
+        picked: [...document.querySelectorAll('#drawer-grid .drawer-app.is-picked')].map(e => e.dataset.name),
+        musicApps: cfg.musicApps || null,
+      });
+    })()`));
+    setTimeout(async () => { await state('initial'); await capCard('preview-music-card.png'); }, 9000);
+    setTimeout(() => js(`(() => {
+      const el = document.querySelector('#home-music'); const r = el.getBoundingClientRect();
+      el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+      return 'menu';
+    })()`), 9400);
+    setTimeout(async () => { await state('menu'); }, 9700);
+    setTimeout(() => js(`(() => {
+      const b = [...document.querySelectorAll('#ctx-menu .menu-item')].find(x => x.textContent.includes('更换音乐应用'));
+      if (!b) return 'no-item'; b.click(); return 'open-picker';
+    })()`), 10000);
+    setTimeout(async () => { await state('picker'); await cap('preview-music-picker.png'); }, 10400);
+    setTimeout(() => js(`(() => {
+      const t = [...document.querySelectorAll('#drawer-grid .drawer-app:not(.is-picked)')];
+      const el = t.find(x => !x.dataset.name.includes('音乐')) || t[0];
+      if (!el) return 'no-other-app'; el.click(); return 'pick:' + el.dataset.name;
+    })()`), 10800);
+    // 后续步骤串行执行：截图/渲染是异步的，固定时间点容易互相踩踏
+    setTimeout(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      await state('after-pick'); await capCard('preview-music-card-picked.png');
+      await js(`(() => { document.querySelector('#home-music').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 600, clientY: 600 })); return 'menu'; })()`);
+      await wait(300);
+      await cap('preview-music-menu.png');
+      await js(`(() => {
+        const b = [...document.querySelectorAll('#ctx-menu .menu-item')].find(x => x.textContent.includes('更换音乐应用'));
+        if (!b) return 'no-item'; b.click(); return 'open-picker'; })()`);
+      await wait(300);
+      await state('picker-explicit'); await cap('preview-music-picker.png');
+      // 再次点击当前已选应用：不应重复写配置或弹“已切换”提示
+      console.log('[smoke] action', await js(`(() => {
+        const el = document.querySelector('#drawer-grid .drawer-app.is-picked'); if (!el) return 'no-picked';
+        el.click(); return 'reclick:' + el.dataset.name; })()`));
+      await wait(250);
+      await state('reclick-same');
+      // 点击「自动匹配」行 → 清空 musicApps，回到自动匹配
+      console.log('[smoke] action', await js(`(() => {
+        const el = document.querySelector('#drawer-grid .drawer-auto'); if (!el) return 'no-auto';
+        el.click(); return 'auto'; })()`));
+      await wait(350);
+      await state('after-auto'); await capCard('preview-music-card-auto.png');
+      if (before) config.musicApps = before; else delete config.musicApps;
+      saveConfig(config);
+      console.log('[smoke] music done'); app.quit();
+    }, 11400);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_ICONS) {
+    // 只跑图标全量提取 + 截图（由 extractIcons 回调收尾）
+  } else if (process.env.SMOKE_TEST) {
+    const pagesBefore = JSON.stringify(config.pages || []);
+    const click = (fx, fy) => {
+      const { width, height } = screen.getPrimaryDisplay().size;
+      const x = Math.round(width * fx), y = Math.round(height * fy);
+      win.webContents.sendInputEvent({ type: 'mouseMove', x, y });
+      win.webContents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+      win.webContents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+    };
+    const drag = (fx1, fx2, fy) => {
+      const { width, height } = screen.getPrimaryDisplay().size;
+      const y = Math.round(height * fy);
+      const x1 = Math.round(width * fx1), x2 = Math.round(width * fx2);
+      win.webContents.sendInputEvent({ type: 'mouseMove', x: x1, y });
+      win.webContents.sendInputEvent({ type: 'mouseDown', x: x1, y, button: 'left', clickCount: 1 });
+      win.webContents.sendInputEvent({ type: 'mouseMove', x: x2, y });
+      win.webContents.sendInputEvent({ type: 'mouseUp', x: x2, y, button: 'left', clickCount: 1 });
+    };
+    setTimeout(async () => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath('preview-home.png'), img.toPNG()); } catch (e) {} }, 8000);
+    setTimeout(() => drag(0.5, 0.2, 0.78), 11000); // 左滑 → 下一页
+    setTimeout(() => drag(0.2, 0.5, 0.78), 12000); // 右滑 → 回首页
+    setTimeout(() => win.focus(), 13000); // 真实激活路径
+    setTimeout(() => click(0.38, 0.63), 14000); // 全部应用卡 → 开抽屉
+    setTimeout(() => {
+      win.webContents.executeJavaScript(
+        "const i=document.querySelector('#drawer-search'); i.value='QQ'; i.dispatchEvent(new Event('input')); true"
+      ).catch(() => {});
+    }, 17000); // 抽屉搜索过滤
+    setTimeout(() => {
+      win.webContents.executeJavaScript("document.querySelectorAll('#scene-bar .scene-dot')[0].click(); document.querySelectorAll('#dock-freq .dock-item')[document.querySelectorAll('#dock-freq .dock-item').length-1].click(); true");
+    }, 18500); // 强制回首页开抽屉（排除真实手势干扰）
+    setTimeout(async () => {
+      try {
+        const img = await win.webContents.capturePage();
+        fs.writeFileSync(smokeShotPath('preview-drawer.png'), img.toPNG());
+      } catch (e) { console.error(e); }
+    }, 19000); // 抽屉开着的状态
+    setTimeout(async () => {
+      const r = await win.webContents.executeJavaScript(
+        "JSON.parse(JSON.stringify(document.querySelector('#drawer-close').getBoundingClientRect()))"
+      ).catch(() => null);
+      const cx = r ? Math.round(r.x + r.width / 2) : 0, cy = r ? Math.round(r.y + r.height / 2) : 0;
+      win.webContents.sendInputEvent({ type: 'mouseMove', x: cx, y: cy });
+      win.webContents.sendInputEvent({ type: 'mouseDown', x: cx, y: cy, button: 'left', clickCount: 1 });
+      win.webContents.sendInputEvent({ type: 'mouseUp', x: cx, y: cy, button: 'left', clickCount: 1 });
+    }, 20000); // 点关闭按钮
+    setTimeout(() => win.blur(), 21000); // 失焦沉底路径
+    setTimeout(() => { win.webContents.executeJavaScript("document.querySelector('#btn-settings').click(); true").catch(() => {}); }, 21500); // 齿轮 → 设置面板
+    setTimeout(async () => {
+      try {
+        const img = await win.webContents.capturePage();
+        fs.writeFileSync(smokeShotPath('preview-control.png'), img.toPNG());
+      } catch (e) { console.error(e); }
+    }, 22000);
+    setTimeout(() => { win.webContents.executeJavaScript("document.querySelector('#cc-app-settings').click(); true").catch(() => {}); }, 22300);
+    setTimeout(async () => {
+      try {
+        const img = await win.webContents.capturePage();
+        fs.writeFileSync(smokeShotPath('preview-settings.png'), img.toPNG());
+      } catch (e) { console.error(e); }
+    }, 23000);
+    setTimeout(async () => {
+      const r = await win.webContents.executeJavaScript(
+        "JSON.parse(JSON.stringify(document.querySelector('#settings-close').getBoundingClientRect()))"
+      ).catch(() => null);
+      const cx = r ? Math.round(r.x + r.width / 2) : 0, cy = r ? Math.round(r.y + r.height / 2) : 0;
+      win.webContents.sendInputEvent({ type: 'mouseMove', x: cx, y: cy });
+      win.webContents.sendInputEvent({ type: 'mouseDown', x: cx, y: cy, button: 'left', clickCount: 1 });
+      win.webContents.sendInputEvent({ type: 'mouseUp', x: cx, y: cy, button: 'left', clickCount: 1 });
+    }, 24000);
+    setTimeout(async () => {
+      const r = await win.webContents.executeJavaScript(
+        "JSON.parse(JSON.stringify(document.querySelector('#scene-add').getBoundingClientRect()))"
+      ).catch(() => null);
+      const cx = r ? Math.round(r.x + r.width / 2) : 0, cy = r ? Math.round(r.y + r.height / 2) : 0;
+      win.webContents.sendInputEvent({ type: 'mouseMove', x: cx, y: cy });
+      win.webContents.sendInputEvent({ type: 'mouseDown', x: cx, y: cy, button: 'left', clickCount: 1 });
+      win.webContents.sendInputEvent({ type: 'mouseUp', x: cx, y: cy, button: 'left', clickCount: 1 });
+    }, 24300); // 新建拓展页
+    setTimeout(async () => {
+      try {
+        const img = await win.webContents.capturePage();
+        fs.writeFileSync(smokeShotPath('preview-ext.png'), img.toPNG());
+      } catch (e) { console.error(e); }
+    }, 25000);
+    setTimeout(() => { config.pages = JSON.parse(pagesBefore); saveConfig(config); }, 25500);
+    setTimeout(async () => {
+      try {
+        const img = await win.webContents.capturePage();
+        fs.writeFileSync(smokeShotPath('preview.png'), img.toPNG());
+        console.log('[smoke] previews saved');
+      } catch (e) { console.error('[smoke] capture failed', e); }
+      console.log('[smoke] done');
+      app.quit();
+    }, 26000);
+  }
+}
+
+module.exports = { startSmoke, onIconsReady };

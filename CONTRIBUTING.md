@@ -22,6 +22,7 @@ ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ node node_modules/electr
 | 路径 | 职责 |
 | --- | --- |
 | `main.js` | 主进程：窗口 Z 序、托盘、IPC、开始菜单扫描、图标提取调度、配置持久化 |
+| `smoke/` | 冒烟自检台（仅 `SMOKE_TEST=1` 时加载，不进生产打包） |
 | `preload.js` | `contextBridge` 安全桥，渲染进程只通过它访问主进程能力 |
 | `renderer/index.html` | DOM 骨架、SVG 图标遮罩定义 |
 | `renderer/css/style.css` | 设计令牌、卡片 / Dock / 菜单 / 整理模式样式 |
