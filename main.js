@@ -18,6 +18,14 @@ const ICON_SCHEME = 'matetv-icon';
 // 原生尺寸（1920×1080 而非 1536×864 DIP），渲染层 dpr=1、视口即物理像素——
 // 主进程与渲染层整条链路都跑在物理像素上，布局不再经过任何 DIP 换算
 app.commandLine.appendSwitch('force-device-scale-factor', '1');
+// 冒烟自检：窗口按设计常驻 Z 序底部，容易被终端/浏览器遮挡触发 Chromium 遮挡降频
+// （800ms 长按定时器被节流、capturePage 拿到旧合成帧）。仅 SMOKE_TEST 关闭遮挡降频与后台节流。
+if (process.env.SMOKE_TEST) {
+  app.commandLine.appendSwitch('disable-renderer-backgrounding');
+  app.commandLine.appendSwitch('disable-background-timer-throttling');
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+}
 
 // ---------- Win32 ----------
 const user32 = koffi.load('user32.dll');
@@ -871,36 +879,63 @@ const sys = (() => {
 
 // ---------- 音乐卡：Windows SMTC 媒体会话（scripts/smtc.ps1 常驻通道） ----------
 // 与 sysinfo 通道分开：net/bt 查询可能排队数秒，不能拖慢播放/暂停/切歌按钮的响应。
-// 子进程按 700ms 轮询会话，仅在状态变化时输出一行 JSON；命令经 stdin 写入一行。
-// SMOKE_MEDIA：用可控假数据验证播放态 UI 与命令链路，不启动真实子进程
+// 子进程按 500ms 轮询会话；元数据变化才输出整行状态（含封面），进度单独走轻量 progress 行（≤1Hz）。
+// SMOKE_MEDIA：用可控假数据验证播放态 UI、进度增量更新与命令链路，不启动真实子进程。
 const MEDIA_MOCK = (process.env.SMOKE_TEST && process.env.SMOKE_MEDIA) ? (() => {
   const px = Buffer.alloc(24 * 24 * 4);
   for (let y = 0; y < 24; y++) for (let x = 0; x < 24; x++) {
     const o = (y * 24 + x) * 4;
     px[o] = 90 + x * 6; px[o + 1] = 70 + y * 4; px[o + 2] = 190; px[o + 3] = 255;
   }
+  const thumb = 'data:image/png;base64,' + pngEncode(24, 24, px).toString('base64');
   const noThumb = !!process.env.SMOKE_MEDIA_NO_THUMB; // 模拟无封面、无歌手的通用播放器（如浏览器视频）
+  if (process.env.SMOKE_MEDIA_LONG_TITLE) return {
+    has: true, status: 'playing',
+    title: '这是一首名字特别特别长的测试歌曲用来验证单行省略效果',
+    artist: '一位名字同样很长的测试歌手', album: '超长专辑名称测试',
+    app: 'MockPlayer', canNext: true, canPrev: true, canPlayPause: true,
+    pos: 65000, dur: 245000, thumb,
+  };
   return noThumb ? {
     has: true, status: 'playing', title: '示例视频标题', artist: '', album: '',
-    app: 'chrome.exe', canNext: true, canPrev: true, canPlayPause: true, thumb: '',
+    app: 'chrome.exe', canNext: true, canPrev: true, canPlayPause: true,
+    pos: 18000, dur: 245000, thumb: '',
   } : {
     has: true, status: 'playing', title: '测试歌曲·起风了', artist: '测试歌手', album: '测试专辑',
     app: 'MockPlayer', canNext: true, canPrev: true, canPlayPause: true,
-    thumb: 'data:image/png;base64,' + pngEncode(24, 24, px).toString('base64'),
+    pos: 42000, dur: 213000, thumb,
   };
 })() : null;
 let mediaMockIgnoreOnce = false;
+let mediaMockTimer = null;
 const mediaState = { has: false };
+let mediaProgress = { pos: 0, dur: 0 };
+const mediaSend = (channel, payload) => {
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed() && !win.webContents.isLoading()) win.webContents.send(channel, payload);
+};
+const mediaCombined = () => ({ ...mediaState, pos: Number(mediaProgress.pos) || 0, dur: Number(mediaProgress.dur) || 0 });
+const startMediaMock = () => {
+  if (!MEDIA_MOCK || mediaMockTimer) return;
+  // 模拟真实播放器：进度每秒推进 1s，只发轻量 progress 消息（不含封面）
+  mediaMockTimer = setInterval(() => {
+    if (!MEDIA_MOCK.has || MEDIA_MOCK.status !== 'playing') return;
+    const dur = Math.max(0, Number(MEDIA_MOCK.dur) || 0);
+    const pos = Math.max(0, Number(MEDIA_MOCK.pos) || 0);
+    if (dur <= 0 || pos >= dur) return;
+    MEDIA_MOCK.pos = Math.min(dur, pos + 1000);
+    mediaSend('media-progress', { pos: MEDIA_MOCK.pos, dur });
+  }, 1000);
+};
 const smtc = (() => {
   let proc = null, buf = '', stopped = false, restartTimer = null, apiUnsupported = false;
-  const send = (s) => {
-    if (win && !win.isDestroyed() && !win.webContents.isDestroyed() && !win.webContents.isLoading()) win.webContents.send('media-state', s);
-  };
+  const sendState = (s) => mediaSend('media-state', s);
+  const sendProgress = (p) => mediaSend('media-progress', p);
   const reset = () => {
-    const had = mediaState.has;
+    const had = mediaState.has || mediaProgress.pos || mediaProgress.dur;
     Object.keys(mediaState).forEach((k) => delete mediaState[k]);
     mediaState.has = false;
-    if (had) send(mediaState);
+    mediaProgress = { pos: 0, dur: 0 };
+    if (had) sendState({ has: false, pos: 0, dur: 0 });
   };
   const start = () => {
     if (proc || stopped || apiUnsupported) return;
@@ -920,14 +955,35 @@ const smtc = (() => {
         if (!line || line[0] !== '{') continue;
         let s;
         try { s = JSON.parse(line); } catch { continue; }
+        // 进度消息：只更新 pos/dur，绝不携带/重发封面
+        if (s && s.type === 'progress') {
+          mediaProgress = { pos: Math.max(0, Number(s.pos) || 0), dur: Math.max(0, Number(s.dur) || 0) };
+          sendProgress(mediaProgress);
+          continue;
+        }
         if (s && s.unsupported) { // Windows 10 <1809 等无 SMTC API：不再重启工作进程，卡片保持启动器态
           apiUnsupported = true;
           console.log('[smtc] Windows SMTC API unavailable; music card stays in launcher state');
         }
+        const meta = (s && typeof s === 'object') ? { ...s } : { has: false };
+        delete meta.type;
+        let pos = Math.max(0, Number(meta.pos) || 0);
+        const dur = Math.max(0, Number(meta.dur) || 0);
+        delete meta.pos; delete meta.dur;
+        // 部分播放器（如 Edge 文件/网页音频）暂停时仍回传上次快照的 Position：
+        // 同一曲目由 playing → paused 且仅回退几秒内，保留最后已知进度，避免暂停瞬间进度条倒退。
+        const sameTrack = meta.has && mediaState.has
+          && meta.title === mediaState.title && meta.artist === mediaState.artist
+          && meta.album === mediaState.album && meta.app === mediaState.app;
+        if (meta.status === 'paused' && mediaState.status === 'playing' && sameTrack && dur > 0
+            && pos < mediaProgress.pos && mediaProgress.pos - pos <= 3000) {
+          pos = Math.min(mediaProgress.pos, dur);
+        }
         Object.keys(mediaState).forEach((k) => delete mediaState[k]);
-        Object.assign(mediaState, s && typeof s === 'object' ? s : { has: false });
+        Object.assign(mediaState, meta);
+        mediaProgress = { pos: dur > 0 ? Math.min(pos, dur) : pos, dur };
         if (process.env.SMOKE_TEST) console.log('[smtc] state', mediaState.has, mediaState.status || '-', mediaState.title || '-');
-        send(mediaState);
+        sendState(mediaCombined());
       }
     });
     let errTail = '';
@@ -947,7 +1003,7 @@ const smtc = (() => {
   };
   return {
     start() { if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; } start(); },
-    state() { return mediaState; },
+    state() { return mediaCombined(); },
     command(cmd) {
       if (!proc || !['toggle', 'play', 'pause', 'next', 'prev'].includes(cmd)) return false;
       try { proc.stdin.write(cmd + '\n'); return true; } catch { return false; }
@@ -969,10 +1025,14 @@ safeHandle('media-command', (_e, cmd) => {
   if (cmd === 'toggle') MEDIA_MOCK.status = MEDIA_MOCK.status === 'playing' ? 'paused' : 'playing';
   else if (cmd === 'play') MEDIA_MOCK.status = 'playing';
   else if (cmd === 'pause') MEDIA_MOCK.status = 'paused';
-  else if (cmd === 'next') { MEDIA_MOCK.title = '第二首测试曲'; MEDIA_MOCK.artist = '另一个歌手'; MEDIA_MOCK.status = 'playing'; }
-  else if (cmd === 'prev') { MEDIA_MOCK.title = '测试歌曲·起风了'; MEDIA_MOCK.artist = '测试歌手'; MEDIA_MOCK.status = 'playing'; }
-  else return false;
-  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('media-state', { ...MEDIA_MOCK });
+  else if (cmd === 'next') {
+    MEDIA_MOCK.title = '第二首测试曲'; MEDIA_MOCK.artist = '另一个歌手'; MEDIA_MOCK.album = '测试专辑';
+    MEDIA_MOCK.status = 'playing'; MEDIA_MOCK.pos = 5000; MEDIA_MOCK.dur = 198000;
+  } else if (cmd === 'prev') {
+    MEDIA_MOCK.title = '测试歌曲·起风了'; MEDIA_MOCK.artist = '测试歌手'; MEDIA_MOCK.album = '测试专辑';
+    MEDIA_MOCK.status = 'playing'; MEDIA_MOCK.pos = 12000; MEDIA_MOCK.dur = 213000;
+  } else return false;
+  mediaSend('media-state', { ...MEDIA_MOCK });
   return true;
 });
 
@@ -1144,7 +1204,8 @@ if (!gotLock) {
     });
     // 首次采集延后：避免登录瞬间窗口绘制、图标缓存与 PowerShell 启动/Add-Type 编译同时抢 CPU
     setTimeout(() => computeQuick(), 4000);
-    if (!MEDIA_MOCK && !process.env.SMOKE_NO_MEDIA) setTimeout(() => smtc.start(), 5000); // 音乐卡 SMTC 媒体会话：再晚 1s，错开冷启动
+    if (MEDIA_MOCK) startMediaMock(); // 音乐卡假数据：每秒推进进度（仅轻量 progress）
+    else if (!process.env.SMOKE_NO_MEDIA) setTimeout(() => smtc.start(), 5000); // 音乐卡 SMTC 媒体会话：再晚 1s，错开冷启动
     // 最小化到任务栏时没人看面板：跳过周期采集，避免后台白跑 PowerShell/netsh
     // 状态面板只在看得见时才有意义：聚焦 30s 一轮，失焦/最小化降为 3min 一轮；聚焦瞬间立即刷新
     const POLL_ACTIVE = 30000, POLL_IDLE = 3 * 60 * 1000;
@@ -1176,6 +1237,7 @@ if (!gotLock) {
   });
   app.on('window-all-closed', () => { /* 常驻托盘 */ });
   app.on('before-quit', () => {
+    if (mediaMockTimer) { clearInterval(mediaMockTimer); mediaMockTimer = null; }
     sys.kill();
     smtc.kill();
     if (fullscreenOn()) setTaskbarHidden(false); // 退出必须把任务栏还回去

@@ -61,7 +61,6 @@ public static class StdinPump {
 '@
 
 $script:manager = $null
-$script:lastJson = ''
 $script:thumbCache = @{}
 $script:thumbTries = @{}
 $script:thumbOrder = New-Object System.Collections.ArrayList
@@ -161,6 +160,38 @@ function Get-SessionAppId($s) {
   if ($null -eq $s) { return '' }
   try { return [string]$s.SourceAppUserModelId } catch { return '' }
 }
+# Timeline (position/duration) is sampled separately from metadata so it can be sent as a tiny
+# progress line without re-serializing the base64 thumbnail every tick. Unknown/live -> 0/0.
+# Position is a snapshot taken at LastUpdatedTime: while playing, add elapsed time since then.
+function Get-Timeline($s, [bool]$playing) {
+  $pos = [int64]0; $dur = [int64]0
+  if ($null -eq $s) { return [pscustomobject]@{ pos = [int64]0; dur = [int64]0 } }
+  try {
+    $tl = $s.GetTimelineProperties()
+    if ($null -ne $tl) {
+      $start = [double]$tl.StartTime.TotalMilliseconds
+      $end = [double]$tl.EndTime.TotalMilliseconds
+      $cur = [double]$tl.Position.TotalMilliseconds
+      if (-not [double]::IsNaN($start) -and -not [double]::IsNaN($end) -and -not [double]::IsNaN($cur)) {
+        $d = $end - $start
+        if ($d -gt 0 -and $d -le 604800000 -and -not [double]::IsInfinity($d)) {
+          $delta = 0.0
+          if ($playing) {
+            try {
+              $el = ([DateTimeOffset]::Now - $tl.LastUpdatedTime).TotalMilliseconds
+              if ($el -gt 0 -and $el -le 604800000 -and -not [double]::IsNaN($el) -and -not [double]::IsInfinity($el)) { $delta = $el }
+            } catch {}
+          }
+          $dur = [int64][math]::Round($d)
+          $pos = [int64][math]::Round($cur - $start + $delta)
+          if ($pos -lt 0) { $pos = 0 }
+          if ($pos -gt $dur) { $pos = $dur }
+        }
+      }
+    }
+  } catch {}
+  return [pscustomobject]@{ pos = $pos; dur = $dur }
+}
 function Get-SessionState($s, $info) {
   $status = switch ([int]$info.PlaybackStatus) { 4 { 'playing' } 5 { 'paused' } 2 { 'changing' } default { 'stopped' } }
   if ($status -eq 'stopped') { return $null }
@@ -211,15 +242,21 @@ function Get-SessionState($s, $info) {
     thumb   = $thumb
   }
 }
-# 只输出音乐卡需要的单一会话状态；字段里不含随播放进度变化的量，状态不变就不输出（主进程靠整行比对去重）
-function Get-MediaState {
+# Snapshot for one poll: metadata (including cached thumb) + timeline. State line is emitted only when
+# metadata changes; progress line is emitted at most once per second (small JSON, no thumbnail).
+function Get-LiveSnapshot {
   $sel = Select-Session
   $state = $null
   if ($null -ne $sel) {
     try { $state = Get-SessionState $sel.session $sel.info } catch { $state = $null }
   }
-  if ($null -eq $state) { $state = [pscustomobject]@{ has = $false } }
-  try { return (ConvertTo-Json -InputObject $state -Compress -Depth 4) } catch { return '{"has":false}' }
+  if ($null -eq $state) {
+    return [pscustomobject]@{
+      state = [pscustomobject]@{ has = $false }
+      timeline = [pscustomobject]@{ pos = [int64]0; dur = [int64]0 }
+    }
+  }
+  return [pscustomobject]@{ state = $state; timeline = (Get-Timeline $sel.session ($state.status -eq 'playing')) }
 }
 
 function Invoke-Action([string]$cmd) {
@@ -244,8 +281,13 @@ function Invoke-Action([string]$cmd) {
   } catch {}
 }
 
-# Emit state immediately at startup, then only when it changes
+# Emit metadata immediately at startup, then only when it changes; emit lightweight progress ticks <= 1/s.
 $script:eof = $false
+$script:lastSig = ''
+$script:lastPos = [int64]-1
+$script:lastDur = [int64]-1
+$script:lastProgressAt = [int64]0
+$script:active = $false
 while (-not $script:eof) {
   $handled = $false
   while ($true) {
@@ -257,12 +299,46 @@ while (-not $script:eof) {
     if ($cmd) { Invoke-Action $cmd; $handled = $true }
   }
   if ($script:eof) { break }
-  $json = '{"has":false}'
-  try { $json = Get-MediaState } catch { $json = '{"has":false}' } # one bad session must not kill the worker
-  if ($json -ne $script:lastJson) {
-    $script:lastJson = $json
-    [Console]::Out.WriteLine($json)
-    [Console]::Out.Flush()
+
+  $snap = $null
+  try { $snap = Get-LiveSnapshot } catch { $snap = $null }
+  if ($null -eq $snap) {
+    $snap = [pscustomobject]@{ state = [pscustomobject]@{ has = $false }; timeline = [pscustomobject]@{ pos = [int64]0; dur = [int64]0 } }
   }
-  if ($handled) { Start-Sleep -Milliseconds 150 } else { Start-Sleep -Milliseconds 700 }
+  $state = $snap.state
+  $tl = $snap.timeline
+  $active = [bool]$state.has
+  $thumbLen = -1
+  try { if ($null -ne $state.thumb) { $thumbLen = ([string]$state.thumb).Length } } catch {}
+  # Signature excludes timeline (and serializing the huge thumb): cheap change detection every tick.
+  $sig = @($active, $state.status, $state.title, $state.artist, $state.album, $state.app,
+    $state.canNext, $state.canPrev, $state.canPlayPause, $thumbLen) -join [char]31
+
+  $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  if ($sig -ne $script:lastSig) {
+    $script:lastSig = $sig
+    $stateJson = '{"has":false,"pos":0,"dur":0}'
+    if ($active) {
+      $metaJson = '{"has":false}'
+      try { $metaJson = ConvertTo-Json -InputObject $state -Compress -Depth 4 } catch { $metaJson = '{"has":false}' }
+      $stateJson = $metaJson.TrimEnd('}') + ',"pos":' + [int64]$tl.pos + ',"dur":' + [int64]$tl.dur + '}'
+    }
+    [Console]::Out.WriteLine($stateJson)
+    [Console]::Out.Flush()
+    $script:lastPos = if ($active) { [int64]$tl.pos } else { [int64]0 }
+    $script:lastDur = if ($active) { [int64]$tl.dur } else { [int64]0 }
+    $script:lastProgressAt = $now
+  } elseif ($active -and ($now - $script:lastProgressAt -ge 1000) -and `
+      (([int64]$tl.pos -ne $script:lastPos) -or ([int64]$tl.dur -ne $script:lastDur))) {
+    $script:lastPos = [int64]$tl.pos
+    $script:lastDur = [int64]$tl.dur
+    $script:lastProgressAt = $now
+    [Console]::Out.WriteLine('{"type":"progress","pos":' + [int64]$tl.pos + ',"dur":' + [int64]$tl.dur + '}')
+    [Console]::Out.Flush()
+  } elseif (-not $active -and $script:lastPos -ne 0) {
+    $script:lastPos = [int64]0
+    $script:lastDur = [int64]0
+  }
+  $script:active = $active
+  if ($handled) { Start-Sleep -Milliseconds 150 } elseif ($script:active) { Start-Sleep -Milliseconds 500 } else { Start-Sleep -Milliseconds 700 }
 }

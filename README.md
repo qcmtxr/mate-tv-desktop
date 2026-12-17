@@ -10,7 +10,11 @@
 
 ## 特性
 
-- **首页四张内容卡**：影视宽卡、最近使用、华为风音乐卡、3×3 常用文件夹；音乐卡无播放时优先打开本机音乐应用（长按 / 右键「更换音乐应用…」可指定任意已安装应用，抽屉顶部「自动匹配」可取消指定；自动匹配覆盖网易云/QQ 音乐/酷狗/酷我/咪咕/汽水、Spotify/Apple Music/iTunes/YouTube Music/Tidal/Amazon Music、foobar2000/MusicBee/AIMP/VLC/Media Player 等常见播放器），未安装时打开 Windows 音乐库；**检测到任意 Windows 媒体会话（SMTC，Win10 1809+）时切到播放态**：显示歌曲 / 歌手 / 专辑与「播放中 / 已暂停」标签，支持播放/暂停、上一首、下一首；有封面则显示 112px 专辑封面，没有封面时用中性音符封面，不借用无关应用图标，也不限制播放器品牌（Spotify、Apple Music、foobar2000、VLC、浏览器内的 YouTube/B 站等均可）
+- **首页四张内容卡**：影视宽卡、最近使用、音乐卡 v3、3×3 常用文件夹。音乐卡保持独立实现（不接影视卡、不复用影视卡媒体组件）：
+  - **启动器态**：无 SMTC 会话时显示中性黑胶唱片主体，唱片中心为已绑定/自动匹配音乐应用图标（无图标回退中性音符），下方是应用名或「音乐库」；未匹配应用时保留「未绑定」胶囊，点击卡片打开 Windows 音乐库
+  - **播放态**：检测到任意 Windows 媒体会话（SMTC，Win10 1809+）即切入——有封面时做满卡模糊专辑背景 + 深色 scrim + 前景清晰方形圆角封面；无封面时回退中性渐变音符封面（不借用无关应用图标）。顶行「正在播放」+「播放中 / 已暂停」状态胶囊，19px 加粗单行省略歌名、「歌手 · 专辑」单行省略，细进度条 + `m:ss / m:ss` 时间，上一首 / 播放暂停 / 下一首按会话能力显隐；切歌淡入、播放轻微呼吸与唱片缓慢旋转、暂停即停，并尊重 `prefers-reduced-motion`。亮色壁纸下文字/进度条/按钮保持对比度，仍沿用方卡暗角统一规则
+  - **进度与数据**：`scripts/smtc.ps1` 读取 `GetTimelineProperties()`（按 `LastUpdatedTime` 外推播放位置）输出毫秒 `pos/dur`；封面只在元数据变化时下发，进度以 ≤1Hz 的轻量消息单独推送，只更新进度条宽度与时间文本，不重建整卡
+  - **保留能力**：播放/暂停/切歌、乐观更新回滚、无 SMTC 回退、长按/遥控器焦点与右键菜单；「更换音乐应用…」可指定任意已安装应用，抽屉顶部「自动匹配」可取消指定（覆盖网易云/QQ 音乐/酷狗/酷我/咪咕/汽水、Spotify/Apple Music/iTunes/YouTube Music/Tidal/Amazon Music、foobar2000/MusicBee/AIMP/VLC/Media Player 等常见播放器，不限制播放器品牌）
 - **双区独立玻璃 Dock**：常用区最多 6 个常驻应用，支持统一整理与拖拽排序，也可在抽屉的「自定义常驻 Dock」里勾选添加 / 移除；历史 Dock 是独立时间线，显示最近最多 3 个真实使用应用，允许与其他区域重复，悬停可查看最近打开时间
 - **全局搜索**：`Ctrl+K` 唤起；空查询只给 4 个快捷入口（桌面设置 / 更换壁纸… / 整理桌面 / 全部应用），输入后按「应用 / 功能 / 页面」单行列表检索，匹配高亮，`↑↓` 循环高亮 + `Enter` 直达，输入法组词期间不误触
 - **控制中心与通知**：WLAN SSID、蓝牙/护眼/深色模式快捷入口、亮度与音量滑杆、系统通知列表；弹层与 Dock 使用统一的浅色玻璃材质
@@ -26,6 +30,16 @@
 | ![首页](docs/screenshots/home.png) | ![整理模式](docs/screenshots/organize.png) | ![空白菜单](docs/screenshots/blank-menu.png) |
 
 设置面板见 [settings.png](docs/screenshots/settings.png)。拖拽排序采用浮动图标与占位让位，松开自动保存。
+
+### 音乐卡 v3
+
+| 播放（有封面） | 播放（无封面） | 暂停 |
+| --- | --- | --- |
+| ![播放-有封面](docs/screenshots/music-playing.png) | ![播放-无封面](docs/screenshots/music-no-thumb.png) | ![暂停](docs/screenshots/music-paused.png) |
+
+| 启动器态（已绑定应用） | 长标题省略 | 浅色壁纸 |
+| --- | --- | --- |
+| ![启动器态](docs/screenshots/music-launcher.png) | ![长标题](docs/screenshots/music-long-title.png) | ![浅色壁纸](docs/screenshots/music-light-wall.png) |
 
 ## 快速开始
 
@@ -64,8 +78,8 @@ node node_modules/electron/install.js
 ```bash
 npm run dist
 # → dist/win-unpacked/MateTV Desktop.exe （免安装目录版，整个目录约 384 MB；直接运行，约 1 秒启动）
-# → dist/MateTV-Desktop-0.1.2-win.zip （同内容的压缩包，约 163 MB；解压一次后运行，约 1 秒启动）
-# → dist/MateTV-Desktop-0.1.2-setup.exe （NSIS 安装版，约 131 MB；安装一次，从开始菜单 / 桌面启动）
+# → dist/MateTV-Desktop-0.1.6-win.zip （同内容的压缩包，约 163 MB；解压一次后运行，约 1 秒启动）
+# → dist/MateTV-Desktop-0.1.6-setup.exe （NSIS 安装版，约 131 MB；安装一次，从开始菜单 / 桌面启动）
 ```
 
 `dir` 目标输出免安装目录，`zip` 与 `nsis` 是给分发的单文件：zip 解压一次即可运行，安装版装一次即可，两者都不会像已移除的 `portable` 那样每次启动都把约 384 MB 自解压到 `%TEMP%`（那会让启动慢十几秒）。`asar: true`，`koffi` 原生模块与 `scripts/` 通过 `asarUnpack` 外置。未配置代码签名证书时 EXE 为未签名，首次运行可能被 Windows SmartScreen 拦截。打包工具下载受阻时可用镜像：`$env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"`。

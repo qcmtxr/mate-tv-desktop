@@ -767,10 +767,12 @@ function miniIconButton(app, label, onMenu) {
   bindLongPress(b, (e) => { e.stopPropagation(); menu(e); });
   return b;
 }
-const MUSIC_COVER_HTML = '<span class="music-cover"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l10-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="16" r="3"/></svg></span>';
 const ICO_MUSIC_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 16L16 8M9.5 8H16v6.5"/></svg>';
 const ICO_MUSIC_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
 const ICO_MUSIC_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h3.4v14H7zM13.6 5H17v14h-3.4z"/></svg>';
+let musicTrackKey = '';
+let musicTrackTimer = 0;
+let musicIconBroken = '';
 function mediaActive() {
   return !!(media && media.has && (media.status === 'playing' || media.status === 'paused' || media.status === 'changing'));
 }
@@ -796,45 +798,59 @@ function sendMediaCommand(cmd) {
     }, 1300);
   }
 }
-// 音乐卡唯一渲染入口：launcher 态（打开应用/音乐库）与 SMTC 播放态共用同一批节点，只做增量更新
+// 音乐卡唯一渲染入口（视觉 v3）：只做节点内容与状态类增量更新；进度另有 updateMusicProgress() 轻量路径
 function renderMusicCard() {
   const musicApp = currentMusicApp();
   const active = mediaActive();
-  const mArt = $('#music-art');
-  // 主体：播放态有封面 → 112 封面；播放态无封面 → 中性音符封面（不借用可能无关的已绑定应用图标）；
-  // 启动器态 → 已绑定/匹配到应用则 80 图标，否则音符封面
-  let artSrc = '', isCover = false;
-  if (active) {
-    if (media.thumb) { artSrc = media.thumb; isCover = true; }
-  } else if (musicApp) artSrc = icons[musicApp.path] || '';
-  const curIco = mArt.querySelector('img.music-app-ico');
-  if (artSrc) {
-    mArt.querySelector('.music-cover')?.remove();
-    if (curIco) {
-      // 仅在地址变化时替换 src，避免每次刷新重建 <img> 造成重复请求与闪烁
-      if (curIco.dataset.src !== artSrc) { curIco.src = artSrc; curIco.dataset.src = artSrc; }
-      curIco.classList.toggle('is-cover', isCover);
-    } else {
-      const ico = document.createElement('img');
-      ico.className = 'music-app-ico' + (isCover ? ' is-cover' : '');
-      ico.alt = '';
-      ico.dataset.src = artSrc;
-      ico.src = artSrc;
-      // 专辑封面加载失败（损坏的 data URL 等）：丢弃该封面回到应用图标/音符封面，不显示破图
-      ico.addEventListener('error', () => {
-        if (media && media.thumb && ico.dataset.src === media.thumb) {
-          media = { ...media, thumb: '' };
-          renderMusicCard();
-        }
-      });
-      mArt.appendChild(ico);
+  const playing = active && media.status === 'playing';
+  const paused = active && media.status === 'paused';
+  const card = $('#home-music');
+  const backdrop = $('#music-backdrop');
+  const coverImg = $('#music-cover');
+  const neutral = $('#music-neutral');
+  const record = $('#music-record');
+  const appIco = $('#music-app-icon');
+  const appNote = $('#music-record-note');
+  const hasCover = !!(active && media.thumb);
+  const iconSrc = (musicApp && musicIconBroken !== musicApp.path) ? (icons[musicApp.path] || '') : '';
+
+  card.classList.toggle('is-active', active);
+  card.classList.toggle('is-playing', playing);
+  card.classList.toggle('is-paused', paused);
+  card.classList.toggle('has-cover', hasCover);
+
+  // 播放态：有封面 → 满卡模糊封面 + 前景清晰封面；无封面 → 中性渐变封面（绝不借用无关应用图标）
+  if (hasCover) {
+    if (coverImg.dataset.src !== media.thumb) {
+      coverImg.dataset.src = media.thumb;
+      coverImg.src = media.thumb;
     }
-  } else {
-    curIco?.remove();
-    if (!mArt.querySelector('.music-cover')) mArt.innerHTML = MUSIC_COVER_HTML;
+    if (backdrop.dataset.src !== media.thumb) {
+      backdrop.dataset.src = media.thumb;
+      backdrop.style.backgroundImage = `url("${media.thumb}")`;
+    }
+  }
+  coverImg.hidden = !hasCover;
+  backdrop.hidden = !hasCover;
+  neutral.hidden = !active || hasCover;
+  record.hidden = active;
+  // launcher：已绑定/自动匹配到应用图标 → 唱片中心应用图标；无图标或未绑定 → 中性音符唱片
+  if (!active) {
+    if (iconSrc) {
+      if (appIco.dataset.src !== iconSrc) {
+        appIco.dataset.src = iconSrc;
+        appIco.src = iconSrc;
+      }
+      appIco.hidden = false;
+      appNote.hidden = true;
+    } else {
+      appIco.hidden = true;
+      appNote.hidden = false;
+    }
   }
 
-  // 状态标签：播放态显示真实 SMTC 状态；launcher 态仅在未绑定应用时提示回退
+  // 顶行：标题/「正在播放」+ 状态胶囊；launcher 仅在未绑定时显示「未绑定」
+  $('#music-head').textContent = active ? '正在播放' : '音乐';
   const tag = $('#music-tag');
   let statusText = '';
   if (active) statusText = media.status === 'playing' ? '播放中' : media.status === 'paused' ? '已暂停' : '切换中';
@@ -850,15 +866,23 @@ function renderMusicCard() {
   const sub = active
     ? ([media.artist, media.album].filter(Boolean).join(' · ') || '正在播放')
     : (musicApp ? '点击打开音乐应用' : '浏览本地音乐');
-  $('#music-name').textContent = name;
-  $('#music-sub').textContent = sub;
+  const nameEl = $('#music-name'), subEl = $('#music-sub');
+  nameEl.textContent = name;
+  subEl.textContent = sub;
+  nameEl.title = name;
+  subEl.title = sub;
 
   const playBtn = $('#music-play');
   const mode = active ? (media.status === 'playing' ? 'pause' : 'play') : 'open';
-  if (playBtn.dataset.mode !== mode) {
-    playBtn.dataset.mode = mode;
-    playBtn.innerHTML = mode === 'pause' ? ICO_MUSIC_PAUSE : mode === 'play' ? ICO_MUSIC_PLAY : ICO_MUSIC_OPEN;
+  const openLabel = musicApp ? '打开应用' : '打开音乐库';
+  const htmlKey = mode + '|' + (mode === 'open' ? openLabel : '');
+  if (playBtn.dataset.htmlKey !== htmlKey) {
+    playBtn.dataset.htmlKey = htmlKey;
+    playBtn.innerHTML = mode === 'open'
+      ? `${ICO_MUSIC_OPEN}<span class="mc-play-label">${openLabel}</span>`
+      : (mode === 'pause' ? ICO_MUSIC_PAUSE : ICO_MUSIC_PLAY);
   }
+  playBtn.dataset.mode = mode;
   const playTitle = mode === 'pause' ? '暂停' : mode === 'play' ? '播放' : (musicApp ? `打开 ${musicApp.name}` : '打开 Windows 音乐库');
   playBtn.title = playTitle;
   playBtn.setAttribute('aria-label', playTitle);
@@ -868,11 +892,57 @@ function renderMusicCard() {
   if (prevBtn) prevBtn.hidden = !(active && media.canPrev);
   if (nextBtn) nextBtn.hidden = !(active && media.canNext);
 
-  const card = $('#home-music');
+  // 进度区：仅播放态显示；render 时全量对齐一次，之后由 onMediaProgress 增量刷宽度/时间
+  $('#music-progress').hidden = !active;
+  if (active) updateMusicProgress();
+
+  // 切歌淡入：仅曲目/封面/绑定变化时触发，暂停/恢复与进度 tick 不重挂
+  const trackKey = active
+    ? ['play', media.title || '', media.artist || '', media.album || '', media.app || '', hasCover ? 'c' : 'n'].join('\u001f')
+    : ['launcher', musicApp ? musicApp.path : ''].join('\u001f');
+  if (trackKey !== musicTrackKey) {
+    musicTrackKey = trackKey;
+    restartMusicTrackIn();
+  }
+
   const aria = active
     ? `音乐 · ${statusText}：${name}${media.artist ? ' - ' + media.artist : ''}`
     : (musicApp ? `音乐 · ${musicApp.name}` : '音乐 · 未绑定');
   if (card.getAttribute('aria-label') !== aria) card.setAttribute('aria-label', aria);
+}
+// m:ss；未知/直播时长按 0 处理（不显示 NaN/负值）
+function formatMediaTime(ms) {
+  const total = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${s < 10 ? '0' : ''}${s}`;
+}
+// 进度专用增量更新：只改进度条宽度、时间文本与 aria 值，不重建整卡、不碰封面
+function updateMusicProgress() {
+  const fill = $('#music-progress-fill'), timeEl = $('#music-time'), bar = $('#music-bar');
+  if (!fill || !timeEl || !bar) return;
+  const dur = Math.max(0, Number(media.dur) || 0);
+  const rawPos = Math.max(0, Number(media.pos) || 0);
+  const pos = dur > 0 ? Math.min(rawPos, dur) : rawPos;
+  const pct = dur > 0 ? Math.max(0, Math.min(100, (pos / dur) * 100)) : 0;
+  const width = pct.toFixed(2) + '%';
+  if (fill.style.width !== width) fill.style.width = width;
+  const text = `${formatMediaTime(pos)} / ${formatMediaTime(dur)}`;
+  if (timeEl.textContent !== text) timeEl.textContent = text;
+  const now = String(Math.round(pct));
+  if (bar.getAttribute('aria-valuenow') !== now) bar.setAttribute('aria-valuenow', now);
+  if (bar.getAttribute('aria-valuetext') !== text) bar.setAttribute('aria-valuetext', text);
+}
+function restartMusicTrackIn() {
+  const els = [...document.querySelectorAll('#music-art, .mc-meta')];
+  for (const el of els) {
+    el.classList.remove('track-in');
+    void el.offsetWidth; // 强制回流以重启动画
+    el.classList.add('track-in');
+  }
+  // 动画结束后摘掉 track-in：窗口被遮挡/动画被节流时也不会让标题与封面卡在 opacity:0
+  clearTimeout(musicTrackTimer);
+  musicTrackTimer = setTimeout(() => { for (const el of els) el.classList.remove('track-in'); }, 460);
 }
 // 区域级增量渲染：已有 [data-path] 节点按路径复用，只创建新增项、移除消失项、调整顺序。
 // Dock 与首页在每次打开应用（使用记录变化）、图标就绪时都会刷新，整块 innerHTML='' 重建
@@ -1025,7 +1095,7 @@ function openMusicHome() {
   if (app) launchApp(app); else window.desktop.openMusic();
 }
 $('#home-music').addEventListener('click', (e) => {
-  if (!e.target.closest('.hs-play, .music-skip')) openMusicHome();
+  if (!e.target.closest('.mc-btn')) openMusicHome();
 });
 $('#home-music').addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -1038,12 +1108,34 @@ $('#music-play').addEventListener('click', (e) => {
 });
 $('#music-prev').addEventListener('click', (e) => { e.stopPropagation(); sendMediaCommand('prev'); });
 $('#music-next').addEventListener('click', (e) => { e.stopPropagation(); sendMediaCommand('next'); });
+// 封面加载失败（损坏 data URL 等）：丢弃该封面，播放态回到中性渐变封面，不显示破图
+$('#music-cover').addEventListener('error', () => {
+  const img = $('#music-cover');
+  if (media && media.thumb && img.dataset.src === media.thumb) {
+    media = { ...media, thumb: '' };
+    renderMusicCard();
+  }
+});
+// 音乐应用图标加载失败：launcher 唱片中心回退中性音符
+$('#music-app-icon').addEventListener('error', () => {
+  const app = currentMusicApp(), img = $('#music-app-icon');
+  if (app && img.dataset.src === (icons[app.path] || '')) {
+    musicIconBroken = app.path;
+    renderMusicCard();
+  }
+});
 // SMTC 状态由主进程推送：播放态切换成歌曲信息 + 封面 + 播放/暂停/切歌，空态回落到 launcher 态
 window.desktop.onMediaState((s) => {
   mediaEpoch++;
   clearTimeout(toggleTimer);
   media = (s && s.has) ? s : { has: false };
   renderMusicCard();
+});
+// 进度单独轻量推送：只更新宽度/时间文本，不重建卡片、不重发/重设封面
+window.desktop.onMediaProgress((p) => {
+  if (!p || !mediaActive()) return;
+  media = { ...media, pos: Number(p.pos) || 0, dur: Number(p.dur) || 0 };
+  updateMusicProgress();
 });
 window.desktop.getMediaState().then((s) => { if (s && s.has && !media.has) { media = s; renderMusicCard(); } }).catch(() => {});
 window.desktop.getDeviceInfo().then(info => {

@@ -11,6 +11,19 @@ let iconsReadyPending = false;
 function shotPath(c, name) {
   return path.join(c.appRoot.includes('app.asar') ? c.app.getPath('userData') : c.appRoot, name);
 }
+// 音乐卡带持续合成动画（呼吸/旋转），窗口被遮挡时 capturePage 可能先拿到旧合成帧：
+// 强制重绘并丢弃预热帧后再截最终帧，保证截图与当前 DOM 状态一致。
+async function captureFresh(win, rect, file) {
+  for (let i = 0; i < 2; i++) {
+    win.webContents.invalidate();
+    try { await win.webContents.capturePage(rect); } catch { /* 忽略预热失败 */ }
+    await new Promise((res) => setTimeout(res, 35));
+  }
+  win.webContents.invalidate();
+  await new Promise((res) => setTimeout(res, 45));
+  const img = await win.webContents.capturePage(rect);
+  fs.writeFileSync(file, img.toPNG());
+}
 
 // 图标提取完成回调：SMOKE_ICONS 全量提取 + 首页截图后退出（由 extractIcons 收尾）
 function onIconsReady() {
@@ -18,10 +31,8 @@ function onIconsReady() {
   if (!process.env.SMOKE_ICONS) return;
   const { app, win } = ctx;
   setTimeout(async () => {
-    try {
-      const img = await win.webContents.capturePage();
-      fs.writeFileSync(shotPath(ctx, 'preview-icons.png'), img.toPNG());
-    } catch (e) { console.error('[smoke] icon capture failed', e); }
+    try { await captureFresh(win, undefined, shotPath(ctx, 'preview-icons.png')); }
+    catch (e) { console.error('[smoke] icon capture failed', e); }
     console.log('[smoke] icons done');
     app.quit();
   }, 1500);
@@ -262,16 +273,18 @@ function startSmoke(c) {
     const js = (c) => win.webContents.executeJavaScript(c);
     const capCard = async (name) => {
       const r = JSON.parse(await js("(() => { const r=document.querySelector('#home-music').getBoundingClientRect(); return JSON.stringify({x:Math.round(r.left-24),y:Math.round(r.top-24),width:Math.round(r.width+48),height:Math.round(r.height+48)}); })()"));
-      try { const img = await win.webContents.capturePage(r); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); }
+      try { await captureFresh(win, r, smokeShotPath(name)); } catch (e) { console.error('[smoke] capture failed', e); }
     };
     const state = async (tag) => console.log(`[smoke] ${tag}`, await js(`(() => {
       const q = (s) => document.querySelector(s);
-      const ico = q('#music-art img.music-app-ico');
+      const cover = q('#music-cover'), ico = q('#music-app-icon');
       return JSON.stringify({
-        tag: q('#music-tag').textContent, name: q('#music-name').textContent, sub: q('#music-sub').textContent,
-        cover: !!q('#music-art .music-cover'), ico: ico ? Math.round(ico.getBoundingClientRect().width) : 0,
+        head: q('#music-head').textContent, tag: q('#music-tag').textContent, name: q('#music-name').textContent, sub: q('#music-sub').textContent,
+        cover: !!cover && !cover.hidden, neutral: !q('#music-neutral').hidden, backdrop: !q('#music-backdrop').hidden,
+        ico: ico && !ico.hidden ? Math.round(ico.getBoundingClientRect().width) : 0,
         playMode: q('#music-play').dataset.mode, playTitle: q('#music-play').title,
         prevHidden: q('#music-prev').hidden, nextHidden: q('#music-next').hidden,
+        progressShown: !q('#music-progress').hidden, barWidth: q('#music-progress-fill').style.width, time: q('#music-time').textContent,
         aria: q('#home-music').getAttribute('aria-label'),
       });
     })()`));
@@ -289,74 +302,121 @@ function startSmoke(c) {
       console.log('[smoke] smtc done'); app.quit();
     }, 14000);
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_MEDIA) {
-    // 音乐卡 SMTC 播放态回归（MEDIA_MOCK 假数据）：封面 / 歌名 / 状态标签 / 暂停 / 下一首
+    // 音乐卡 v3 播放态回归（MEDIA_MOCK 假数据）：封面/中性封面 / 进度条与时间增量 / 暂停 / 下一首
     const js = (c) => win.webContents.executeJavaScript(c);
+    const variant = process.env.SMOKE_MEDIA_LONG_TITLE ? 'long' : process.env.SMOKE_MEDIA_LIGHT ? 'light' : process.env.SMOKE_MEDIA_NO_THUMB ? 'nothumb' : '';
     const capCard = async (name) => {
       const r = JSON.parse(await js("(() => { const r=document.querySelector('#home-music').getBoundingClientRect(); return JSON.stringify({x:Math.round(r.left-24),y:Math.round(r.top-24),width:Math.round(r.width+48),height:Math.round(r.height+48)}); })()"));
-      try { const img = await win.webContents.capturePage(r); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); }
+      try { await captureFresh(win, r, smokeShotPath(name)); } catch (e) { console.error('[smoke] capture failed', e); }
+    };
+    const capVariants = async (name) => {
+      await capCard(name);
+      if (variant) await capCard(name.replace('.png', `-${variant}.png`));
     };
     const state = async (tag) => console.log(`[smoke] ${tag}`, await js(`(() => {
       const q = (s) => document.querySelector(s);
-      const ico = q('#music-art img.music-app-ico');
+      const card = q('#home-music');
+      const cover = q('#music-cover'), neutral = q('#music-neutral'), backdrop = q('#music-backdrop'), ico = q('#music-app-icon');
+      const name = q('#music-name'), sub = q('#music-sub');
+      const nameCs = getComputedStyle(name), subCs = getComputedStyle(sub);
+      const bar = q('#music-bar'), fill = q('#music-progress-fill'), timeEl = q('#music-time'), tagEl = q('#music-tag');
+      const icoBox = ico && !ico.hidden ? ico.getBoundingClientRect() : null;
+      const time = timeEl.textContent, width = fill.style.width;
       return JSON.stringify({
-        tag: q('#music-tag').textContent, tagShown: getComputedStyle(q('#music-tag')).display !== 'none',
-        name: q('#music-name').textContent, sub: q('#music-sub').textContent,
-        ico: ico ? Math.round(ico.getBoundingClientRect().width) : 0,
-        icoCover: !!ico && ico.classList.contains('is-cover'),
-        icoSrc: ico ? ico.getAttribute('src').slice(0, 22) : '',
+        cardClass: card.className,
+        head: q('#music-head').textContent,
+        tag: tagEl.textContent, tagShown: getComputedStyle(tagEl).display !== 'none',
+        name: name.textContent, sub: sub.textContent,
+        nameOverflow: name.scrollWidth > name.clientWidth, subOverflow: sub.scrollWidth > sub.clientWidth,
+        nameWhiteSpace: nameCs.whiteSpace, subWhiteSpace: subCs.whiteSpace,
+        nameFont: nameCs.fontSize, nameWeight: nameCs.fontWeight, subFont: subCs.fontSize, subColor: subCs.color,
+        coverShown: !cover.hidden, coverWidth: cover.hidden ? 0 : Math.round(cover.getBoundingClientRect().width),
+        coverSrc: cover.hidden ? '' : (cover.getAttribute('src') || '').slice(0, 22),
+        backdropShown: !backdrop.hidden, backdropSrc: backdrop.hidden ? '' : (backdrop.style.backgroundImage || '').slice(0, 34),
+        backdropFilter: getComputedStyle(backdrop).filter,
+        artOpacity: getComputedStyle(q('#music-art')).opacity, metaOpacity: getComputedStyle(q('.mc-meta')).opacity,
+        neutralShown: !neutral.hidden, neutralWidth: neutral.hidden ? 0 : Math.round(neutral.getBoundingClientRect().width),
+        recordShown: !q('#music-record').hidden, ico: icoBox ? Math.round(icoBox.width) : 0,
+        discShown: getComputedStyle(q('#music-disc')).display !== 'none',
         playMode: q('#music-play').dataset.mode, playTitle: q('#music-play').title,
         playDisabled: q('#music-play').disabled,
         prevHidden: q('#music-prev').hidden, nextHidden: q('#music-next').hidden,
         prevBox: (() => { const r = q('#music-prev').getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width)].join(','); })(),
         nextBox: (() => { const r = q('#music-next').getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width)].join(','); })(),
-        artTop: getComputedStyle(q('#music-art')).top,
+        progressShown: !q('#music-progress').hidden,
+        barWidth: width, time, ariaNow: bar.getAttribute('aria-valuenow'), ariaText: bar.getAttribute('aria-valuetext'),
+        fillBg: getComputedStyle(fill).backgroundImage.slice(0, 40),
         wallLight: document.body.classList.contains('wall-light'),
-        scrim: (() => { const c = getComputedStyle(q('#home-music'), '::after'); return c.content + ' ' + c.height + ' ' + c.backgroundImage.replace(/\s+/g, ' ').slice(0, 100); })(),
-        cover: !!q('#music-art .music-cover'),
-        aria: q('#home-music').getAttribute('aria-label'),
+        scrim: (() => { const c = getComputedStyle(card, '::after'); return c.content + ' ' + c.height + ' ' + c.backgroundImage.replace(/\s+/g, ' ').slice(0, 90); })(),
+        cardRect: (() => { const r = card.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)].join(','); })(),
+        checks: {
+          singleLine: nameCs.whiteSpace === 'nowrap' && subCs.whiteSpace === 'nowrap',
+          timeFmt: /^\\d+:\\d{2} \\/ \\d+:\\d{2}$/.test(time),
+          widthPct: /^\\d+(\\.\\d+)?%$/.test(width),
+          mediaShownExclusive: card.classList.contains('is-active') ? (!cover.hidden !== !neutral.hidden) : true,
+        },
+        aria: card.getAttribute('aria-label'),
       });
     })()`));
     setTimeout(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-      const ignoreOnce = !!process.env.SMOKE_MEDIA_IGNORE_ONCE;
-      await state('playing'); await capCard('preview-music-media-playing.png');
-      console.log('[smoke] action pause', await js("(() => { document.querySelector('#music-play').click(); return 'clicked'; })()"));
-      await wait(350);
-      await state('toggle-optimistic'); // 乐观更新：应显示「已暂停」
-      if (ignoreOnce) {
-        await wait(1600);
-        await state('toggle-reconciled'); // 播放器未响应：超时后用主进程真实状态纠正回「播放中」
-        console.log('[smoke] media done'); app.quit(); return;
-      }
-      await capCard('preview-music-media-paused.png');
-      console.log('[smoke] action next', await js("(() => { document.querySelector('#music-next').click(); return 'clicked'; })()"));
-      await wait(450);
-      await state('next'); await capCard('preview-music-media-next.png');
-      console.log('[smoke] action toggle', await js("(() => { document.querySelector('#music-play').click(); return 'clicked'; })()"));
-      await wait(450);
-      await state('toggled');
-      console.log('[smoke] media done'); app.quit();
+      try {
+        const ignoreOnce = !!process.env.SMOKE_MEDIA_IGNORE_ONCE;
+        await state('playing');
+        await capVariants('preview-music-media-playing.png');
+        // 进度增量：等待至少一次 1Hz progress，只允许宽度/时间变化，封面与歌名节点必须原样保留
+        await js("(() => { window.__mcProbe = { cover: document.querySelector('#music-cover'), name: document.querySelector('#music-name'), time: document.querySelector('#music-time').textContent, width: document.querySelector('#music-progress-fill').style.width }; return true; })()");
+        await wait(1250);
+        console.log('[smoke] progress-tick', await js(`(() => {
+          const p = window.__mcProbe, c = document.querySelector('#music-cover'), n = document.querySelector('#music-name');
+          const t = document.querySelector('#music-time').textContent, w = document.querySelector('#music-progress-fill').style.width;
+          return JSON.stringify({ sameCoverNode: p.cover === c, sameNameNode: p.name === n, timeBefore: p.time, timeAfter: t, widthBefore: p.width, widthAfter: w, changed: p.time !== t && p.width !== w });
+        })()`));
+        console.log('[smoke] action pause', await js("(() => { document.querySelector('#music-play').click(); return 'clicked'; })()"));
+        await wait(350);
+        await state('toggle-optimistic'); // 乐观更新：应显示「已暂停」
+        if (ignoreOnce) {
+          await wait(1600);
+          await state('toggle-reconciled'); // 播放器未响应：超时后用主进程真实状态纠正回「播放中」
+          console.log('[smoke] media done'); app.quit(); return;
+        }
+        await capVariants('preview-music-media-paused.png');
+        console.log('[smoke] action next', await js("(() => { document.querySelector('#music-next').click(); return 'clicked'; })()"));
+        await wait(450);
+        await state('next'); await capVariants('preview-music-media-next.png');
+        console.log('[smoke] action toggle', await js("(() => { document.querySelector('#music-play').click(); return 'clicked'; })()"));
+        await wait(450);
+        await state('toggled');
+        console.log('[smoke] media done'); app.quit();
+      } catch (e) { console.error('[smoke] media failed', e); app.quit(); }
     }, 9000);
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_MUSIC) {
     // 音乐卡回归：长按菜单入口 → 更换音乐应用抽屉（单选）→ 卡片与配置同步（结束后还原配置）
     const before = config.musicApps ?? null;
     const js = (c) => win.webContents.executeJavaScript(c);
-    const cap = async (name, rect) => { try { const img = await win.webContents.capturePage(rect || undefined); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); } };
+    const cap = async (name, rect) => { try { await captureFresh(win, rect || undefined, smokeShotPath(name)); } catch (e) { console.error('[smoke] capture failed', e); } };
     const capCard = async (name) => {
       const r = JSON.parse(await js("(() => { const r=document.querySelector('#home-music').getBoundingClientRect(); return JSON.stringify({x:Math.round(r.left-24),y:Math.round(r.top-24),width:Math.round(r.width+48),height:Math.round(r.height+48)}); })()"));
       await cap(name, r);
     };
     const state = async (tag) => console.log(`[smoke] ${tag}`, await js(`(async () => {
       const cfg = await window.desktop.getConfig();
-      const ico = document.querySelector('#music-art img.music-app-ico');
+      const ico = document.querySelector('#music-app-icon');
+      const icoShown = !!ico && !ico.hidden;
       const tagEl = document.querySelector('#music-tag');
       return JSON.stringify({
+        head: document.querySelector('#music-head').textContent,
         tag: tagEl.textContent, tagShown: getComputedStyle(tagEl).display !== 'none',
         tagColor: getComputedStyle(tagEl).color, tagBg: getComputedStyle(tagEl).backgroundColor,
         name: document.querySelector('#music-name').textContent,
         sub: document.querySelector('#music-sub').textContent,
         aria: document.querySelector('#home-music').getAttribute('aria-label'),
-        ico: ico ? Math.round(ico.getBoundingClientRect().width) : 0,
+        ico: icoShown ? Math.round(ico.getBoundingClientRect().width) : 0,
+        recordShown: !document.querySelector('#music-record').hidden,
+        noteShown: !document.querySelector('#music-record-note').hidden,
+        coverShown: !document.querySelector('#music-cover').hidden,
+        openLabel: document.querySelector('.mc-play-label')?.textContent || '',
+        collapse: getComputedStyle(document.querySelector('#music-art')).display,
         autoRow: !!document.querySelector('#drawer-grid .drawer-auto'),
         autoPicked: !!document.querySelector('#drawer-grid .drawer-auto.is-picked'),
         autoSub: document.querySelector('#drawer-grid .drawer-auto-sub')?.textContent || '',
@@ -550,7 +610,7 @@ function startSmoke(c) {
       win.webContents.sendInputEvent({ type: 'mouseMove', x: x2, y });
       win.webContents.sendInputEvent({ type: 'mouseUp', x: x2, y, button: 'left', clickCount: 1 });
     };
-    setTimeout(async () => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath('preview-home.png'), img.toPNG()); } catch (e) {} }, 8000);
+    setTimeout(async () => { try { await captureFresh(win, undefined, smokeShotPath('preview-home.png')); } catch (e) {} }, 8000);
     setTimeout(() => drag(0.5, 0.2, 0.78), 11000); // 左滑 → 下一页
     setTimeout(() => drag(0.2, 0.5, 0.78), 12000); // 右滑 → 回首页
     setTimeout(() => win.focus(), 13000); // 真实激活路径
@@ -612,16 +672,13 @@ function startSmoke(c) {
       win.webContents.sendInputEvent({ type: 'mouseUp', x: cx, y: cy, button: 'left', clickCount: 1 });
     }, 24300); // 新建拓展页
     setTimeout(async () => {
-      try {
-        const img = await win.webContents.capturePage();
-        fs.writeFileSync(smokeShotPath('preview-ext.png'), img.toPNG());
-      } catch (e) { console.error(e); }
+      try { await captureFresh(win, undefined, smokeShotPath('preview-ext.png')); }
+      catch (e) { console.error(e); }
     }, 25000);
     setTimeout(() => { config.pages = JSON.parse(pagesBefore); saveConfig(config); }, 25500);
     setTimeout(async () => {
       try {
-        const img = await win.webContents.capturePage();
-        fs.writeFileSync(smokeShotPath('preview.png'), img.toPNG());
+        await captureFresh(win, undefined, smokeShotPath('preview.png'));
         console.log('[smoke] previews saved');
       } catch (e) { console.error('[smoke] capture failed', e); }
       console.log('[smoke] done');
