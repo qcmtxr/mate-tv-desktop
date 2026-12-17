@@ -778,7 +778,6 @@ let musicTrackTimer = 0;
 let musicIconBroken = '';
 // ---------- 音乐卡歌词（0.1.7）：主进程联网匹配，渲染层只解析/同步，不直接访问网络 ----------
 let lyricsEnabled = true;         // 设置面板「歌词匹配」，来自 getSettings().lyrics（默认开启）
-let lyricsViewOn = false;         // 用户当前是否切到歌词视图
 let lyricsTrackKey = '';
 let lyricsFillSig = '';
 let lyricsSeq = 0;                // 曲目/开关变化时自增，丢弃过期请求回执
@@ -833,7 +832,6 @@ function renderMusicCard() {
     lyricsTrackKey = lyrKey;
     lyricsSeq++;
     lyricsState = { status: 'idle', mode: '', lines: [], duration: 0 };
-    lyricsViewOn = false;
     lyricsActiveIdx = -1;
     lyricsFillSig = '';
     stopLyricsTimer();
@@ -869,26 +867,14 @@ function renderMusicCard() {
     }
   }
 
-  // 歌词切换按钮：仅播放态且确有歌词时出现；aria-pressed 表示当前是否在歌词视图
+  // 歌词常驻：仅播放态且确有歌词时显示（不再需要切换按钮，更不再隐藏封面）
   const lyrReady = !!(active && lyricsEnabled && lyricsState.status === 'ready' && lyricsState.lines.length);
-  if (!lyrReady && lyricsViewOn) lyricsViewOn = false;
-  const lyrOn = !!(lyrReady && lyricsViewOn);
-  card.classList.toggle('is-lyrics', lyrOn);
-  const toggle = $('#music-lyrics-toggle');
-  if (toggle) {
-    toggle.hidden = !lyrReady;
-    toggle.setAttribute('aria-pressed', String(lyrOn));
-    toggle.title = lyrOn ? '显示封面' : '显示歌词';
-  }
+  card.classList.toggle('has-lyrics', lyrReady);
 
-  // 顶行：cover 态「正在播放」；歌词态改为「歌名 · 歌手」（保留歌名/歌手信息）；launcher「音乐」
   const name = active ? (media.title || '正在播放') : (musicApp ? musicApp.name : '音乐库');
   const sub = active
     ? ([media.artist, media.album].filter(Boolean).join(' · ') || '正在播放')
     : (musicApp ? '点击打开音乐应用' : '浏览本地音乐');
-  $('#music-head').textContent = active
-    ? (lyrOn ? ([media.title || '正在播放', media.artist].filter(Boolean).join(' · ')) : '正在播放')
-    : '音乐';
   const tag = $('#music-tag');
   let statusText = '';
   if (active) statusText = media.status === 'playing' ? '播放中' : media.status === 'paused' ? '已暂停' : '切换中';
@@ -931,10 +917,10 @@ function renderMusicCard() {
   if (active) updateMusicProgress();
   syncProgressTimer();
 
-  // 歌词视图显隐与内容（增量更新，不重建节点）；同步时钟在视图打开时推进高亮
+  // 歌词块显隐与内容（增量更新，不重建节点）；显示时同步时钟推进高亮
   const lyrView = $('#music-lyrics-view');
-  if (lyrView) lyrView.hidden = !lyrOn;
-  if (lyrOn) fillLyricsView();
+  if (lyrView) lyrView.hidden = !lyrReady;
+  if (lyrReady) fillLyricsView();
   syncLyricsClock();
 
   // 仅播放时懒加载：还没有结果（idle）才请求，loading/ready/none 均不重复请求
@@ -1012,6 +998,8 @@ function lyricsTrackKeyOf() {
   if (!mediaActive() || !media.title) return '';
   return [media.title, media.artist || '', media.album || '', Math.round((Number(media.dur) || 0) / 1000)].join('\u001f');
 }
+// 制作信息行（作词/作曲/编曲/混音…）不作为歌词展示：网易云等 LRC 常把 credits 带时间戳放在开头
+const LYRIC_CREDIT_RE = /^(词|曲|作词|作曲|编曲|混音|混音师|制作人|制作|出品|出品方|监制|和声|和声编写|人声编辑|录音|录音师|录音室|母带|母带工程师|吉他|贝斯|鼓|架子鼓|弦乐|键盘|钢琴|封面|发行|企划|统筹|母带处理|Produced\s*by|Written\s*by|Composed\s*by|Arranged\s*by|Mixed\s*by|Mastered\s*by|Lyrics\s*by|Lyricist|Composer|Arranger|Vocals|Backing\s*Vocals|OP|SP)\b[^:：]{0,24}[:：]/i;
 // 解析 [mm:ss.xx] / [mm:ss:xx] / [mm:ss]（一行可带多个时间标签；忽略 [ar:..] 等元信息行）
 function parseLrc(synced) {
   const out = [];
@@ -1020,7 +1008,7 @@ function parseLrc(synced) {
     const tags = [...raw.matchAll(/\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g)];
     if (!tags.length) continue;
     const text = raw.replace(/\[[^\]]*\]/g, '').trim();
-    if (!text) continue;
+    if (!text || LYRIC_CREDIT_RE.test(text)) continue;
     for (const m of tags) {
       const frac = m[3] ? Number(('0.' + m[3]).slice(0, 6)) : 0;
       out.push({ t: Math.round((Number(m[1]) * 60 + Number(m[2]) + frac) * 1000), text });
@@ -1031,11 +1019,11 @@ function parseLrc(synced) {
 }
 function parsePlain(plain) {
   if (typeof plain !== 'string') return [];
-  return plain.split(/\r?\n/).map(x => x.trim()).filter(Boolean).slice(0, 24);
+  return plain.split(/\r?\n/).map(x => x.trim()).filter((x) => x && !LYRIC_CREDIT_RE.test(x)).slice(0, 24);
 }
 function lyricsNodeList() { return [...document.querySelectorAll('#music-lyrics .mc-lyric-line')]; }
 function lyricsDisplayed() {
-  return !!(mediaActive() && lyricsEnabled && lyricsViewOn && lyricsState.status === 'ready' && lyricsState.lines.length);
+  return !!(mediaActive() && lyricsEnabled && lyricsState.status === 'ready' && lyricsState.lines.length);
 }
 function stopLyricsTimer() { if (lyricsTimer) { clearInterval(lyricsTimer); lyricsTimer = 0; } }
 function startLyricsTimer() {
@@ -1126,11 +1114,15 @@ function fillLyricsView() {
     nodes[0].textContent = ''; nodes[4].textContent = '';
     updateSyncedLines(lyricsPosition());
   } else {
-    for (let i = 0; i < 5; i++) {
-      const n = nodes[i];
-      n.textContent = lyricsState.lines[i] || '';
-      n.classList.toggle('is-mid', i === 2);
-      n.classList.toggle('is-empty', !lyricsState.lines[i]);
+    // 无时间轴歌词：同样只显示 上/中/下 三行（取整份歌词的中间段）
+    nodes[0].classList.add('is-unused'); nodes[4].classList.add('is-unused');
+    nodes[0].textContent = ''; nodes[4].textContent = '';
+    const mid = Math.floor(lyricsState.lines.length / 2);
+    for (const [slot, idx] of [[1, mid - 1], [2, mid], [3, mid + 1]]) {
+      const n = nodes[slot], t = lyricsState.lines[idx] || '';
+      if (n.textContent !== t) n.textContent = t;
+      n.classList.toggle('is-empty', !t);
+      n.classList.toggle('is-mid', slot === 2);
     }
   }
 }
@@ -1171,7 +1163,6 @@ function setLyricsEnabled(on) {
   if (next === lyricsEnabled) return;
   lyricsEnabled = next;
   if (!next) {
-    lyricsViewOn = false;
     stopLyricsTimer();
   } else if (mediaActive() && (lyricsState.status === 'idle' || lyricsState.status === 'none')) {
     lyricsState = { status: 'idle', mode: '', lines: [], duration: 0 };
@@ -1331,7 +1322,7 @@ function openMusicHome() {
   if (app) launchApp(app); else window.desktop.openMusic();
 }
 $('#home-music').addEventListener('click', (e) => {
-  if (!e.target.closest('.mc-btn, .mc-toggle')) openMusicHome();
+  if (!e.target.closest('.mc-btn')) openMusicHome();
 });
 $('#home-music').addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -1344,14 +1335,6 @@ $('#music-play').addEventListener('click', (e) => {
 });
 $('#music-prev').addEventListener('click', (e) => { e.stopPropagation(); sendMediaCommand('prev'); });
 $('#music-next').addEventListener('click', (e) => { e.stopPropagation(); sendMediaCommand('next'); });
-// 封面 ↔ 歌词切换：只切视图，不重新请求；aria-pressed 随状态更新
-$('#music-lyrics-toggle').addEventListener('click', (e) => {
-  e.stopPropagation();
-  if (!(mediaActive() && lyricsState.status === 'ready' && lyricsState.lines.length)) return;
-  lyricsViewOn = !lyricsViewOn;
-  if (!lyricsViewOn) stopLyricsTimer();
-  renderMusicCard();
-});
 // 封面加载失败（损坏 data URL 等）：丢弃该封面，播放态回到中性渐变封面，不显示破图
 $('#music-cover').addEventListener('error', () => {
   const img = $('#music-cover');
@@ -2096,7 +2079,7 @@ $$('[data-home]').forEach(card => {
   bindLongPress(card, openCardMenu);
   // 音乐卡的播放/暂停/切歌按钮共用卡片长按菜单，同时获得遥控器短按激活语义
   if (card.dataset.home === 'music') {
-    for (const sel of ['#music-play', '#music-prev', '#music-next', '#music-lyrics-toggle']) {
+    for (const sel of ['#music-play', '#music-prev', '#music-next']) {
       const btn = card.querySelector(sel);
       if (btn) bindLongPress(btn, openCardMenu);
     }

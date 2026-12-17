@@ -36,6 +36,13 @@ const MOCK_SYNCED = [
   '[01:12.00] 远处的灯火慢慢亮起来',
   '[01:16.00] 我们把心事写进节拍',
 ].join('\n');
+const MOCK_SYNCED_2 = [
+  '[00:00.00] 第二首歌的第一句',
+  '[00:04.00] 第二首歌的第二句',
+  '[00:08.00] 第二首歌的第三句',
+  '[00:12.00] 第二首歌的第四句',
+  '[00:16.00] 第二首歌的第五句',
+].join('\n');
 const MOCK_PLAIN = [
   '当夜色落在窗台',
   '风把故事轻轻翻开',
@@ -242,6 +249,7 @@ function createLyrics({ safeHandle, getConfig, version }) {
     if (smoke) {
       if (!process.env.SMOKE_LYRICS) return EMPTY; // 冒烟默认不联网
       if (process.env.SMOKE_LYRICS_PLAIN) return { synced: '', plain: MOCK_PLAIN, duration: 213000 };
+      if (title.includes('第二首')) return { synced: MOCK_SYNCED_2, plain: '', duration: 213000 };
       return { synced: MOCK_SYNCED, plain: '', duration: 213000 };
     }
     const key = [title.toLowerCase(), artist.toLowerCase(), album.toLowerCase(), dur].join('\u001f');
