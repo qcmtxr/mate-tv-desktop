@@ -15,6 +15,7 @@ const { createWin32 } = require('./main/win32');
 const { createMedia } = require('./main/media');
 const { createApps } = require('./main/apps');
 const { createSystem } = require('./main/system');
+const { createLyrics } = require('./main/lyrics');
 
 // 壁纸经自定义协议流式加载（注册必须在 app ready 之前）
 protocol.registerSchemesAsPrivileged([
@@ -288,6 +289,9 @@ const system = createSystem({ getWindow: () => win, safeHandle, appRoot: __dirna
 
 // ---------- 音乐卡：Windows SMTC 媒体会话（详见 main/media.js） ----------
 const media = createMedia({ getWindow: () => win, safeHandle, appRoot: __dirname, pngEncode: apps.pngEncode });
+
+// ---------- 歌词：LRCLIB 匹配（详见 main/lyrics.js；仅主进程联网） ----------
+createLyrics({ safeHandle, getConfig: () => config, version: app.getVersion() });
 
 // ---------- 通知中心：事件流持久化 ----------
 safeHandle('push-notification', (_e, n) => {

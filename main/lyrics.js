@@ -1,0 +1,191 @@
+'use strict';
+// 歌词匹配模块（0.1.7）：主进程内请求 LRCLIB 开放 API，网络请求绝不进入渲染层。
+// - 仅由渲染层在「播放态」按需调用 get-lyrics；按曲目（标题/歌手/专辑/时长秒）缓存，含无结果负缓存
+// - GET /api/get 精确匹配（duration 要求 ±2s）；404 后回退 GET /api/search 打分挑选，失败一律静默返回空
+// - 遵守 429/503 Retry-After 冷却，不重试风暴；单请求 8s 超时 + 512KB 响应上限
+// - SMOKE_TEST 下完全禁止联网：仅当 SMOKE_LYRICS 时返回固定 mock（SMOKE_LYRICS_PLAIN 返回无时间轴歌词）
+const https = require('https');
+
+const MAX_TITLE = 200, MAX_ARTIST = 200, MAX_ALBUM = 200;
+const MAX_LYRICS_LEN = 60000;
+const CACHE_MAX = 40, TIMEOUT_MS = 8000, MAX_RESP_BYTES = 512 * 1024;
+const EMPTY = Object.freeze({ synced: '', plain: '' });
+
+// mock 歌词（仅冒烟）：每 4s 一句，SMOKE_MEDIA 初始进度 42s 落在 0:40 句，约 2s 后推进到 0:44 句
+const MOCK_SYNCED = [
+  '[00:00.00] 当夜色落在窗台',
+  '[00:04.00] 风把故事轻轻翻开',
+  '[00:08.00] 远处的灯火慢慢亮起来',
+  '[00:12.00] 我们把心事写进节拍',
+  '[00:16.00] 时间在耳边低声回响',
+  '[00:20.00] 旋律沿着街道流淌',
+  '[00:24.00] 每一句都落在心上',
+  '[00:28.00] 把昨天轻轻放下',
+  '[00:32.00] 让此刻停在身旁',
+  '[00:36.00] 星光穿过云层的缝隙',
+  '[00:40.00] 我们跟着节奏一起呼吸',
+  '[00:44.00] 把未说完的话唱给你听',
+  '[00:48.00] 让这首歌陪着你',
+  '[00:52.00] 直到天明',
+  '[00:56.00] 直到天明',
+  '[01:00.00] 尾声',
+  '[01:04.00] 当夜色落在窗台',
+  '[01:08.00] 风把故事轻轻翻开',
+  '[01:12.00] 远处的灯火慢慢亮起来',
+  '[01:16.00] 我们把心事写进节拍',
+].join('\n');
+const MOCK_PLAIN = [
+  '当夜色落在窗台',
+  '风把故事轻轻翻开',
+  '远处的灯火慢慢亮起来',
+  '我们把心事写进节拍',
+  '时间在耳边低声回响',
+  '旋律沿着街道流淌',
+].join('\n');
+
+function cleanText(v, max) {
+  if (typeof v !== 'string') return '';
+  return v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+function sanitizeLyrics(s) {
+  if (typeof s !== 'string') return '';
+  return s.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').slice(0, MAX_LYRICS_LEN);
+}
+function pickRecord(rec) {
+  if (!rec || typeof rec !== 'object' || rec.instrumental === true) return null;
+  const synced = sanitizeLyrics(rec.syncedLyrics);
+  const plain = sanitizeLyrics(rec.plainLyrics);
+  if (!synced && !plain) return null;
+  return { synced, plain };
+}
+// 搜索结果打分：有同步歌词优先、标题一致优先、时长接近（±2s 最佳）优先
+function scoreRecord(rec, target) {
+  const picked = pickRecord(rec);
+  if (!picked) return -1;
+  let score = (picked.synced ? 50 : 0) + (picked.plain ? 10 : 0);
+  const want = target.title.toLowerCase();
+  const got = String(rec.trackName || rec.name || '').toLowerCase();
+  if (got === want) score += 20;
+  else if (got && (got.includes(want) || want.includes(got))) score += 8;
+  if (target.dur > 0 && Number.isFinite(Number(rec.duration))) {
+    const diff = Math.abs(Number(rec.duration) - target.dur);
+    if (diff <= 2) score += 30;
+    else if (diff <= 5) score += 10;
+    else score -= Math.min(20, diff / 2);
+  }
+  return score;
+}
+
+// 单次 HTTPS GET JSON（不跟随重定向；非 2xx / 超限 / 解析失败一律 { status: 0, body: null }）
+function httpJson(url, userAgent) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (r) => { if (!done) { done = true; resolve(r); } };
+    let req;
+    try {
+      req = https.get(url, { headers: { 'User-Agent': userAgent, Accept: 'application/json' }, timeout: TIMEOUT_MS }, (res) => {
+        const status = res.statusCode || 0;
+        const retryAfter = Number(res.headers && res.headers['retry-after']) || 0;
+        if (status === 429 || status === 503) { res.resume(); finish({ status, body: null, retryAfter }); return; }
+        if (status !== 200) { res.resume(); finish({ status, body: null, retryAfter }); return; }
+        let size = 0;
+        const chunks = [];
+        res.on('data', (c) => {
+          size += c.length;
+          if (size > MAX_RESP_BYTES) { req.destroy(); finish({ status: 413, body: null, retryAfter }); return; }
+          chunks.push(c);
+        });
+        res.on('end', () => {
+          try { finish({ status, body: JSON.parse(Buffer.concat(chunks).toString('utf8')), retryAfter }); }
+          catch { finish({ status: 0, body: null, retryAfter }); }
+        });
+        res.on('error', () => finish({ status: 0, body: null, retryAfter }));
+      });
+      req.on('timeout', () => { try { req.destroy(); } catch { /* 已销毁 */ } finish({ status: 0, body: null }); });
+      req.on('error', () => finish({ status: 0, body: null }));
+    } catch { finish({ status: 0, body: null }); }
+  });
+}
+
+function createLyrics({ safeHandle, getConfig, version }) {
+  const userAgent = `MateTV-Desktop/${version || '0.1.7'} (Electron desktop launcher)`;
+  const smoke = !!process.env.SMOKE_TEST;
+  const cache = new Map(); // key -> { synced, plain }（含负缓存）
+  const inflight = new Map(); // key -> Promise
+  let cooldownUntil = 0;
+
+  function remember(key, res) {
+    cache.set(key, res);
+    while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+    return res;
+  }
+
+  async function fetchLyrics(track) {
+    const qs = new URLSearchParams();
+    qs.set('track_name', track.title);
+    qs.set('artist_name', track.artist);
+    if (track.album) qs.set('album_name', track.album);
+    if (track.dur >= 1 && track.dur <= 3600) qs.set('duration', String(track.dur));
+    const direct = await httpJson('https://lrclib.net/api/get?' + qs.toString(), userAgent);
+    if (direct.status === 429 || direct.status === 503) {
+      cooldownUntil = Date.now() + Math.max(5, direct.retryAfter || 15) * 1000;
+      return EMPTY;
+    }
+    const hit = pickRecord(direct.body);
+    if (hit) return hit;
+
+    // 精确匹配 404（或时长/专辑对不上）：回退搜索，按标题 + 时长打分挑一条
+    const sq = new URLSearchParams();
+    sq.set('track_name', track.title);
+    sq.set('artist_name', track.artist);
+    if (track.album) sq.set('album_name', track.album);
+    const sr = await httpJson('https://lrclib.net/api/search?' + sq.toString(), userAgent);
+    if (sr.status === 429 || sr.status === 503) {
+      cooldownUntil = Date.now() + Math.max(5, sr.retryAfter || 15) * 1000;
+      return EMPTY;
+    }
+    if (!Array.isArray(sr.body)) return EMPTY;
+    let best = null, bestScore = 0;
+    for (const rec of sr.body.slice(0, 20)) {
+      const sc = scoreRecord(rec, track);
+      if (sc > bestScore) { bestScore = sc; best = rec; }
+    }
+    const picked = best ? pickRecord(best) : null;
+    return picked || EMPTY;
+  }
+
+  safeHandle('get-lyrics', (_e, raw) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return EMPTY;
+    const title = cleanText(raw.title, MAX_TITLE);
+    const artist = cleanText(raw.artist, MAX_ARTIST);
+    const album = cleanText(raw.album, MAX_ALBUM);
+    const durMs = Number(raw.duration);
+    const dur = Number.isFinite(durMs) && durMs > 0 && durMs <= 86400000 ? Math.round(durMs / 1000) : 0;
+    if (!title || !artist) return EMPTY; // 无标题/歌手无法可靠匹配（如浏览器视频）
+    const cfg = getConfig();
+    if (cfg && cfg.lyrics === false) return EMPTY; // 用户关闭：不缓存、不联网
+    if (smoke) {
+      if (!process.env.SMOKE_LYRICS) return EMPTY; // 冒烟默认不联网
+      if (process.env.SMOKE_LYRICS_PLAIN) return { synced: '', plain: MOCK_PLAIN };
+      return { synced: MOCK_SYNCED, plain: '' };
+    }
+    const key = [title.toLowerCase(), artist.toLowerCase(), album.toLowerCase(), dur].join('\u001f');
+    if (cache.has(key)) {
+      const val = cache.get(key);
+      cache.delete(key); cache.set(key, val); // LRU：命中后移到队尾
+      return val;
+    }
+    if (inflight.has(key)) return inflight.get(key);
+    if (Date.now() < cooldownUntil) return EMPTY;
+    const p = fetchLyrics({ title, artist, album, dur })
+      .then((res) => remember(key, res))
+      .catch(() => EMPTY)
+      .finally(() => { inflight.delete(key); });
+    inflight.set(key, p);
+    return p;
+  });
+
+  return { clearCache() { cache.clear(); }, get cacheSize() { return cache.size; } };
+}
+
+module.exports = { createLyrics, MOCK_SYNCED, MOCK_PLAIN };

@@ -301,6 +301,138 @@ function startSmoke(c) {
       await click('#music-prev'); await wait(1800); await state('after-prev');
       console.log('[smoke] smtc done'); app.quit();
     }, 14000);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_MEDIA && process.env.SMOKE_LYRICS) {
+    // 音乐卡 v4 歌词模式回归（SMOKE_LYRICS mock 歌词，不联网）：
+    // 切换按钮 / 同步高亮 / 暂停保持 / 切歌重置 / 设置开关（SMOKE_LYRICS_PLAIN 走无时间轴静态歌词）
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const plainMode = !!process.env.SMOKE_LYRICS_PLAIN;
+    const capCard = async (name) => {
+      const r = JSON.parse(await js("(() => { const r=document.querySelector('#home-music').getBoundingClientRect(); return JSON.stringify({x:Math.round(r.left-24),y:Math.round(r.top-24),width:Math.round(r.width+48),height:Math.round(r.height+48)}); })()"));
+      try { await captureFresh(win, r, smokeShotPath(name)); } catch (e) { console.error('[smoke] capture failed', e); }
+    };
+    const state = async (tag) => {
+      const j = JSON.parse(await js(`(() => {
+        const q = (s) => document.querySelector(s);
+        const card = q('#home-music'), toggle = q('#music-lyrics-toggle'), view = q('#music-lyrics-view');
+        const lines = [...document.querySelectorAll('#music-lyrics .mc-lyric-line')];
+        const cur = lines[2] || null;
+        const cs = cur ? getComputedStyle(cur) : null;
+        const shown = (n) => !!n.textContent && getComputedStyle(n).visibility !== 'hidden' && getComputedStyle(n).display !== 'none';
+        return JSON.stringify({
+          cardClass: card.className,
+          cardW: card.offsetWidth, cardH: card.offsetHeight,
+          head: q('#music-head').textContent,
+          tag: q('#music-tag').textContent,
+          name: q('#music-name').textContent,
+          toggleShown: !toggle.hidden && getComputedStyle(toggle).display !== 'none',
+          togglePressed: toggle.getAttribute('aria-pressed'),
+          toggleTitle: toggle.title,
+          toggleLabel: toggle.textContent.trim(),
+          lyricsShown: !view.hidden,
+          isLyrics: card.classList.contains('is-lyrics'),
+          mode: q('#music-lyrics').dataset.mode,
+          curText: cur ? cur.textContent : '',
+          prevText: lines[1] ? lines[1].textContent : '',
+          nextText: lines[3] ? lines[3].textContent : '',
+          visibleCount: lines.filter(shown).length,
+          curFont: cs ? cs.fontSize : '', curWeight: cs ? cs.fontWeight : '',
+          lines: lines.map(n => ({ t: n.textContent, cls: n.className, shown: shown(n) })),
+          progressShown: !q('#music-progress').hidden,
+          barWidth: q('#music-progress-fill').style.width, time: q('#music-time').textContent,
+          playMode: q('#music-play').dataset.mode, playDisabled: q('#music-play').disabled,
+          prevHidden: q('#music-prev').hidden, nextHidden: q('#music-next').hidden,
+          coverShown: !q('#music-cover').hidden, artDisplay: getComputedStyle(q('#music-art')).display,
+          metaDisplay: getComputedStyle(q('.mc-meta')).display,
+          aria: card.getAttribute('aria-label'),
+        });
+      })()`));
+      console.log(`[smoke] ${tag}`, JSON.stringify(j));
+      return j;
+    };
+    setTimeout(async () => {
+      try {
+        const checks = {};
+        // 等待懒加载 mock 歌词返回 → 切换按钮出现
+        let ready = null;
+        for (let i = 0; i < 30; i++) {
+          await wait(200);
+          ready = JSON.parse(await js("(() => { const q=(s)=>document.querySelector(s), t=q('#music-lyrics-toggle'); return JSON.stringify({ shown: !t.hidden, pressed: t.getAttribute('aria-pressed'), card: q('#home-music').className, head: q('#music-head').textContent, playMode: q('#music-play').dataset.mode, name: q('#music-name').textContent }); })()"));
+          if (ready.shown) break;
+        }
+        console.log('[smoke] lyrics-ready', JSON.stringify(ready));
+        checks.ready = !!ready && ready.shown === true && ready.pressed === 'false' && ready.head === '正在播放';
+        const stReady = await state('ready-cover');
+        checks.coverMode = stReady.cardW === 502 && stReady.cardH === 238 && stReady.toggleShown === true && stReady.lyricsShown === false && stReady.togglePressed === 'false' && stReady.coverShown === true;
+        await capCard('preview-music-media-playing.png');
+        // 封面 → 歌词
+        console.log('[smoke] action lyrics-toggle', await js("(() => { document.querySelector('#music-lyrics-toggle').click(); return 'clicked'; })()"));
+        await wait(280);
+        const stLyrics = await state('lyrics');
+        await capCard(plainMode ? 'preview-music-lyrics-plain.png' : 'preview-music-lyrics.png');
+        if (plainMode) {
+          checks.plainLyrics = stLyrics.lyricsShown === true && stLyrics.isLyrics === true && stLyrics.togglePressed === 'true'
+            && stLyrics.mode === 'plain' && stLyrics.visibleCount === 5 && stLyrics.curFont === '15px' && stLyrics.curWeight === '600'
+            && stLyrics.head.includes('·') && stLyrics.progressShown === true;
+        } else {
+          checks.syncedLyrics = stLyrics.lyricsShown === true && stLyrics.isLyrics === true && stLyrics.togglePressed === 'true'
+            && stLyrics.mode === 'synced' && stLyrics.visibleCount === 3 && stLyrics.curFont === '18px' && stLyrics.curWeight === '700'
+            && stLyrics.head.includes('·') && stLyrics.toggleTitle === '显示封面' && stLyrics.progressShown === true;
+          // 同步高亮：进度 tick 越过下一句 LRC 时间戳后，当前行应变为下一句
+          const before = { cur: stLyrics.curText, time: stLyrics.time };
+          let advanced = null;
+          for (let i = 0; i < 30; i++) {
+            await wait(250);
+            const now = JSON.parse(await js("JSON.stringify({ cur: document.querySelectorAll('#music-lyrics .mc-lyric-line')[2].textContent, time: document.querySelector('#music-time').textContent, prev: document.querySelectorAll('#music-lyrics .mc-lyric-line')[1].textContent, next: document.querySelectorAll('#music-lyrics .mc-lyric-line')[3].textContent })"));
+            if (now.cur !== before.cur) { advanced = { before, after: now }; break; }
+          }
+          console.log('[smoke] lyrics-advance', JSON.stringify(advanced || { before, after: null }));
+          checks.highlightAdvances = !!advanced && advanced.after.prev === before.cur;
+          await state('lyrics-advanced');
+        }
+        // 暂停：歌词视图保持、当前行冻结、aria-pressed 仍为 true
+        console.log('[smoke] action pause', await js("(() => { document.querySelector('#music-play').click(); return 'clicked'; })()"));
+        await wait(400);
+        const stPaused = await state('lyrics-paused');
+        await wait(1500);
+        const stHold = await state('lyrics-paused-hold');
+        checks.pauseFrozen = stPaused.lyricsShown === true && stPaused.togglePressed === 'true' && stPaused.tag === '已暂停'
+          && stPaused.isLyrics === true && stHold.curText === stPaused.curText && stHold.time === stPaused.time && stHold.lyricsShown === true;
+        await capCard(plainMode ? 'preview-music-lyrics-paused-plain.png' : 'preview-music-lyrics-paused.png');
+        // 恢复：仍保持歌词视图
+        console.log('[smoke] action resume', await js("(() => { document.querySelector('#music-play').click(); return 'clicked'; })()"));
+        await wait(450);
+        const stResumed = await state('lyrics-resumed');
+        checks.resumeKeepsLyrics = stResumed.lyricsShown === true && stResumed.togglePressed === 'true' && stResumed.tag === '播放中' && stResumed.isLyrics === true;
+        // 切歌：重置回封面视图；新曲目歌词重新懒加载后按钮再次可用且未按下
+        console.log('[smoke] action next', await js("(() => { document.querySelector('#music-next').click(); return 'clicked'; })()"));
+        let afterNext = null;
+        for (let i = 0; i < 25; i++) {
+          await wait(150);
+          afterNext = JSON.parse(await js("(() => { const t=document.querySelector('#music-lyrics-toggle'), card=document.querySelector('#home-music'); return JSON.stringify({ name: document.querySelector('#music-name').textContent, shown: !t.hidden, pressed: t.getAttribute('aria-pressed'), lyricsShown: !document.querySelector('#music-lyrics-view').hidden, isLyrics: card.classList.contains('is-lyrics'), head: document.querySelector('#music-head').textContent, playMode: document.querySelector('#music-play').dataset.mode }); })()"));
+          if (afterNext.shown && afterNext.name.includes('第二首')) break;
+        }
+        console.log('[smoke] lyrics-next-track', JSON.stringify(afterNext));
+        const stNext = await state('after-next-reset');
+        checks.nextResets = !!afterNext && afterNext.shown === true && afterNext.pressed === 'false' && afterNext.lyricsShown === false
+          && afterNext.isLyrics === false && afterNext.head === '正在播放' && afterNext.name === '第二首测试曲'
+          && stNext.toggleShown === true && stNext.togglePressed === 'false' && stNext.lyricsShown === false;
+        // 设置开关：关闭 → 按钮隐藏并强制回封面；重新开启 → 按钮恢复未按下
+        await js("window.desktop.setSetting('lyrics', false); true");
+        await wait(500);
+        const stOff = await state('setting-off');
+        checks.settingOff = stOff.toggleShown === false && stOff.lyricsShown === false && stOff.head === '正在播放' && stOff.isLyrics === false;
+        await js("window.desktop.setSetting('lyrics', true); true");
+        await wait(500);
+        const stOn = await state('setting-on');
+        checks.settingOn = stOn.toggleShown === true && stOn.togglePressed === 'false' && stOn.lyricsShown === false;
+        const keys = Object.keys(checks);
+        const failedKeys = keys.filter(k => !checks[k]);
+        console.log('[smoke] lyrics-checks', JSON.stringify({ plainMode, ...checks, all: failedKeys.length === 0, failed: failedKeys }));
+        console.log('[smoke] lyrics done');
+        app.quit();
+      } catch (e) { console.error('[smoke] lyrics failed', e); app.quit(); }
+    }, 9000);
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_MEDIA) {
     // 音乐卡 v3 播放态回归（MEDIA_MOCK 假数据）：封面/中性封面 / 进度条与时间增量 / 暂停 / 下一首
     const js = (c) => win.webContents.executeJavaScript(c);
@@ -337,7 +469,9 @@ function startSmoke(c) {
         artOpacity: getComputedStyle(q('#music-art')).opacity, metaOpacity: getComputedStyle(q('.mc-meta')).opacity,
         neutralShown: !neutral.hidden, neutralWidth: neutral.hidden ? 0 : Math.round(neutral.getBoundingClientRect().width),
         recordShown: !q('#music-record').hidden, ico: icoBox ? Math.round(icoBox.width) : 0,
-        discShown: getComputedStyle(q('#music-disc')).display !== 'none',
+        cardW: Math.round(card.getBoundingClientRect().width), cardH: Math.round(card.getBoundingClientRect().height),
+        toggleShown: !q('#music-lyrics-toggle').hidden, togglePressed: q('#music-lyrics-toggle').getAttribute('aria-pressed'),
+        lyricsShown: !q('#music-lyrics-view').hidden, isLyrics: card.classList.contains('is-lyrics'),
         playMode: q('#music-play').dataset.mode, playTitle: q('#music-play').title,
         playDisabled: q('#music-play').disabled,
         prevHidden: q('#music-prev').hidden, nextHidden: q('#music-next').hidden,
@@ -426,6 +560,16 @@ function startSmoke(c) {
         drawerTitle: document.querySelector('#drawer-title').textContent,
         picked: [...document.querySelectorAll('#drawer-grid .drawer-app.is-picked')].map(e => e.dataset.name),
         musicApps: cfg.musicApps || null,
+        musicW: document.querySelector('#home-music').offsetWidth,
+        musicH: document.querySelector('#home-music').offsetHeight,
+        videoW: document.querySelector('#home-wide').offsetWidth,
+        videoH: document.querySelector('#home-wide').offsetHeight,
+        videoCols: getComputedStyle(document.querySelector('#wide-icons')).gridTemplateColumns.split(' ').filter(Boolean).length,
+        videoRows: getComputedStyle(document.querySelector('#wide-icons')).gridTemplateRows.split(' ').filter(Boolean).length,
+        videoClass: document.querySelector('#home-wide').className,
+        musicClass: document.querySelector('#home-music').className,
+        order: [...document.querySelector('#home-row').children].map(e => e.id).join(','),
+        toggleShown: !document.querySelector('#music-lyrics-toggle').hidden,
       });
     })()`));
     setTimeout(async () => { await state('initial'); await capCard('preview-music-card.png'); }, 9000);
@@ -549,8 +693,10 @@ function startSmoke(c) {
           await d.recordUsage({ path: 123, name: 'x' });
           await d.setVolume('abc');
           await d.setBrightness(9999);
+          const lyrBad = await d.getLyrics({ title: 123, artist: {}, album: [], duration: 'x' });
+          const lyrLong = await d.getLyrics({ title: 'x'.repeat(999), artist: 'y', duration: 1e12 });
           const s1 = await d.getSettings();
-          return JSON.stringify({ before: s0, after: s1 });
+          return JSON.stringify({ before: s0, after: s1, lyricsBad: !lyrBad || (lyrBad.synced === '' && lyrBad.plain === ''), lyricsLong: !lyrLong || (lyrLong.synced === '' && lyrLong.plain === '') });
         })()`));
         await wait(400);
         const after = readCfg();
@@ -566,11 +712,13 @@ function startSmoke(c) {
           tooLong: notif.some(n => (n.text || '').length > 512),
           schemeUsage: usageKeys.some(k => /^[a-z][a-z0-9+.-]+:/i.test(k)),
           settingsSame: JSON.stringify(cfgRes.before) === JSON.stringify(cfgRes.after),
+          lyricsBadEmpty: cfgRes.lyricsBad === true,
+          lyricsLongEmpty: cfgRes.lyricsLong === true,
         }));
         // ④ preload API 面完整 + 退订后不再回调
         const apiRes = JSON.parse(await js(`(async () => {
           const d = window.desktop;
-          const expect = ${JSON.stringify(["getConfig","getApps","getIcons","launchApp","openPictures","openVideos","openMusic","getDeviceInfo","getNetworkInfo","getQuickState","onQuickState","setVolume","setBrightness","pushNotification","getNotifications","clearNotifications","markNotificationsRead","onNotificationsChanged","recordUsage","getUsage","removeUsage","onUsageChanged","onOpenSettings","getDisplayInfo","onDisplayChanged","onGlassChanged","getSettings","setSetting","clearWallpaper","onSettingsChanged","showOriginalDesktop","setPages","copyText","editAction","pickWallpaper","getWallpaperData","onWallpaperChanged","onIconsReady","getMediaState","onMediaState","mediaCommand"])};
+          const expect = ${JSON.stringify(["getConfig","getApps","getIcons","launchApp","openPictures","openVideos","openMusic","getDeviceInfo","getNetworkInfo","getQuickState","onQuickState","setVolume","setBrightness","pushNotification","getNotifications","clearNotifications","markNotificationsRead","onNotificationsChanged","recordUsage","getUsage","removeUsage","onUsageChanged","onOpenSettings","getDisplayInfo","onDisplayChanged","onGlassChanged","getSettings","setSetting","clearWallpaper","onSettingsChanged","showOriginalDesktop","setPages","copyText","editAction","pickWallpaper","getWallpaperData","onWallpaperChanged","onIconsReady","getMediaState","onMediaState","mediaCommand","getLyrics"])};
           const missing = expect.filter(k => typeof d[k] !== 'function');
           const onKeys = expect.filter(k => k.startsWith('on'));
           const noUnsub = onKeys.filter(k => { try { return typeof d[k](() => {}) !== 'function'; } catch (e) { return true; } });
@@ -614,7 +762,7 @@ function startSmoke(c) {
     setTimeout(() => drag(0.5, 0.2, 0.78), 11000); // 左滑 → 下一页
     setTimeout(() => drag(0.2, 0.5, 0.78), 12000); // 右滑 → 回首页
     setTimeout(() => win.focus(), 13000); // 真实激活路径
-    setTimeout(() => click(0.38, 0.63), 14000); // 全部应用卡 → 开抽屉
+    setTimeout(() => click(0.03, 0.5), 14000); // 点左侧空白壁纸（不触发卡片；全部应用由下方 Dock 末键打开）
     setTimeout(() => {
       win.webContents.executeJavaScript(
         "const i=document.querySelector('#drawer-search'); i.value='QQ'; i.dispatchEvent(new Event('input')); true"

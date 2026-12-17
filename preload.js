@@ -52,4 +52,6 @@ contextBridge.exposeInMainWorld('desktop', {
   onMediaState: (cb) => subscribe('media-state', cb),
   onMediaProgress: (cb) => subscribe('media-progress', cb),
   mediaCommand: (cmd) => ipcRenderer.invoke('media-command', cmd),
+  // 歌词：仅传曲目元数据，主进程联网匹配（渲染层不直接访问外网）
+  getLyrics: (track) => ipcRenderer.invoke('get-lyrics', track),
 });
