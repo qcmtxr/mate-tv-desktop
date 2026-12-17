@@ -6,6 +6,12 @@ const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 const koffi = require('koffi');
+const {
+  createConfig, SETTING_BOOL, SETTING_INT, SETTING_LIST,
+  MAX_PATH_LEN, MAX_NAME_LEN, MAX_TEXT_LEN,
+  isStr, clampInt, stripCtrl, validPathList, sanitizePages,
+  fullscreenOn: isFullscreen, currentSettings: buildSettings,
+} = require('./main/config');
 
 // 壁纸经自定义协议流式加载（注册必须在 app ready 之前）
 protocol.registerSchemesAsPrivileged([
@@ -37,29 +43,10 @@ const SW_HIDE = 0, SW_SHOW = 5;
 const HWND_BOTTOM = 1;
 const SWP_NOACTIVATE = 0x0010, SWP_SHOWWINDOW = 0x0040, SWP_NOMOVE = 0x0001, SWP_NOSIZE = 0x0002;
 
-// ---------- 配置 ----------
-// 开发态与打包态共用同一 userData，壁纸/最近应用/图标缓存不丢；
-// 自检可通过 SMOKE_USERDATA 指定独立目录：不打扰正在运行的真实实例，也不读写真实配置与图标缓存
-if (process.env.SMOKE_TEST && process.env.SMOKE_USERDATA) app.setPath('userData', process.env.SMOKE_USERDATA);
-else app.setPath('userData', path.join(app.getPath('appData'), 'mate-tv-desktop'));
-const configPath = path.join(app.getPath('userData'), 'config.json');
-function loadConfig() {
-  try { return JSON.parse(fs.readFileSync(configPath, 'utf8')); } catch { return {}; }
-}
-// 落盘合并：翻页/使用记录/通知是高频操作，150ms 防抖合批，退出前强制落盘（见 before-quit）
-let saveTimer = null;
-function saveConfig() { // 落盘统一写全局最新 config；调用方可继续传 config 作占位实参，函数不再声明形参
-  if (saveTimer) return;
-  saveTimer = setTimeout(() => { saveTimer = null; writeConfigNow(); }, 150);
-}
-function writeConfigNow() {
-  const tmp = configPath + '.tmp';
-  try {
-    fs.writeFileSync(tmp, JSON.stringify(config, null, 2));
-    fs.renameSync(tmp, configPath); // Node 在 Windows 上带 REPLACE_EXISTING，可直接覆盖
-  } catch (e) { console.error('[config] save failed', e); }
-}
-let config = loadConfig();
+// ---------- 配置（详见 main/config.js） ----------
+const configStore = createConfig(app);
+const { config, saveConfig } = configStore;
+const fullscreenOn = () => isFullscreen(config);
 
 // 冒烟自检台：仅 SMOKE_TEST 时按需加载；生产打包的 build.files 不含 smoke/ 目录，require 失败也不影响启动
 let smoke = null;
@@ -82,10 +69,6 @@ let tray = null;
 const RENDERER_INDEX = path.join(__dirname, 'renderer', 'index.html');
 const ALLOWED_URI_SCHEMES = ['ms-settings:'];        // 渲染层实际只用到 Windows 设置
 const NOTIF_TYPES = new Set(['launch', 'page', 'card', 'info', 'wall']);
-const SETTING_BOOL = new Set(['fullscreen', 'glass', 'glow', 'aiAgent', 'autostart']);
-const SETTING_INT = new Set(['lastPage', 'defaultScene']);
-const SETTING_LIST = new Set(['removedCards', 'dockApps', 'folderApps', 'videoApps', 'musicApps']);
-const MAX_PATH_LEN = 1024, MAX_NAME_LEN = 256, MAX_TEXT_LEN = 512, MAX_PAGES = 24, MAX_PAGE_APPS = 64;
 
 // 本地 index.html 的 URL（file://，允许 ?smoke=1）；其余路径/协议一律不认
 function isLocalIndexUrl(url) {
@@ -108,44 +91,6 @@ function safeHandle(channel, handler) {
     if (!trustedSender(event)) { console.warn('[ipc] rejected ' + channel); return undefined; }
     return handler(event, ...args);
   });
-}
-
-// ---------- 入参校验 ----------
-const isStr = (v) => typeof v === 'string';
-const clampInt = (v, lo, hi) => (typeof v === 'number' && Number.isFinite(v)) ? Math.max(lo, Math.min(hi, Math.round(v))) : null;
-const stripCtrl = (s) => s.replace(/[\u0000-\u001f\u007f]/g, '').trim();
-// 字符串数组或 null；非法返回 undefined（调用方忽略该设置）
-function validPathList(v) {
-  if (v === null) return null;
-  if (!Array.isArray(v) || v.length > 64) return undefined;
-  const out = [];
-  for (const p of v) {
-    if (!isStr(p) || !p || p.length > MAX_PATH_LEN) return undefined;
-    out.push(p);
-  }
-  return out;
-}
-// 拓展页：只保留已知字段，限制页数与字符串长度；非法返回 null（调用方忽略）
-function sanitizePages(pages) {
-  if (!Array.isArray(pages) || pages.length > MAX_PAGES) return null;
-  const out = [];
-  for (const p of pages) {
-    if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
-    const o = {};
-    if (isStr(p.id)) o.id = p.id.slice(0, 64);
-    if (isStr(p.name)) o.name = stripCtrl(p.name).slice(0, MAX_NAME_LEN);
-    if (p.apps !== undefined) {
-      if (!Array.isArray(p.apps) || p.apps.length > MAX_PAGE_APPS) return null;
-      const apps = [];
-      for (const a of p.apps) {
-        if (!isStr(a) || !a || a.length > MAX_PATH_LEN) return null;
-        apps.push(a);
-      }
-      o.apps = apps;
-    }
-    out.push(o);
-  }
-  return out;
 }
 
 
@@ -226,14 +171,6 @@ function resizeAll() {
   win.webContents.send('display-changed', displayInfo());
 }
 
-// 全屏模式：铺满整屏（覆盖任务栏区域）+ 隐藏任务栏。默认开启；
-// 兼容旧配置键 hideTaskbar
-function fullscreenOn() {
-  if (typeof config.fullscreen === 'boolean') return config.fullscreen;
-  if (typeof config.hideTaskbar === 'boolean') return config.hideTaskbar;
-  return true;
-}
-
 function displayInfo() {
   const d = screen.getPrimaryDisplay();
   // --tb 只用于 Dock 的贴底偏移（全屏时任务栏藏起来 → 0，布局本体不依赖它）
@@ -263,22 +200,7 @@ safeHandle('get-display-info', displayInfo);
 
 // ---------- 托盘 ----------
 function currentSettings() {
-  return {
-    glass: config.glass === true,
-    glow: config.glow !== false,
-    defaultScene: config.defaultScene || 'home',
-    autostart: app.getLoginItemSettings().openAtLogin,
-    fullscreen: fullscreenOn(),
-    wallpaper: config.wallpaper || null,
-    aiAgent: config.aiAgent || null,
-    pages: config.pages || [],
-    removedCards: config.removedCards || [],
-    lastPage: config.lastPage || 0,
-    dockApps: config.dockApps || null,
-    folderApps: config.folderApps || null,
-    videoApps: config.videoApps || null,
-    musicApps: config.musicApps || null,
-  };
+  return buildSettings(config, app.getLoginItemSettings().openAtLogin);
 }
 function recordRecent(appPath, name) {
   if (!isStr(name) || !name) return;
@@ -1241,7 +1163,7 @@ if (!gotLock) {
     sys.kill();
     smtc.kill();
     if (fullscreenOn()) setTaskbarHidden(false); // 退出必须把任务栏还回去
-    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; writeConfigNow(); }
+    configStore.flush();
   });
   app.on('will-quit', () => globalShortcut.unregisterAll());
 }
