@@ -627,6 +627,7 @@ function startSmoke(c) {
         hfVideoTitle: document.querySelector('#home-video .hf-title')?.textContent || '',
         hfVideoCount: document.querySelector('#home-video .hf-count')?.textContent || '',
         videoIcon: (() => { const t = document.querySelector('#home-video .tile'); return t ? t.offsetWidth : 0; })(),
+        hfHeads: document.querySelectorAll('#home-row .hf-head').length,
         gridCols: (() => { const r = document.querySelector('#home-row'); return getComputedStyle(r).gridTemplateColumns.split(' ').filter(Boolean).length; })(),
         homeCards: [...document.querySelectorAll('#home-row > *')].map(e => e.dataset.cardType || '').join(','),
         dockHistCount: document.querySelectorAll('#dock-recent [data-path]').length,
@@ -690,9 +691,7 @@ function startSmoke(c) {
         order: [...row.children].map(e => e.id).join(','),
         types: [...row.children].map(e => e.dataset.cardType || '').join(','),
         cols: getComputedStyle(row).gridTemplateColumns.split(' ').filter(Boolean).length,
-        folderTitle: folder ? folder.querySelector('.hf-title')?.textContent || '' : '',
-        folderCount: folder ? folder.querySelector('.hf-count')?.textContent || '' : '',
-        videoTitle: video ? video.querySelector('.hf-title')?.textContent || '' : '',
+        heads: document.querySelectorAll('#home-row .hf-head, #home-row .hf-title, #home-row .hf-count').length,
         videoCols: video ? getComputedStyle(video.querySelector('.hf-grid')).gridTemplateColumns.split(' ').filter(Boolean).length : 0,
         musicW: q('#home-music') ? q('#home-music').offsetWidth : 0,
       });
@@ -713,7 +712,7 @@ function startSmoke(c) {
         await wait(700);
         const s2 = await snap(), c2 = readLayout();
         const checks = {
-          initial: s0.order === 'home-music,home-video,home-folder' && s0.cols === 4 && s0.musicW === 502 && s0.videoTitle === '影视' && s0.folderTitle === '常用' && Array.isArray(c0) && c0.length === 3,
+          initial: s0.order === 'home-music,home-video,home-folder' && s0.cols === 4 && s0.musicW === 502 && s0.heads === 0 && Array.isArray(c0) && c0.length === 3,
           menuRemoved: menu.open && menu.items.some(t => t.includes('删除卡片')),
           removed: s1.order === 'home-music,home-video' && s1.cols === 3 && Array.isArray(c1) && c1.length === 2,
           restored: s2.order === 'home-music,home-video,home-folder' && s2.cols === 4 && Array.isArray(c2) && c2.length === 3,

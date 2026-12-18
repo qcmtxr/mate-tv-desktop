@@ -151,32 +151,21 @@ svg { display: block; }
   transform: translate3d(0, -4px, 0);
 }
 
-/* 文件夹卡（folder 实例通用）：标题 + 计数 + 应用网格；cols=3 → 3×3 图标，cols=2 → 2×2 大图标 + 名称 */
+/* 文件夹卡（folder 实例通用）：纯应用网格，无标题/计数顶栏；cols=3 → 3×3 图标，cols=2 → 2×2 大图标 + 名称 */
 .home-folder {
   width: auto; border-radius: var(--r-photo); cursor: pointer;
-  padding: 13px 15px 11px; display: flex; flex-direction: column; overflow: hidden;
-}
-.hf-head { flex: none; height: 22px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.hf-title {
-  font-size: 15px; font-weight: 600; line-height: 22px; letter-spacing: .02em;
-  color: rgba(255, 255, 255, .96); text-shadow: 0 1px 5px rgba(0, 0, 0, .5);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.hf-count {
-  flex: none; font-size: 11px; font-weight: 500; line-height: 18px; letter-spacing: .02em;
-  color: rgba(255, 255, 255, .58); text-shadow: 0 1px 4px rgba(0, 0, 0, .45);
-  font-variant-numeric: tabular-nums;
+  padding: 12px 15px; display: flex; flex-direction: column; overflow: hidden;
 }
 .hf-grid {
   flex: 1; min-height: 0; display: grid; align-content: center; align-items: center; justify-items: center;
 }
 .home-folder[data-cols="3"] .hf-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(0, 1fr));
-  column-gap: 2px; row-gap: 2px; margin-top: 4px;
+  column-gap: 2px; row-gap: 4px;
 }
 .home-folder[data-cols="2"] .hf-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr));
-  column-gap: 6px; row-gap: 0; margin-top: 5px;
+  column-gap: 6px; row-gap: 2px;
 }
 .home-folder .hf-grid .mini-btn {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
@@ -189,7 +178,7 @@ svg { display: block; }
 .home-folder .hf-grid .mini-btn .tile,
 .home-folder .hf-grid .mini-btn .tile img { clip-path: none; border-radius: 14px; }
 .home-folder[data-cols="3"] .hf-grid .mini-btn .tile {
-  width: 48px; height: 48px; border-radius: 14px; font-size: var(--fp18);
+  width: 54px; height: 54px; border-radius: 15px; font-size: var(--fp20);
   box-shadow: 0 4px 10px rgba(0, 0, 0, .24), inset 0 1px 0 rgba(255, 255, 255, .18);
   transition: transform .18s cubic-bezier(.2, .8, .25, 1), box-shadow .18s;
 }
@@ -198,12 +187,12 @@ svg { display: block; }
 .home-folder[data-cols="2"] .hf-grid .mini-btn.tv-focus,
 .home-folder[data-cols="2"] .hf-grid .mini-btn:focus-visible { background: rgba(255, 255, 255, .1); }
 .home-folder[data-cols="2"] .hf-grid .mini-btn .tile {
-  width: 60px; height: 60px; border-radius: 17px; font-size: var(--fp20);
+  width: 66px; height: 66px; border-radius: 18px; font-size: var(--fp24);
   box-shadow: 0 6px 16px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .22);
   transition: transform .2s cubic-bezier(.2, .8, .25, 1), box-shadow .2s;
 }
 .home-folder[data-cols="2"] .hf-grid .mini-btn .tile,
-.home-folder[data-cols="2"] .hf-grid .mini-btn .tile img { border-radius: 17px; }
+.home-folder[data-cols="2"] .hf-grid .mini-btn .tile img { border-radius: 18px; }
 .home-folder .hf-grid .mini-btn:hover .tile,
 .home-folder .hf-grid .mini-btn.tv-focus .tile,
 .home-folder .hf-grid .mini-btn:focus-visible .tile {
@@ -211,15 +200,13 @@ svg { display: block; }
   box-shadow: 0 8px 18px rgba(0, 0, 0, .3), inset 0 1px 0 rgba(255, 255, 255, .22);
 }
 .hf-name {
-  max-width: 92px; font-size: 11.5px; font-weight: 500; line-height: 15px; text-align: center;
+  max-width: 98px; font-size: 12.5px; font-weight: 500; line-height: 17px; text-align: center;
   color: rgba(255, 255, 255, .92);
   text-shadow: 0 1px 4px rgba(0, 0, 0, .62), 0 2px 10px rgba(0, 0, 0, .45);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .home-folder[data-cols="3"] .hf-name { display: none; }
-/* 浅色壁纸：标题 / 计数 / 名称切深色 ink */
-body.wall-light .hf-title { color: var(--ink); text-shadow: none; }
-body.wall-light .hf-count { color: var(--ink-2); text-shadow: none; }
+/* 浅色壁纸：名称切深色 ink */
 body.wall-light .hf-name { color: var(--ink-2); text-shadow: none; }
 body.wall-light .home-folder[data-cols="2"] .hf-grid .mini-btn:hover,
 body.wall-light .home-folder[data-cols="2"] .hf-grid .mini-btn.tv-focus,

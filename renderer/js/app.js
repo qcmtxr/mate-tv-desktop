@@ -1182,10 +1182,14 @@ function syncZone(zone, items, create, update) {
   for (const el of stale.values()) el.remove();
 }
 // 文件夹卡通用构建：影视（zone=video，2×2 大图标 + 名称）与常用（zone=folder，3×3 图标）
+function folderCardTitle(el) {
+  const desc = currentHomeLayout().find(c => c.id === el.dataset.cardId);
+  if (desc && desc.title) return desc.title;
+  return (desc ? desc.zone : el.dataset.zone) === 'video' ? '影视' : '常用';
+}
 function buildFolderCard(el) {
   const desc = currentHomeLayout().find(c => c.id === el.dataset.cardId) || {
     id: el.dataset.cardId, zone: el.dataset.zone, cols: Number(el.dataset.cols) || 3,
-    title: el.querySelector('.hf-title')?.textContent || '文件夹',
   };
   const zone = desc.zone === 'video' ? 'video' : 'folder';
   const cols = zone === 'video' ? 2 : 3;
@@ -1195,10 +1199,8 @@ function buildFolderCard(el) {
   const grid = el.querySelector('.hf-grid');
   if (!grid) return;
   el.dataset.cols = String(cols);
-  const titleEl = el.querySelector('.hf-title');
-  if (titleEl && titleEl.textContent !== title) titleEl.textContent = title;
-  const cntEl = el.querySelector('.hf-count');
-  if (cntEl) cntEl.textContent = `${list.length}/${max}`;
+  el.setAttribute('aria-label', title);
+  el.title = `${title}（长按 / 右键打开菜单）`;
   syncZone(grid, list, (app) => {
     const b = document.createElement('button');
     b.className = 'mini-btn';
@@ -2077,7 +2079,7 @@ function removeHomeCard(id, title) {
 function openHomeCardMenu(card, e) {
   if (e.target.closest('.mini-btn')) return; // 图标有自己的菜单
   const type = card.dataset.cardType;
-  const title = type === 'music' ? '音乐卡' : (card.querySelector('.hf-title')?.textContent || '文件夹卡');
+  const title = type === 'music' ? '音乐卡' : (folderCardTitle(card) + '文件夹');
   const items = [];
   if (type === 'music') {
     const m = currentMusicApp();
