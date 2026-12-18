@@ -23,7 +23,6 @@ function applyIcons() {
   // 消息按钮：自绘宽尾气泡 + 三点（与 index.html 内联图形一致）
   const nf = $('#btn-notif');
   if (nf) nf.innerHTML = NOTIF_BUBBLE_SVG + '<span id="notif-badge" class="badge" hidden></span>';
-  set('#hs-play', 'play');
   set('#drawer-close', 'close');
   set('#settings-close', 'close');
   set('#control-close', 'close');
@@ -255,7 +254,6 @@ const SORT_ZONES = {
   wide: { label: '影视卡',
     get() { return videoList().map(a => a.path); },
     set(a) { videoOrder = a; window.desktop.setSetting('videoApps', a); } },
-  recent: { readonly: true, label: '最近使用' },
 };
 function rebuildDesktop() { buildDock(); buildHome(); if (currentExt()) renderExt(); }
 function stageScale() {
@@ -582,7 +580,7 @@ function makeTile(app) {
 // 图标就绪后把已有节点里的图标就地换成 <img>：不重建按钮、不重挂监听、保留焦点
 function syncZoneIcons() {
   const byPath = new Map(allApps().map(a => [a.path, a]));
-  for (const sel of ['#dock-freq', '#dock-recent', '#wide-icons', '#hs-ico', '#hs-list', '#home-folder', '#ext-grid']) {
+  for (const sel of ['#dock-freq', '#dock-recent', '#wide-icons', '#home-folder', '#ext-grid']) {
     const root = $(sel);
     if (!root) continue;
     for (const el of root.querySelectorAll('[data-path]')) {
@@ -711,23 +709,7 @@ window.desktop.onUsageChanged(async () => {
   if (!folderList) buildHomeFolder();
 });
 
-// ---------- 实机首页三件 ----------
-function recentApp() {
-  return recentApps(1)[0] || null;
-}
-function recentApps(n) {
-  const used = new Set(pathsOf([...dockFreqApps(), ...videoList(), ...folderCurrent()]));
-  // 音乐宽卡已常驻展示当前绑定的音乐应用：最近使用不再重复它，避免首页两张卡同时出现同一应用
-  const musicApp = currentMusicApp();
-  if (musicApp) used.add(musicApp.path);
-  return uniqueApps(pathsOf(usageList), used, n);
-}
-function dropRecent(app) {
-  window.desktop.removeUsage(app.path);
-  usageList = usageList.filter(u => u.path !== app.path);
-  buildHome(); buildDock();
-  toast(`已从最近使用移除「${app.name}」`);
-}
+// ---------- 实机首页卡片 ----------
 function folderCurrent() {
   const used = new Set(pathsOf([...dockFreqApps(), ...videoList()]));
   const paths = folderList || [...pathsOf(usageList), ...pathsOf(appsData.dock), ...pathsOf(allApps())];
@@ -999,7 +981,7 @@ function lyricsTrackKeyOf() {
   return [media.title, media.artist || '', media.album || '', Math.round((Number(media.dur) || 0) / 1000)].join('\u001f');
 }
 // 制作信息行（作词/作曲/编曲/混音…）不作为歌词展示：网易云等 LRC 常把 credits 带时间戳放在开头
-const LYRIC_CREDIT_RE = /^(词|曲|作词|作曲|编曲|混音|混音师|制作人|制作|出品|出品方|监制|和声|和声编写|人声编辑|录音|录音师|录音室|母带|母带工程师|吉他|贝斯|鼓|架子鼓|弦乐|键盘|钢琴|封面|发行|企划|统筹|母带处理|Produced\s*by|Written\s*by|Composed\s*by|Arranged\s*by|Mixed\s*by|Mastered\s*by|Lyrics\s*by|Lyricist|Composer|Arranger|Vocals|Backing\s*Vocals|OP|SP)\b[^:：]{0,24}[:：]/i;
+const LYRIC_CREDIT_RE = /^(词|曲|作词|作曲|编曲|混音|混音师|制作人|制作|出品|出品方|监制|和声|和声编写|人声编辑|录音|录音师|录音室|母带|母带工程师|吉他|贝斯|鼓|架子鼓|弦乐|键盘|钢琴|封面|发行|企划|统筹|母带处理|Produced\s*by|Written\s*by|Composed\s*by|Arranged\s*by|Mixed\s*by|Mastered\s*by|Lyrics\s*by|Lyricist|Composer|Arranger|Vocals|Backing\s*Vocals|OP|SP)[^:：]{0,24}[:：]/i;
 // 解析 [mm:ss.xx] / [mm:ss:xx] / [mm:ss]（一行可带多个时间标签；忽略 [ar:..] 等元信息行）
 function parseLrc(synced) {
   const out = [];
@@ -1192,6 +1174,8 @@ function syncZone(zone, items, create, update) {
 }
 function buildHomeWide() {
   const videoApps = videoList();
+  const cnt = $('#hw-count');
+  if (cnt) cnt.textContent = videoApps.length ? `${videoApps.length} 个应用` : '';
   const wi = $('#wide-icons');
   syncZone(wi, videoApps, (app) => {
     const btn = miniIconButton(app, app.name, (e) => showMenu(e.clientX, e.clientY, [
@@ -1201,6 +1185,7 @@ function buildHomeWide() {
     const name = document.createElement('span');
     name.className = 'wide-name';
     name.textContent = app.name;
+    btn.title = app.name;
     btn.appendChild(name);
     return btn;
   });
@@ -1221,35 +1206,6 @@ function buildHomeWide() {
   s.textContent = '添加影视应用';
   box.appendChild(s);
   wi.appendChild(box);
-}
-function buildHomeRecent() {
-  const recents = recentApps(3);
-  const hsText = $('#hs-text');
-  if (recents.length) {
-    hsText.textContent = recents[0].name;
-    hsText.title = `最近使用：${recents.map(a => a.name).join('、')}`;
-  } else {
-    hsText.textContent = '开始使用';
-    hsText.title = '点击浏览全部应用';
-  }
-  const hi = $('#hs-ico');
-  syncZone(hi, recents.slice(0, 1), (app) => miniIconButton(app, `打开 ${app.name}`, (e) => showMenu(e.clientX, e.clientY, [
-    { label: '打开', ico: 'play', fn: () => launchApp(app) },
-    { label: '添加到常用文件夹', ico: 'add', fn: () => addFolderApp(app) },
-    { sep: true },
-    { label: '不再显示', ico: 'delete', danger: true, fn: () => dropRecent(app) },
-  ])));
-  const empty = hi.querySelector('.hs-empty');
-  if (recents.length) { if (empty) empty.remove(); }
-  else if (!empty) { const d = document.createElement('div'); d.className = 'tile hs-empty'; d.innerHTML = icon('view_grid'); hi.appendChild(d); }
-  syncZone($('#hs-list'), recents.slice(1, 3), (app) => miniIconButton(app, app.name, (e) => {
-    showMenu(e.clientX, e.clientY, [
-      { label: '打开', ico: 'play', fn: () => launchApp(app) },
-      { label: '添加到常用文件夹', ico: 'add', fn: () => addFolderApp(app) },
-      { sep: true },
-      { label: '不再显示', ico: 'delete', danger: true, fn: () => dropRecent(app) },
-    ]);
-  }));
 }
 function buildHomeFolder() {
   const list = folderCurrent();
@@ -1295,8 +1251,7 @@ function buildHome() {
   buildHomeWide();
   // ---- 音乐卡：launcher 态 / SMTC 播放态统一由 renderMusicCard() 增量渲染 ----
   renderMusicCard();
-  // ---- 最近使用方卡 + 3×3 常用文件夹 ----
-  buildHomeRecent();
+  // ---- 3×3 常用文件夹 ----
   buildHomeFolder();
 }
 // 影视卡只展示应用图标，不再提供“全部”入口；点击卡片空白处不打开列表
@@ -1304,18 +1259,8 @@ function buildHome() {
 $('#home-folder').addEventListener('click', (e) => {
   if (!organizing && e.target === e.currentTarget) openDrawer('folder');
 });
-$('#home-recent').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') { e.preventDefault(); $('#home-recent').click(); }
-});
-$('#home-recent').addEventListener('click', (e) => {
-  if (e.target.closest('.mini-btn, .hs-play')) return;
-  const r = recentApp();
-  if (r) launchApp(r); else openDrawer(false);
-});
-$('#hs-play').addEventListener('click', (e) => {
-  e.stopPropagation();
-  const r = recentApp();
-  if (r) launchApp(r); else openDrawer(false);
+$('#home-wide').addEventListener('click', (e) => {
+  if (!organizing && !e.target.closest('button')) openDrawer('video');
 });
 function openMusicHome() {
   const app = currentMusicApp();
@@ -1402,12 +1347,13 @@ const DOCK_MAX = 6; // 常驻应用上限（另加末尾全部应用键，共 7 
 function dockFreqApps() {
   return uniqueApps(dockApps || pathsOf(appsData.dock), new Set(), DOCK_MAX);
 }
-// 历史 Dock 是独立时间线：显示真实最近使用，可与常驻区或首页卡片重复
+// 历史 Dock：只显示最近 30 分钟内打开过的应用（最多 3 个）；过期的旧记录不常驻，0/1/2/3 自然变化
+const HISTORY_WINDOW_MS = 30 * 60 * 1000;
 function dockHistoryApps() {
-  const known = knownPaths(), seen = new Set(), out = [];
+  const known = knownPaths(), seen = new Set(), out = [], now = Date.now();
   for (const u of usageList) {
     if (out.length >= 3) break;
-    if (!known.has(u.path) || seen.has(u.path)) continue;
+    if (!known.has(u.path) || seen.has(u.path) || !u.ts || now - u.ts > HISTORY_WINDOW_MS) continue;
     seen.add(u.path); out.push({ ...appByPath(u.path), ts: u.ts });
   }
   return out;
@@ -1464,8 +1410,10 @@ function buildDockRecent() {
     const title = app.name + (app.ts ? ` · 最近打开 ${formatHistoryTime(app.ts)}` : '');
     if (el.title !== title) { el.title = title; el.setAttribute('aria-label', title); }
   });
+  rec.title = rec.children.length ? '最近 30 分钟打开的应用（最多 3 个）' : '';
   $('#dock-sep').hidden = !rec.children.length;
 }
+setInterval(() => { buildDockRecent(); }, 30 * 1000);
 function buildDock() {
   const freq = $('#dock-freq');
   syncZone(freq, dockFreqApps(), (app) => dockButton(app, 'freq'));
@@ -2041,7 +1989,7 @@ document.addEventListener('wheel', (e) => {
 
 // ---------- 卡片动作 ----------
 let removedCards = [];
-const HOME_NAMES = { wide: '影视卡', recent: '最近使用卡', music: '音乐卡', folder: '常用文件夹' };
+const HOME_NAMES = { wide: '影视卡', music: '音乐卡', folder: '常用文件夹' };
 function applyRemovedCards() {
   $$('[data-home]').forEach(c => {
     const key = c.dataset.home;

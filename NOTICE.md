@@ -16,6 +16,10 @@
 - 用户壁纸、布局、最近使用记录等个人数据保存在上述用户目录，仓库中不含任何真实用户数据。
 - `tools/` 下的一次性素材加工脚本需要自备设计资产才能运行，仓库不提供任何华为官方设计稿、Sketch 源文件或字体压缩包。
 
+## 开源数据
+
+- 繁简转换映射（`main/t2s.js`）：取自 **OpenCC** 的 `TSCharacters.txt` 与 `TSPhrases.txt`（Apache License 2.0，https://github.com/BYVoid/OpenCC ），在构建时整理为内嵌映射表；仅用于将歌词统一显示为简体中文，不含 OpenCC 程序代码。
+
 ## 开源依赖
 
 Electron / Chromium、koffi、electron-builder 等 npm 依赖各自遵循其发布许可（见对应包的 LICENSE）；天气数据来自 Open-Meteo 免费接口（无需密钥，遵循其服务条款）。本项目代码本身采用 MIT 许可，见 `LICENSE`。

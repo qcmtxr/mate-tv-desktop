@@ -5,8 +5,10 @@
 // - 兜底源 网易云音乐公开歌词接口（0.1.11）：LRCLIB 无结果时按 歌名+歌手 搜索候选、按标题/歌手/时长打分，
 //   再取 /api/song/lyric 的 LRC；覆盖 LRCLIB 未收录的中文/独立音乐。仍只发歌名/歌手，不带账号与设备信息
 // - 失败一律静默返回空，不重试风暴；单请求 8s 超时 + 512KB 响应上限；LRCLIB 429/503 遵守 Retry-After 冷却
+// - 返回前统一经 main/t2s.js（OpenCC 映射）繁转简，歌词不因来源不同出现繁体/简体混排
 // - SMOKE_TEST 下完全禁止联网：仅当 SMOKE_LYRICS 时返回固定 mock（SMOKE_LYRICS_PLAIN 返回无时间轴歌词）
 const https = require('https');
+const { toSimplified } = require('./t2s');
 
 const MAX_TITLE = 200, MAX_ARTIST = 200, MAX_ALBUM = 200;
 const MAX_LYRICS_LEN = 60000;
@@ -233,7 +235,8 @@ function createLyrics({ safeHandle, getConfig, version }) {
     if (!res) {
       try { res = await fetchNetease(track); } catch { res = null; }
     }
-    return res || EMPTY;
+    if (!res) return EMPTY;
+    return { synced: toSimplified(res.synced), plain: toSimplified(res.plain), duration: res.duration };
   }
 
   safeHandle('get-lyrics', (_e, raw) => {

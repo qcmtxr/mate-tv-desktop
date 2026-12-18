@@ -623,6 +623,10 @@ function startSmoke(c) {
         hasLyrics: document.querySelector('#home-music').classList.contains('has-lyrics'),
         videoAfter: getComputedStyle(document.querySelector('#home-wide'), '::after').content,
         musicAfter: getComputedStyle(document.querySelector('#home-music'), '::after').content,
+        hwTitle: document.querySelector('#home-wide .hw-title')?.textContent || '',
+        hwCount: document.querySelector('#hw-count')?.textContent || '',
+        videoIcon: (() => { const t = document.querySelector('#wide-icons .tile'); return t ? t.offsetWidth : 0; })(),
+        dockHistCount: document.querySelectorAll('#dock-recent [data-path]').length,
       });
     })()`));
     setTimeout(async () => { await state('initial'); await capCard('preview-music-card.png'); }, 9000);

@@ -52,7 +52,7 @@
 
     <!-- 多屏场景 -->
     <main id="scenes">
-      <!-- 首页：音乐宽卡 + 最近使用 + 影视方卡 + 3×3 常用文件夹 -->
+      <!-- 首页：音乐宽卡 + 影视方卡 + 3×3 常用文件夹 -->
       <section class="scene active" data-scene="home">
         <div id="home-row">
           <!-- 音乐宽卡（v4）：Now Playing 构图（左 146 封面 / 右信息+常驻歌词+进度控制）；清透玻璃，无模糊背景/深色遮罩 -->
@@ -93,20 +93,11 @@
               </div>
             </div>
           </div>
-          <div class="home-square" id="home-recent" data-home="recent" tabindex="0" role="button" aria-label="最近使用">
-            <div class="hs-ico" id="hs-ico" data-sort-zone="recent"></div>
-            <div class="hs-list" id="hs-list" data-sort-zone="recent"></div>
-            <div class="hs-row">
-              <span class="hs-text" id="hs-text">开始使用</span>
-              <button class="hs-play" id="hs-play" title="打开最近使用"></button>
-            </div>
-          </div>
-          <!-- 影视方卡：2×2 图标矩阵（与音乐宽卡互换尺寸，不再占长卡） -->
-          <div class="home-square home-video" id="home-wide" data-home="wide" tabindex="0" title="影视（长按 / 右键打开菜单）">
+          <!-- 影视宽卡：4 列大图标媒体架（Apple TV / HarmonyOS 媒体小组件风格：大圆角图标 + 居中名称，无暗角遮罩） -->
+          <div class="home-wide home-video" id="home-wide" data-home="wide" tabindex="0" role="button" aria-label="影视" title="影视（长按 / 右键打开菜单）">
             <div class="hw-head">
-              <div class="home-wide-text">
-                <div class="hw-title">影视</div>
-              </div>
+              <div class="hw-title">影视</div>
+              <span class="hw-count" id="hw-count"></span>
             </div>
             <div class="wide-icons" id="wide-icons" data-sort-zone="wide"></div>
           </div>
@@ -244,7 +235,7 @@
           <div class="set-label-wrap"><div class="set-label">重置外观与行为</div><div class="set-desc">恢复默认开关，保留壁纸与拓展页</div></div>
           <button class="set-btn" id="set-reset">重置</button>
         </div>
-        <div id="settings-foot">MateTV Desktop · v0.1.12</div>
+        <div id="settings-foot">MateTV Desktop · v0.1.13</div>
       </div>
     </div>
 
