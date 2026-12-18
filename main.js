@@ -8,7 +8,7 @@ const { pathToFileURL } = require('url');
 const {
   createConfig, SETTING_BOOL, SETTING_INT, SETTING_LIST,
   MAX_PATH_LEN, MAX_NAME_LEN, MAX_TEXT_LEN,
-  isStr, clampInt, stripCtrl, validPathList, sanitizePages,
+  isStr, clampInt, stripCtrl, validPathList, sanitizePages, sanitizeHomeLayout,
   fullscreenOn: isFullscreen, currentSettings: buildSettings,
 } = require('./main/config');
 const { createWin32 } = require('./main/win32');
@@ -176,6 +176,11 @@ function setSetting(key, val) {
     const list = validPathList(val);
     if (list === undefined) return currentSettings();
     config[key] = list;
+    saveConfig(config);
+  } else if (key === 'homeLayout') {
+    const layout = sanitizeHomeLayout(val);
+    if (layout === null) return currentSettings();
+    config.homeLayout = layout;
     saveConfig(config);
   } else {
     return currentSettings(); // 未知 key：忽略

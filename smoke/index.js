@@ -613,19 +613,22 @@ function startSmoke(c) {
         musicApps: cfg.musicApps || null,
         musicW: document.querySelector('#home-music').offsetWidth,
         musicH: document.querySelector('#home-music').offsetHeight,
-        videoW: document.querySelector('#home-wide').offsetWidth,
-        videoH: document.querySelector('#home-wide').offsetHeight,
-        videoCols: getComputedStyle(document.querySelector('#wide-icons')).gridTemplateColumns.split(' ').filter(Boolean).length,
-        videoRows: getComputedStyle(document.querySelector('#wide-icons')).gridTemplateRows.split(' ').filter(Boolean).length,
-        videoClass: document.querySelector('#home-wide').className,
+        videoW: (document.querySelector('#home-video') || { offsetWidth: 0 }).offsetWidth,
+        videoH: (document.querySelector('#home-video') || { offsetHeight: 0 }).offsetHeight,
+        videoCols: (() => { const g = document.querySelector('#home-video .hf-grid'); return g ? getComputedStyle(g).gridTemplateColumns.split(' ').filter(Boolean).length : 0; })(),
+        videoRows: (() => { const g = document.querySelector('#home-video .hf-grid'); return g ? getComputedStyle(g).gridTemplateRows.split(' ').filter(Boolean).length : 0; })(),
+        videoClass: document.querySelector('#home-video')?.className || '',
+        folderClass: document.querySelector('#home-folder')?.className || '',
         musicClass: document.querySelector('#home-music').className,
         order: [...document.querySelector('#home-row').children].map(e => e.id).join(','),
         hasLyrics: document.querySelector('#home-music').classList.contains('has-lyrics'),
-        videoAfter: getComputedStyle(document.querySelector('#home-wide'), '::after').content,
+        videoAfter: (() => { const c = document.querySelector('#home-video'); return c ? getComputedStyle(c, '::after').content : 'none'; })(),
         musicAfter: getComputedStyle(document.querySelector('#home-music'), '::after').content,
-        hwTitle: document.querySelector('#home-wide .hw-title')?.textContent || '',
-        hwCount: document.querySelector('#hw-count')?.textContent || '',
-        videoIcon: (() => { const t = document.querySelector('#wide-icons .tile'); return t ? t.offsetWidth : 0; })(),
+        hfVideoTitle: document.querySelector('#home-video .hf-title')?.textContent || '',
+        hfVideoCount: document.querySelector('#home-video .hf-count')?.textContent || '',
+        videoIcon: (() => { const t = document.querySelector('#home-video .tile'); return t ? t.offsetWidth : 0; })(),
+        gridCols: (() => { const r = document.querySelector('#home-row'); return getComputedStyle(r).gridTemplateColumns.split(' ').filter(Boolean).length; })(),
+        homeCards: [...document.querySelectorAll('#home-row > *')].map(e => e.dataset.cardType || '').join(','),
         dockHistCount: document.querySelectorAll('#dock-recent [data-path]').length,
       });
     })()`));
@@ -674,6 +677,54 @@ function startSmoke(c) {
       saveConfig(config);
       console.log('[smoke] music done'); app.quit();
     }, 11400);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_LAYOUT) {
+    // bento 布局回归：卡片注册表 → homeLayout 持久化 / 删除文件夹卡收拢列数 / 恢复默认布局
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const cfgPath = path.join(app.getPath('userData'), 'config.json');
+    const readLayout = () => { try { return JSON.parse(fs.readFileSync(cfgPath, 'utf8')).homeLayout || null; } catch { return null; } };
+    const snap = async () => JSON.parse(await js(`(() => {
+      const q = (s) => document.querySelector(s), row = q('#home-row');
+      const video = q('#home-video'), folder = q('#home-folder');
+      return JSON.stringify({
+        order: [...row.children].map(e => e.id).join(','),
+        types: [...row.children].map(e => e.dataset.cardType || '').join(','),
+        cols: getComputedStyle(row).gridTemplateColumns.split(' ').filter(Boolean).length,
+        folderTitle: folder ? folder.querySelector('.hf-title')?.textContent || '' : '',
+        folderCount: folder ? folder.querySelector('.hf-count')?.textContent || '' : '',
+        videoTitle: video ? video.querySelector('.hf-title')?.textContent || '' : '',
+        videoCols: video ? getComputedStyle(video.querySelector('.hf-grid')).gridTemplateColumns.split(' ').filter(Boolean).length : 0,
+        musicW: q('#home-music') ? q('#home-music').offsetWidth : 0,
+      });
+    })()`));
+    setTimeout(async () => {
+      try {
+        await wait(500);
+        const s0 = await snap(), c0 = readLayout();
+        // 删除「常用」文件夹卡（右键 → 删除卡片）
+        await js("(() => { document.querySelector('#home-folder').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: innerWidth / 2, clientY: innerHeight / 2 })); return true; })()");
+        await wait(350);
+        const menu = JSON.parse(await js("JSON.stringify({ items: [...document.querySelectorAll('#ctx-menu .menu-item')].map(e => e.textContent), open: !!document.querySelector('#ctx-menu') })"));
+        await js("(() => { const b = [...document.querySelectorAll('#ctx-menu .menu-item')].find(e => e.textContent.includes('删除卡片')); if (b) b.click(); return !!b; })()");
+        await wait(700);
+        const s1 = await snap(), c1 = readLayout();
+        // 恢复默认布局（设置面板「恢复全部」同一入口）
+        await js("(() => { document.querySelector('#set-restore-cards').click(); return true; })()");
+        await wait(700);
+        const s2 = await snap(), c2 = readLayout();
+        const checks = {
+          initial: s0.order === 'home-music,home-video,home-folder' && s0.cols === 4 && s0.musicW === 502 && s0.videoTitle === '影视' && s0.folderTitle === '常用' && Array.isArray(c0) && c0.length === 3,
+          menuRemoved: menu.open && menu.items.some(t => t.includes('删除卡片')),
+          removed: s1.order === 'home-music,home-video' && s1.cols === 3 && Array.isArray(c1) && c1.length === 2,
+          restored: s2.order === 'home-music,home-video,home-folder' && s2.cols === 4 && Array.isArray(c2) && c2.length === 3,
+        };
+        const failed = Object.keys(checks).filter(k => !checks[k]);
+        console.log('[smoke] layout-state', JSON.stringify({ s0, c0: c0 && c0.map(c => c.id), s1, c1: c1 && c1.map(c => c.id), s2, c2: c2 && c2.map(c => c.id), menuItems: menu.items.length }));
+        console.log('[smoke] layout-checks', JSON.stringify({ ...checks, all: failed.length === 0, failed }));
+        console.log('[smoke] layout done');
+        app.quit();
+      } catch (e) { console.error('[smoke] layout failed', e); app.quit(); }
+    }, 2600);
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_ICONS) {
     // 只跑图标全量提取 + 截图（由 extractIcons 回调收尾）
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_SECURITY) {
@@ -742,6 +793,8 @@ function startSmoke(c) {
           await d.setSetting('dockApps', 'not-an-array');
           await d.setSetting('unknownKey', 'x');
           await d.setSetting('lastPage', 'abc');
+          await d.setSetting('homeLayout', [{ id: 'x', type: 'evil' }]);
+          await d.setSetting('homeLayout', []);
           await d.setPages('not-an-array');
           await d.setPages([{ evil: 1, name: 'x'.repeat(999), apps: 'no' }]);
           await d.pushNotification({ type: 'evil-type', text: 'bad\u0000text' });
@@ -753,7 +806,7 @@ function startSmoke(c) {
           const lyrBad = await d.getLyrics({ title: 123, artist: {}, album: [], duration: 'x' });
           const lyrLong = await d.getLyrics({ title: 'x'.repeat(999), artist: 'y', duration: 1e12 });
           const s1 = await d.getSettings();
-          return JSON.stringify({ before: s0, after: s1, lyricsBad: !lyrBad || (lyrBad.synced === '' && lyrBad.plain === ''), lyricsLong: !lyrLong || (lyrLong.synced === '' && lyrLong.plain === '') });
+          return JSON.stringify({ before: s0, after: s1, layoutInvalidIgnored: JSON.stringify(s0.homeLayout) === JSON.stringify(s1.homeLayout) && Array.isArray(s0.homeLayout) && s0.homeLayout.length > 0, lyricsBad: !lyrBad || (lyrBad.synced === '' && lyrBad.plain === ''), lyricsLong: !lyrLong || (lyrLong.synced === '' && lyrLong.plain === '') });
         })()`));
         await wait(400);
         const after = readCfg();
@@ -771,6 +824,7 @@ function startSmoke(c) {
           settingsSame: JSON.stringify(cfgRes.before) === JSON.stringify(cfgRes.after),
           lyricsBadEmpty: cfgRes.lyricsBad === true,
           lyricsLongEmpty: cfgRes.lyricsLong === true,
+          layoutInvalidIgnored: cfgRes.layoutInvalidIgnored === true,
         }));
         // ④ preload API 面完整 + 退订后不再回调
         const apiRes = JSON.parse(await js(`(async () => {

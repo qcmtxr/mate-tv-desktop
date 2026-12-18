@@ -26,6 +26,57 @@ function validPathList(v) {
   return out;
 }
 
+// 首页 bento 栅格：4 列（单列 238×238，音乐卡占 2 列 = 502）。卡片注册表目前含 music 与 folder 两类，
+// folder 实例按 zone 绑定既有应用列表（video → videoApps/影视，folder → folderApps/常用）。
+const HOME_LAYOUT_MAX = 4;
+const DEFAULT_HOME_LAYOUT = Object.freeze([
+  Object.freeze({ id: 'music', type: 'music', span: 2 }),
+  Object.freeze({ id: 'video', type: 'folder', span: 1, title: '影视', zone: 'video', cols: 2 }),
+  Object.freeze({ id: 'folder', type: 'folder', span: 1, title: '常用', zone: 'folder', cols: 3 }),
+]);
+function homeDefaultLayout() {
+  return DEFAULT_HOME_LAYOUT.map((c) => ({ ...c }));
+}
+// 首页卡片布局：严格白名单；非法整体忽略（返回 null），不覆盖已有布局
+function sanitizeHomeLayout(v) {
+  if (!Array.isArray(v) || v.length < 1 || v.length > HOME_LAYOUT_MAX) return null;
+  const out = [], ids = new Set(), zones = new Set();
+  let spanSum = 0;
+  for (const raw of v) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !isStr(raw.type)) return null;
+    if (raw.type === 'music') {
+      if (raw.id !== 'music' || ids.has('music')) return null;
+      ids.add('music'); out.push({ id: 'music', type: 'music', span: 2 }); spanSum += 2;
+    } else if (raw.type === 'folder') {
+      if (raw.span !== undefined && raw.span !== 1) return null;
+      const zone = raw.zone;
+      if (zone !== 'video' && zone !== 'folder') return null;
+      if (zones.has(zone)) return null;
+      zones.add(zone);
+      const id = isStr(raw.id) && /^[a-z0-9_-]{1,24}$/.test(raw.id) ? raw.id : zone;
+      if (ids.has(id)) return null;
+      ids.add(id);
+      const defTitle = zone === 'video' ? '影视' : '常用';
+      const title = isStr(raw.title) ? (stripCtrl(raw.title).slice(0, 12) || defTitle) : defTitle;
+      const cols = zone === 'video' ? 2 : 3;
+      out.push({ id, type: 'folder', span: 1, title, zone, cols }); spanSum += 1;
+    } else {
+      return null; // 未知卡片类型：忽略整次提交，避免写坏布局
+    }
+  }
+  if (spanSum > 4) return null;
+  return out;
+}
+// 启动迁移：优先使用有效 homeLayout；缺失时按默认布局套用旧 removedCards（wide → video）
+function normalizeHomeLayout(config) {
+  const ok = sanitizeHomeLayout(config && config.homeLayout);
+  if (ok) return ok;
+  const removed = new Set(Array.isArray(config && config.removedCards) ? config.removedCards : []);
+  const legacyKey = { music: 'music', video: 'wide', folder: 'folder' };
+  const list = DEFAULT_HOME_LAYOUT.filter((c) => !removed.has(legacyKey[c.id])).map((c) => ({ ...c }));
+  return sanitizeHomeLayout(list) || homeDefaultLayout();
+}
+
 // 拓展页：只保留已知字段，限制页数与字符串长度；非法返回 null（调用方忽略）
 function sanitizePages(pages) {
   if (!Array.isArray(pages) || pages.length > MAX_PAGES) return null;
@@ -67,6 +118,7 @@ function currentSettings(config, autostart) {
     wallpaper: config.wallpaper || null,
     aiAgent: config.aiAgent || null,
     pages: config.pages || [],
+    homeLayout: Array.isArray(config.homeLayout) ? config.homeLayout : homeDefaultLayout(),
     removedCards: config.removedCards || [],
     lastPage: config.lastPage || 0,
     dockApps: config.dockApps || null,
@@ -88,6 +140,7 @@ function createConfig(app, env = process.env) {
     try { return JSON.parse(fs.readFileSync(configPath, 'utf8')); } catch { return {}; }
   }
   const config = loadConfig();
+  config.homeLayout = normalizeHomeLayout(config);
   // 落盘合并：翻页/使用记录/通知是高频操作，150ms 防抖合批，退出前强制落盘（见 flush）
   let saveTimer = null;
   function writeConfigNow() {
@@ -112,5 +165,6 @@ module.exports = {
   SETTING_BOOL, SETTING_INT, SETTING_LIST, SETTING_DEFAULTS,
   MAX_PATH_LEN, MAX_NAME_LEN, MAX_TEXT_LEN, MAX_PAGES, MAX_PAGE_APPS,
   isStr, clampInt, stripCtrl, validPathList, sanitizePages,
+  HOME_LAYOUT_MAX, DEFAULT_HOME_LAYOUT, homeDefaultLayout, sanitizeHomeLayout, normalizeHomeLayout,
   fullscreenOn, currentSettings,
 };

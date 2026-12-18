@@ -134,35 +134,96 @@ svg { display: block; }
 .scene.active[data-scene="home"] { display: flex; align-items: center; justify-content: center; }
 @keyframes scene-in { from { opacity: 0; transform: translateX(21px); } to { opacity: 1; transform: translateX(0); } }
 
-/* ---------- 首页四件（Service Widget 比例 + 实机排版） ---------- */
-#home-row { display: flex; gap: 32px; align-items: stretch; height: 238px; }
+/* ---------- 首页 bento 栅格（4 列 × 238，gap 26 → 2 列宽 502；行/列随 homeLayout 动态装配） ---------- */
+#home-row {
+  display: grid; grid-template-columns: repeat(4, 238px); grid-auto-rows: 238px;
+  gap: 26px; align-content: center; justify-content: center;
+}
 .home-wide, .home-square {
   position: relative; overflow: hidden; cursor: pointer;
   border-radius: var(--r-photo); box-shadow: var(--shadow); outline: none;
   transition: transform .25s cubic-bezier(.2, .8, .25, 1);
   will-change: transform;
 }
-.home-wide { width: 502px; cursor: default; }   /* 316:150 = 2.107:1 */
-.home-square { width: 238px; background: #101418; }  /* 1:1 */
+.home-wide { grid-column: span 2; width: auto; cursor: default; }
+.home-square { width: auto; background: #101418; }
 .home-wide:hover, .home-square:hover, .home-wide:focus-visible, .home-square:focus-visible {
   transform: translate3d(0, -4px, 0);
 }
-/* 影视卡顶栏（标题 + 数量）与卡片基础交互 */
-.home-video { cursor: pointer; }
-.hw-head {
-  position: absolute; left: 18px; right: 16px; top: 15px; z-index: 1;
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+
+/* 文件夹卡（folder 实例通用）：标题 + 计数 + 应用网格；cols=3 → 3×3 图标，cols=2 → 2×2 大图标 + 名称 */
+.home-folder {
+  width: auto; border-radius: var(--r-photo); cursor: pointer;
+  padding: 13px 15px 11px; display: flex; flex-direction: column; overflow: hidden;
 }
-.hw-title {
-  font-size: 17px; font-weight: 600; line-height: 22px; letter-spacing: .02em;
+.hf-head { flex: none; height: 22px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.hf-title {
+  font-size: 15px; font-weight: 600; line-height: 22px; letter-spacing: .02em;
   color: rgba(255, 255, 255, .96); text-shadow: 0 1px 5px rgba(0, 0, 0, .5);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.hw-count {
-  font-size: 11.5px; font-weight: 500; line-height: 18px; letter-spacing: .02em;
+.hf-count {
+  flex: none; font-size: 11px; font-weight: 500; line-height: 18px; letter-spacing: .02em;
   color: rgba(255, 255, 255, .58); text-shadow: 0 1px 4px rgba(0, 0, 0, .45);
+  font-variant-numeric: tabular-nums;
 }
-/* 浅色壁纸下所有方卡统一关闭暗角：文字已切为深色 ink，不需要底部深色渐隐 */
-body.wall-light .home-square::after { content: none; }
+.hf-grid {
+  flex: 1; min-height: 0; display: grid; align-content: center; align-items: center; justify-items: center;
+}
+.home-folder[data-cols="3"] .hf-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(0, 1fr));
+  column-gap: 2px; row-gap: 2px; margin-top: 4px;
+}
+.home-folder[data-cols="2"] .hf-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr));
+  column-gap: 6px; row-gap: 0; margin-top: 5px;
+}
+.home-folder .hf-grid .mini-btn {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  width: 100%; max-width: 96px; padding: 0; margin: 0; border-radius: 16px;
+  background: transparent; cursor: pointer; transition: background .18s;
+}
+.home-folder .hf-grid .mini-btn:hover, .home-folder .hf-grid .mini-btn.tv-focus { transform: none; }
+.home-folder .hf-grid .mini-btn:focus-visible { outline: none; }
+/* 方形源图标（如 PotPlayer）统一裁成与其它应用一致的圆角 */
+.home-folder .hf-grid .mini-btn .tile,
+.home-folder .hf-grid .mini-btn .tile img { clip-path: none; border-radius: 14px; }
+.home-folder[data-cols="3"] .hf-grid .mini-btn .tile {
+  width: 48px; height: 48px; border-radius: 14px; font-size: var(--fp18);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, .24), inset 0 1px 0 rgba(255, 255, 255, .18);
+  transition: transform .18s cubic-bezier(.2, .8, .25, 1), box-shadow .18s;
+}
+.home-folder[data-cols="2"] .hf-grid .mini-btn { gap: 5px; padding: 3px 2px; border-radius: 18px; }
+.home-folder[data-cols="2"] .hf-grid .mini-btn:hover,
+.home-folder[data-cols="2"] .hf-grid .mini-btn.tv-focus,
+.home-folder[data-cols="2"] .hf-grid .mini-btn:focus-visible { background: rgba(255, 255, 255, .1); }
+.home-folder[data-cols="2"] .hf-grid .mini-btn .tile {
+  width: 60px; height: 60px; border-radius: 17px; font-size: var(--fp20);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .22);
+  transition: transform .2s cubic-bezier(.2, .8, .25, 1), box-shadow .2s;
+}
+.home-folder[data-cols="2"] .hf-grid .mini-btn .tile,
+.home-folder[data-cols="2"] .hf-grid .mini-btn .tile img { border-radius: 17px; }
+.home-folder .hf-grid .mini-btn:hover .tile,
+.home-folder .hf-grid .mini-btn.tv-focus .tile,
+.home-folder .hf-grid .mini-btn:focus-visible .tile {
+  transform: scale(1.06);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, .3), inset 0 1px 0 rgba(255, 255, 255, .22);
+}
+.hf-name {
+  max-width: 92px; font-size: 11.5px; font-weight: 500; line-height: 15px; text-align: center;
+  color: rgba(255, 255, 255, .92);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, .62), 0 2px 10px rgba(0, 0, 0, .45);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.home-folder[data-cols="3"] .hf-name { display: none; }
+/* 浅色壁纸：标题 / 计数 / 名称切深色 ink */
+body.wall-light .hf-title { color: var(--ink); text-shadow: none; }
+body.wall-light .hf-count { color: var(--ink-2); text-shadow: none; }
+body.wall-light .hf-name { color: var(--ink-2); text-shadow: none; }
+body.wall-light .home-folder[data-cols="2"] .hf-grid .mini-btn:hover,
+body.wall-light .home-folder[data-cols="2"] .hf-grid .mini-btn.tv-focus,
+body.wall-light .home-folder[data-cols="2"] .hf-grid .mini-btn:focus-visible { background: rgba(28, 29, 36, .08); }
 
 /* ---------- 音乐卡 v4：宽卡 Now Playing 构图（502×238，独立 .mc-* 视觉层） ---------- */
 /* 参考 Apple Music / HarmonyOS 卡片：左 146px 大封面或唱片 + 右信息列
@@ -360,15 +421,6 @@ body.wall-light .home-music:not(.is-active) .mc-play[data-mode="open"] {
 /* 切歌淡入（仅曲目键变化时由 JS 重挂 .track-in） */
 @keyframes mc-track-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes mc-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.018); } }
-/* 常用文件夹卡：与其它三张卡片同一套材质与圆角（材质统一由下方共享规则给出，
-   这里不再另写背景/阴影，避免两套声明互相覆盖）；内部是 3×3 应用网格（gap = 单元×10.7%）。
-   卡内无底部文字，故不叠加海报渐隐（与影视方卡一致） */
-.home-folder {
-  width: 238px; border-radius: var(--r-photo);
-  padding: 24px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
-  align-content: center; justify-items: center;
-}
-
 /* ---------- 图标按钮（磁吸悬停） ---------- */
 .mini-btn { background: none; border: none; padding: 0; cursor: pointer; border-radius: var(--r-icon); outline: none; transition: transform .18s cubic-bezier(.2, .8, .25, 1); }
 .mini-btn:hover, .mini-btn:focus-visible { transform: scale(1.14); z-index: 2; }
@@ -827,59 +879,13 @@ body.glass-blur #mini-prompt, body.glass-blur #organize-bar {
   -webkit-backdrop-filter: blur(24px) saturate(1.6);
 }
 
-/* ===== 影视方卡（238×238）：Apple 应用库 / HarmonyOS 小组件式 2×2 大图标矩阵 ===== */
-.home-video .wide-icons {
-  position: absolute; left: 18px; right: 18px; top: 52px; bottom: 16px;
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: 1fr;
-  align-items: center; justify-items: center; column-gap: 6px;
-}
-.home-video .wide-icons .mini-btn {
-  display: flex; flex-direction: column; align-items: center; gap: 5px;
-  width: 100%; max-width: 110px; padding: 6px 2px; margin: 0; border-radius: 20px;
-  background: transparent; border: none; cursor: pointer;
-  transition: background .18s;
-}
-.home-video .wide-icons .mini-btn:hover,
-.home-video .wide-icons .mini-btn.tv-focus { background: rgba(255, 255, 255, .12); transform: none; }
-.home-video .wide-icons .mini-btn:focus-visible { outline: none; background: rgba(255, 255, 255, .12); }
-/* 仅放大图标本体，名称保持稳定 */
-.home-video .wide-icons .mini-btn .tile {
-  width: 76px; height: 76px; border-radius: 20px; font-size: var(--fp24);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .22);
-  transition: transform .2s cubic-bezier(.2, .8, .25, 1), box-shadow .2s;
-}
-/* 方形源图标（如 PotPlayer）统一裁成与其它应用一致的圆角 */
-.home-video .wide-icons .mini-btn .tile,
-.home-video .wide-icons .mini-btn .tile img { clip-path: none; border-radius: 20px; }
-.home-video .wide-icons .mini-btn:hover .tile,
-.home-video .wide-icons .mini-btn.tv-focus .tile,
-.home-video .wide-icons .mini-btn:focus-visible .tile {
-  transform: scale(1.06);
-  box-shadow: 0 10px 22px rgba(0, 0, 0, .34), inset 0 1px 0 rgba(255, 255, 255, .22);
-}
-.wide-name {
-  max-width: 108px; font-size: 12.5px; font-weight: 500; line-height: 17px; text-align: center;
-  color: rgba(255, 255, 255, .92);
-  text-shadow: 0 1px 4px rgba(0, 0, 0, .62), 0 2px 10px rgba(0, 0, 0, .45);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-/* 浅色壁纸：标题 / 计数 / 名称切深色 ink */
-body.wall-light .hw-title { color: var(--ink); text-shadow: none; }
-body.wall-light .hw-count { color: var(--ink-2); text-shadow: none; }
-body.wall-light .wide-name { color: var(--ink-2); text-shadow: none; }
-body.wall-light .home-video .wide-icons .mini-btn:hover,
-body.wall-light .home-video .wide-icons .mini-btn.tv-focus,
-body.wall-light .home-video .wide-icons .mini-btn:focus-visible { background: rgba(28, 29, 36, .08); }
-/* 面板可读性：较高 tint（独立于模糊开关） */
-#drawer-panel, #settings-panel, #control-pop, #notif-pop { background: rgba(255, 255, 255, .62); }
-
-/* ---------- 影视方卡空态 ---------- */
+/* 文件夹卡空态（无应用时：虚线添加键占满网格） */
 .wide-empty {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 8px; color: rgba(255, 255, 255, .76); font-size: 13px;
+  gap: 8px; color: rgba(255, 255, 255, .76); font-size: 12.5px;
   text-shadow: 0 1px 6px rgba(0, 0, 0, .45);
+  grid-column: 1 / -1; grid-row: 1 / -1;
 }
-.home-video .wide-empty { grid-column: 1 / -1; grid-row: 1 / -1; }
 body.wall-light .wide-empty { color: var(--ink-2); text-shadow: none; }
 .wide-empty-ico {
   width: 44px; height: 44px; border-radius: var(--r-icon);
@@ -895,7 +901,8 @@ body.wall-light .wide-empty-ico:hover { background: rgba(255, 255, 255, .5); col
 
 /* 热区扩大：图标可点区域比视觉略大 */
 .mini-btn { padding: 6px; margin: -6px; }
-.home-folder .mini-btn { padding: 0; margin: 0; } /* 文件夹网格不外扩（保持对齐） */
+.home-folder .mini-btn { padding: 0; margin: 0; }
+.home-folder .folder-add { width: 48px; height: 48px; border-radius: 14px; }
 
 /* ===== 上下文菜单（右键/长按，TV 列表菜单风格） ===== */
 #ctx-menu {
@@ -1104,9 +1111,6 @@ body.organizing .ext-app:hover { transform: none; }
 
 /* 首页卡片均无底部暗角/渐变：保持清透玻璃 */
 .home-square::after, .home-wide::after { content: none !important; }
-.wide-icons, .hw-head { z-index: 1; }
-.home-video .hw-head { left: 20px; right: 20px; top: 16px; }
-body.wall-light .hw-title { text-shadow: none; }
 
 /* 日期线天气：单色线性图标（替代彩色 emoji） */
 #dl-wicon { display: inline-flex; align-items: center; color: var(--paper-2); }
