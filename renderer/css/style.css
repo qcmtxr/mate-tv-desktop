@@ -93,8 +93,8 @@ svg { display: block; }
    背景透出壁纸环境光（--wall-accent），不再是固定深色底 */
 .status-btn {
   width: 55px; height: 55px; border-radius: 50%;
-  background: rgba(255, 255, 255, .15); border: 1px solid rgba(255, 255, 255, .26);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), 0 12px 32px rgba(0, 0, 0, .18);
+  background: rgba(255, 255, 255, .15); border: 1px solid rgba(255, 255, 255, .4);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 12px 32px rgba(0, 0, 0, .26);
   color: #fff; display: flex; align-items: center; justify-content: center;
   cursor: pointer; transition: background .2s;
 }
@@ -103,28 +103,48 @@ svg { display: block; }
 .status-btn:focus-visible { outline: none; background: rgba(255, 255, 255, .26); }
 .avatar {
   width: 55px; height: 55px; border-radius: 50%;
-  background: rgba(255, 255, 255, .15); border: 1px solid rgba(255, 255, 255, .26);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), 0 12px 32px rgba(0, 0, 0, .18);
+  background: rgba(255, 255, 255, .15); border: 1px solid rgba(255, 255, 255, .4);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 12px 32px rgba(0, 0, 0, .26);
   color: #fff; display: flex; align-items: center; justify-content: center;
   font-size: var(--fp16); font-weight: 600;
 }
 .avatar svg { width: 27px; height: 27px; }
 
-/* ---------- Hero：实机居中大时钟 + 单行日期线 ---------- */
-/* 状态栏图标底 → 时钟顶 = 14px（图标 55px、状态栏行高 66px 时对应此值） */
-#hero { text-align: center; margin-top: 9px; }
+/* ---------- 左上时间天气胶囊：参考 Apple TV 状态区 / 鸿蒙信号栏，浅色柔光玻璃，不用深色底 ---------- */
+#hero {
+  position: absolute; left: 45px; top: 28px; z-index: 4;
+  display: flex; align-items: center; gap: 18px;
+  padding: 11px 22px 11px 24px; border-radius: 28px;
+  /* 材质由文件下方「卡片与 Dock 统一通透玻璃材质」块统一提供 */
+  color: #fff; text-shadow: 0 1px 6px rgba(0, 0, 0, .3);
+  cursor: default;
+}
+#hero[hidden] { display: none !important; }
+#hero.tv-focus, #hero:focus-visible { outline: none; background: rgba(255, 255, 255, .26); border-color: rgba(255, 255, 255, .58); }
 #clock {
-  font-size: var(--clock); font-weight: 600;
-  font-variant-numeric: tabular-nums;
+  font-size: 44px; font-weight: 600; line-height: 46px;
+  letter-spacing: .4px; font-variant-numeric: tabular-nums;
 }
 #date-line {
-  margin-top: 10px; font-size: var(--fp16);
-  display: flex; justify-content: center; align-items: center; gap: 10px;
-  color: var(--paper-2); text-shadow: 0 1px 8px rgba(0, 0, 0, .5);
+  margin-top: 3px; display: flex; align-items: center; gap: 7px;
+  font-size: 14.5px; font-weight: 500; line-height: 19px;
+  color: rgba(255, 255, 255, .88);
 }
-#date-line .sep { margin: 0 2px; }
-#date-line .dl-sep { color: rgba(255, 255, 255, .4); margin: 0 4px; }
-#dl-wicon { font-size: var(--fp18); }
+#date-line .sep { margin: 0; }
+.hc-div { width: 1px; height: 46px; flex: none; background: rgba(255, 255, 255, .3); }
+.hc-weather { display: flex; flex-direction: column; gap: 1px; min-width: 64px; }
+.hc-wrow { display: flex; align-items: center; gap: 7px; }
+#dl-wicon { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; }
+#dl-wicon svg { width: 25px; height: 25px; }
+#dl-wtemp { font-size: 27px; font-weight: 500; line-height: 30px; font-variant-numeric: tabular-nums; }
+#dl-wdesc { font-size: 13px; font-weight: 500; line-height: 18px; color: rgba(255, 255, 255, .86); white-space: nowrap; }
+/* 顶部背景偏亮（或整张壁纸浅色）时仅切深色墨字，玻璃材质与卡片保持一致 */
+body.wall-light #hero, body.wall-top-light #hero {
+  color: var(--ink); text-shadow: none;
+}
+body.wall-light #date-line, body.wall-top-light #date-line,
+body.wall-light #dl-wdesc, body.wall-top-light #dl-wdesc { color: var(--ink-2); }
+body.wall-light .hc-div, body.wall-top-light .hc-div { background: rgba(28, 29, 36, .16); }
 
 /* ---------- 场景容器 ---------- */
 /* 纵向按整屏自然比例排布：时钟贴顶、卡片行在剩余空间居中、Dock 收在底部 */
@@ -727,8 +747,9 @@ body.no-glow #cursor-glow { display: none; }
 /* ---------- 右上角功能态 ---------- */
 .avatar { cursor: pointer; }
 .avatar:hover, .avatar:focus-visible { outline: none; background: rgba(255, 255, 255, .26); }
-/* 浅色壁纸：玻璃变浅，图标切墨色（与卡片文字同一套自适应） */
-body.wall-light .status-btn, body.wall-light .avatar { color: var(--ink); }
+/* 浅色壁纸 / 顶部亮背景：图标切墨色（与卡片文字同一套自适应） */
+body.wall-light .status-btn, body.wall-light .avatar,
+body.wall-top-light .status-btn, body.wall-top-light .avatar { color: var(--ink); }
 .status-btn.off { opacity: .45; }
 
 /* ===== 控制中心 / 通知中心（标题栏逻辑重构） ===== */
@@ -846,10 +867,10 @@ body.wall-light .status-btn, body.wall-light .avatar { color: var(--ink); }
 .folder-add:hover { background: rgba(255, 255, 255, .5); color: var(--ink); }
 
 /* ===== 卡片与 Dock 统一通透玻璃材质 ===== */
-.home-wide, .home-square, .home-folder, .dock-group {
+.home-wide, .home-square, .home-folder, .dock-group, .status-btn, .avatar, #hero {
   background: rgba(255, 255, 255, .15);
   border: 1px solid rgba(255, 255, 255, .4);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 12px 32px rgba(0, 0, 0, .18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 12px 32px rgba(0, 0, 0, .26);
 }
 /* 卡片材质与 Dock 完全一致：同一套 15% 白玻璃，不再单独加奶白底 */
 /* 文字随壁纸亮度自适应 */
@@ -857,7 +878,7 @@ body.wall-light .status-btn, body.wall-light .avatar { color: var(--ink); }
 
 /* ===== 清透为默认；高斯模糊为可选开关（body.glass-blur） ===== */
 body.glass-blur .home-wide, body.glass-blur .home-square, body.glass-blur .home-folder,
-body.glass-blur .dock-group, body.glass-blur .status-btn,
+body.glass-blur #hero, body.glass-blur .dock-group, body.glass-blur .status-btn,
 body.glass-blur .avatar, body.glass-blur #drawer-panel,
 body.glass-blur #settings-panel, body.glass-blur #control-pop, body.glass-blur #notif-pop,
 body.glass-blur #search-panel, body.glass-blur #scene-pill, body.glass-blur #toast,
@@ -1040,12 +1061,6 @@ body.organizing .ext-app:hover { transform: none; }
     linear-gradient(180deg, rgba(5, 5, 12, .42), transparent 26%),
     linear-gradient(0deg, rgba(5, 5, 12, .5), transparent 24%);
 }
-#clock {
-  letter-spacing: 0;
-  text-shadow: 0 2px 24px rgba(0, 0, 0, .5), 0 0 64px color-mix(in srgb, var(--wall-accent) 40%, transparent);
-}
-#date-line { letter-spacing: .3px; font-feature-settings: "tnum" 1; }
-
 /* ---------- 场景切换：方向感知滑动 + 卡片错峰入场 ---------- */
 #scenes { --scene-dir: 1; }
 .scene.active { animation: scene-in var(--t-slow) var(--ease-spring); }
@@ -1091,7 +1106,7 @@ body.organizing .ext-app:hover { transform: none; }
   content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
   background: linear-gradient(180deg, rgba(255, 255, 255, .06), rgba(255, 255, 255, 0) 26%);
 }
-.home-wide, .home-square, .home-folder { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), var(--e2); }
+.home-wide, .home-square, .home-folder, .status-btn, .avatar, #hero { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), var(--e2); }
 /* 图标微投影：squircle 从玻璃上略微浮起 */
 .tile { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 2px 6px rgba(0, 0, 0, .16); }
 .tile.has-ico { box-shadow: none; }
@@ -1099,9 +1114,7 @@ body.organizing .ext-app:hover { transform: none; }
 /* 首页卡片均无底部暗角/渐变：保持清透玻璃 */
 .home-square::after, .home-wide::after { content: none !important; }
 
-/* 日期线天气：单色线性图标（替代彩色 emoji） */
-#dl-wicon { display: inline-flex; align-items: center; color: var(--paper-2); }
-#dl-wicon svg { width: 18px; height: 18px; }
+
 
 /* 弹层不再强制磨砂：与桌面卡片一致，交由“毛玻璃”开关控制 */
 

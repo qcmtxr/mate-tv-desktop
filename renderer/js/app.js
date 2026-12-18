@@ -224,8 +224,10 @@ function restoreAllCards() {
   homeLayout = cloneDefaultLayout();
   window.desktop.setSetting('homeLayout', homeLayout);
   window.desktop.setSetting('removedCards', []);
+  applyTimeWeather(true);
+  window.desktop.setSetting('showTimeWeather', true);
   buildHome();
-  toast('已恢复默认首页布局');
+  toast('已恢复默认首页布局与时间天气');
 }
 // 桌面空白菜单：只留四项高频入口；添加卡片 / Dock / 拓展屏分别由整理工具条、设置与页码栏「+」进入
 function showBlankMenu(x, y) {
@@ -235,7 +237,7 @@ function showBlankMenu(x, y) {
     { label: '更换壁纸…', ico: 'folder', fn: () => window.desktop.pickWallpaper() },
     { label: '桌面设置', ico: 'settings', fn: () => openSettings() },
   ];
-  if (!homeLayoutIsDefault()) items.push({ label: '恢复默认布局', ico: 'refresh', fn: restoreAllCards });
+  if (!homeLayoutIsDefault() || !timeWeatherOn) items.push({ label: '恢复默认布局', ico: 'refresh', fn: restoreAllCards });
   items.push({ sep: true }, { label: '显示原桌面', ico: 'close', fn: () => window.desktop.showOriginalDesktop() });
   showMenu(x, y, items);
 }
@@ -532,15 +534,34 @@ function weatherIcon(code) {
 async function refreshWeather() {
   try {
     const w = await fetchWeather();
-    const wi = $('#dl-wicon'), wt = $('#dl-wtemp');
+    const wi = $('#dl-wicon'), wt = $('#dl-wtemp'), wd = $('#dl-wdesc');
     if (wi) wi.innerHTML = weatherIcon(w.code);
     if (wt) wt.textContent = `${w.temp}°`;
+    if (wd) wd.textContent = [w.desc, w.city].filter(Boolean).join(' · ');
   } catch (e) {
     console.warn('weather failed:', e);
   }
 }
 refreshWeather();
 setInterval(refreshWeather, 30 * 60 * 1000);
+
+// 时间天气胶囊：长按 / 右键可删除（持久化到 showTimeWeather；恢复全部找回）
+let timeWeatherOn = true;
+function applyTimeWeather(on) {
+  timeWeatherOn = on !== false;
+  const el = $('#hero');
+  if (el) el.hidden = !timeWeatherOn;
+}
+function setTimeWeatherEnabled(on) {
+  applyTimeWeather(on);
+  window.desktop.setSetting('showTimeWeather', timeWeatherOn);
+  toast(timeWeatherOn ? '已显示时间天气' : '已删除时间天气，可在设置「恢复全部」找回');
+}
+bindLongPress($('#hero'), (e) => showMenu(e.clientX, e.clientY, [
+  { label: '刷新天气', ico: 'refresh', fn: refreshWeather },
+  { sep: true },
+  { label: '删除时间天气', ico: 'delete', danger: true, fn: () => setTimeWeatherEnabled(false) },
+]));
 
 // ---------- 应用图标 ----------
 let icons = {};
@@ -2156,6 +2177,7 @@ function populateSettings(s) {
   $('#set-fullscreen').checked = !!s.fullscreen;
   $('#set-lyrics').checked = s.lyrics !== false;
   setLyricsEnabled(s.lyrics !== false);
+  applyTimeWeather(s.showTimeWeather !== false);
   refreshThumb();
 }
 $('#set-restore-cards').addEventListener('click', restoreAllCards);

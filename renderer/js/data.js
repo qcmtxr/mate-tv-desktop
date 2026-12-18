@@ -187,6 +187,19 @@ function sampleLuma(container) {
         }
         const l = sum / (px.length / 4) / 255;
         document.body.classList.toggle('wall-light', l > 0.55);
+        // 顶部区域（左上 45% × 32%）单独采样：亮天空/亮背景也切墨色，避免白字压白玻璃
+        try {
+          const ct = document.createElement('canvas');
+          ct.width = 16; ct.height = 8;
+          const gt = ct.getContext('2d');
+          gt.drawImage(img, 0, 0, img.naturalWidth * 0.45, img.naturalHeight * 0.32, 0, 0, 16, 8);
+          const tp = gt.getImageData(0, 0, 16, 8).data;
+          let ts = 0;
+          for (let j = 0; j < tp.length; j += 4) ts += 0.2126 * tp[j] + 0.7152 * tp[j + 1] + 0.0722 * tp[j + 2];
+          document.body.classList.toggle('wall-top-light', ts / (tp.length / 4) / 255 > 0.46);
+        } catch (e2) {
+          document.body.classList.toggle('wall-top-light', l > 0.55);
+        }
         document.documentElement.style.setProperty('--wall-accent', accentOf(br, bg, bb) || 'rgb(150, 132, 196)');
       } catch (e) { /* 跨域等失败保持暗色默认 */ }
     };

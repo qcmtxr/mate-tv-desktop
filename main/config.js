@@ -5,10 +5,10 @@ const path = require('path');
 const fs = require('fs');
 
 const MAX_PATH_LEN = 1024, MAX_NAME_LEN = 256, MAX_TEXT_LEN = 512, MAX_PAGES = 24, MAX_PAGE_APPS = 64;
-const SETTING_BOOL = new Set(['fullscreen', 'glass', 'glow', 'aiAgent', 'autostart', 'lyrics']);
+const SETTING_BOOL = new Set(['fullscreen', 'glass', 'glow', 'aiAgent', 'autostart', 'lyrics', 'showTimeWeather']);
 const SETTING_INT = new Set(['lastPage', 'defaultScene']);
 const SETTING_LIST = new Set(['removedCards', 'dockApps', 'folderApps', 'videoApps', 'musicApps']);
-const SETTING_DEFAULTS = { glass: false, glow: true, defaultScene: 'home', fullscreen: true, lyrics: true };
+const SETTING_DEFAULTS = { glass: false, glow: true, defaultScene: 'home', fullscreen: true, lyrics: true, showTimeWeather: true };
 
 const isStr = (v) => typeof v === 'string';
 const clampInt = (v, lo, hi) => (typeof v === 'number' && Number.isFinite(v)) ? Math.max(lo, Math.min(hi, Math.round(v))) : null;
@@ -126,6 +126,7 @@ function currentSettings(config, autostart) {
     videoApps: config.videoApps || null,
     musicApps: config.musicApps || null,
     lyrics: config.lyrics !== false, // 歌词匹配（联网 LRCLIB）默认开启，设置面板可关闭
+    showTimeWeather: config.showTimeWeather !== false, // 左上时间天气胶囊（长按/右键可删除，恢复全部可找回）
   };
 }
 

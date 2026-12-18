@@ -16,7 +16,7 @@
 
   <!-- 桌面 UI -->
   <div id="ui">
-    <!-- 顶部状态栏：左时钟(含农历) / 右状态图标+天气 -->
+    <!-- 顶部状态栏：左上时间天气胶囊 / 右上状态图标 -->
     <header id="statusbar">
       <div id="status-icons">
         <button class="status-btn" id="btn-search" title="全局搜索 (Ctrl+K)">
@@ -45,9 +45,20 @@
       <button class="ob-btn" id="ob-wall" title="更换壁纸"><span class="ob-ico" data-ico="folder"></span>壁纸</button>
       <button class="ob-btn ob-done" id="ob-done" title="完成整理 (Esc)"><span class="ob-ico" data-ico="allread"></span>完成</button>
     </div>
-    <div id="hero">
-      <div id="clock">--:--</div>
-      <div id="date-line"><span id="dl-date">--</span><span class="sep" id="dl-lunar"></span><span class="dl-sep">|</span><span id="dl-wicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 16.5h9.2a3.3 3.3 0 0 0 .3-6.6A5.4 5.4 0 0 0 6.3 8.9 3.6 3.6 0 0 0 7 16.5z"/></svg></span><span id="dl-wtemp">--°</span></div>
+    <!-- 左上时间天气胶囊（长按 / 右键可删除；config.showTimeWeather 持久化，恢复全部找回） -->
+    <div id="hero" role="button" tabindex="0" aria-label="时间天气（长按 / 右键打开菜单）">
+      <div class="hc-clock">
+        <div id="clock">--:--</div>
+        <div id="date-line"><span id="dl-date">--</span><span class="sep" id="dl-lunar"></span></div>
+      </div>
+      <div class="hc-div" aria-hidden="true"></div>
+      <div class="hc-weather">
+        <div class="hc-wrow">
+          <span id="dl-wicon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 16.5h9.2a3.3 3.3 0 0 0 .3-6.6A5.4 5.4 0 0 0 6.3 8.9 3.6 3.6 0 0 0 7 16.5z"/></svg></span>
+          <span id="dl-wtemp">--°</span>
+        </div>
+        <div id="dl-wdesc">--</div>
+      </div>
     </div>
 
     <!-- 多屏场景 -->
@@ -233,7 +244,7 @@
           <div class="set-label-wrap"><div class="set-label">重置外观与行为</div><div class="set-desc">恢复默认开关，保留壁纸与拓展页</div></div>
           <button class="set-btn" id="set-reset">重置</button>
         </div>
-        <div id="settings-foot">MateTV Desktop · v0.1.15</div>
+        <div id="settings-foot">MateTV Desktop · v0.1.16</div>
       </div>
     </div>
 

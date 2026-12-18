@@ -2,7 +2,7 @@
 
 > 非官方作品 · 个人学习与界面还原用途 · 与华为技术有限公司无任何关联、授权或背书关系
 
-把华为 MateTV 智慧屏风格的卡片式桌面搬到 Windows：壁纸、大时钟与天气、首页三张内容卡、多屏拓展页、双区玻璃 Dock、全局搜索、控制中心，以及一套「长按确认键整理桌面」的 TV 交互体系。
+把华为 MateTV 智慧屏风格的卡片式桌面搬到 Windows：壁纸、左上时间天气胶囊、首页三张内容卡、多屏拓展页、双区玻璃 Dock、全局搜索、控制中心，以及一套「长按确认键整理桌面」的 TV 交互体系。
 
 ![桌面首页](docs/screenshots/home.png)
 
@@ -25,6 +25,7 @@
 - **TV / PC 统一交互**：800ms 长按对应遥控器 OK 键长按；松开保留菜单，按住直接移动则进入拖拽；方向键空间导航与鼠标 hover 使用一致动效，不显示 TV 专属蓝色焦点环
 - **统一整理桌面**：Dock、首页文件夹卡（影视 / 常用）与拓展屏共用一种整理态，支持同区排序、跨区移动、添加与移除；固定区域自动避免重复应用
 - **高清应用图标**：`PrivateExtractIconsW` 从开始菜单快捷方式提取 **256×256 原生大图标**，托盘与 EXE 使用多尺寸 ICO
+- **左上时间天气胶囊**：与卡片 / Dock / 右上状态按钮共用同一套通透玻璃材质（15% 白玻璃 + 白色描边 + 顶部高光 + 分层阴影，不压黑、不用深色遮罩），时间 44px、日期 / 星期 / 农历与天气（图标 + 温度 + 天气 / 城市）分组排列；按左上角壁纸亮度自动切白色或墨色文字，浅色壁纸下全切墨色；长按 / 右键可打开菜单「刷新天气 / 删除时间天气」，删除状态写入 `showTimeWeather`（默认显示），设置「恢复全部」或桌面菜单「恢复默认布局」可找回。原居中 112px 大时钟已移除，卡片区整体上移居中
 - **真实系统联动**：Windows SMTC 媒体会话（播放状态 / 歌名歌手 / 封面 / 切歌与暂停，`scripts/smtc.ps1` 常驻通道）、开始菜单扫描、应用启动、Open-Meteo 天气、系统音量与亮度、托盘常驻、开机自启、Windows 设置快捷入口
 
 ## 截图
@@ -86,8 +87,8 @@ node node_modules/electron/install.js
 ```bash
 npm run dist
 # → dist/win-unpacked/MateTV Desktop.exe （免安装目录版，整个目录约 384 MB；直接运行，约 1 秒启动）
-# → dist/MateTV-Desktop-0.1.15-win.zip （同内容的压缩包，约 163 MB；解压一次后运行，约 1 秒启动）
-# → dist/MateTV-Desktop-0.1.15-setup.exe （NSIS 安装版，约 131 MB；安装一次，从开始菜单 / 桌面启动）
+# → dist/MateTV-Desktop-0.1.16-win.zip （同内容的压缩包，约 163 MB；解压一次后运行，约 1 秒启动）
+# → dist/MateTV-Desktop-0.1.16-setup.exe （NSIS 安装版，约 131 MB；安装一次，从开始菜单 / 桌面启动）
 ```
 
 `dir` 目标输出免安装目录，`zip` 与 `nsis` 是给分发的单文件：zip 解压一次即可运行，安装版装一次即可，两者都不会像已移除的 `portable` 那样每次启动都把约 384 MB 自解压到 `%TEMP%`（那会让启动慢十几秒）。`asar: true`，`koffi` 原生模块与 `scripts/` 通过 `asarUnpack` 外置。未配置代码签名证书时 EXE 为未签名，首次运行可能被 Windows SmartScreen 拦截。打包工具下载受阻时可用镜像：`$env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"`。
