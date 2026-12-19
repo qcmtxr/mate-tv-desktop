@@ -7,7 +7,7 @@ const fs = require('fs');
 const { pathToFileURL } = require('url');
 const {
   createConfig, SETTING_BOOL, SETTING_INT, SETTING_LIST,
-  MAX_PATH_LEN, MAX_NAME_LEN, MAX_TEXT_LEN,
+  MAX_PATH_LEN, MAX_NAME_LEN,
   isStr, clampInt, stripCtrl, validPathList, sanitizePages, sanitizeHomeLayout,
   fullscreenOn: isFullscreen, currentSettings: buildSettings,
 } = require('./main/config');
@@ -40,6 +40,12 @@ if (process.env.SMOKE_TEST) {
 // ---------- 配置（详见 main/config.js） ----------
 const configStore = createConfig(app);
 const { config, saveConfig } = configStore;
+// 通知中心已移除：清掉旧版本写入 config.json 的 notifications / notifRead 残留字段
+if ('notifications' in config || 'notifRead' in config) {
+  delete config.notifications;
+  delete config.notifRead;
+  saveConfig();
+}
 const fullscreenOn = () => isFullscreen(config);
 
 // 冒烟自检台：仅 SMOKE_TEST 时按需加载；生产打包的 build.files 不含 smoke/ 目录，require 失败也不影响启动
@@ -57,7 +63,7 @@ let win = null;
 let tray = null;
 // Win32 置底/铺屏/任务栏/显示信息（详见 main/win32.js；窗口创建仍在本文件）
 const win32 = createWin32({ screen, getWindow: () => win, isFullscreen: fullscreenOn });
-const { sendToBottom, fillScreen, displayInfo, setTaskbarHidden, resizeAll, applyFullscreen } = win32;
+const { sendToBottom, fillScreen, displayInfo, setTaskbarHidden, resizeAll, applyFullscreen, activateRunningWindow } = win32;
 
 // ---------- IPC 安全边界 ----------
 // 渲染层只能通过 preload 白名单与主进程通信；主进程侧再做一层来源与参数校验：
@@ -65,7 +71,6 @@ const { sendToBottom, fillScreen, displayInfo, setTaskbarHidden, resizeAll, appl
 // 2) 所有入参按类型/白名单校验，非法值一律忽略，不落盘、不广播、不执行。
 const RENDERER_INDEX = path.join(__dirname, 'renderer', 'index.html');
 const ALLOWED_URI_SCHEMES = ['ms-settings:'];        // 渲染层实际只用到 Windows 设置
-const NOTIF_TYPES = new Set(['launch', 'page', 'card', 'info', 'wall']);
 
 // 本地 index.html 的 URL（file://，允许 ?smoke=1）；其余路径/协议一律不认
 function isLocalIndexUrl(url) {
@@ -281,6 +286,10 @@ safeHandle('launch-app', async (_e, appPath, name) => {
     return false;
   }
   recordRecent(appPath, name);
+  // 已运行的浏览器被最小化时，shell.openPath(快捷方式) 可能再开一个新窗口/实例：
+  // 先按快捷方式目标 exe 找到同进程的可见窗口，还原并置前；找不到才正常启动。
+  const launchTarget = apps.launchTargetOf(appPath);
+  if (launchTarget && activateRunningWindow(launchTarget)) return '';
   return shell.openPath(appPath);
 });
 
@@ -297,30 +306,6 @@ const media = createMedia({ getWindow: () => win, safeHandle, appRoot: __dirname
 
 // ---------- 歌词：LRCLIB 匹配（详见 main/lyrics.js；仅主进程联网） ----------
 createLyrics({ safeHandle, getConfig: () => config, version: app.getVersion() });
-
-// ---------- 通知中心：事件流持久化 ----------
-safeHandle('push-notification', (_e, n) => {
-  if (!n || typeof n !== 'object') return;
-  const type = isStr(n.type) && NOTIF_TYPES.has(n.type) ? n.type : 'info';
-  const text = stripCtrl(isStr(n.text) ? n.text : '').slice(0, MAX_TEXT_LEN);
-  if (!text) return;
-  const list = config.notifications || [];
-  list.unshift({ id: Date.now() + Math.random(), ts: Date.now(), type, text });
-  config.notifications = list.slice(0, 50);
-  saveConfig(config);
-  win && win.webContents.send('notifications-changed');
-});
-safeHandle('get-notifications', () => ({ list: config.notifications || [], readTs: config.notifRead || 0 }));
-safeHandle('clear-notifications', () => {
-  config.notifications = [];
-  saveConfig(config);
-  win && win.webContents.send('notifications-changed');
-});
-safeHandle('mark-notifications-read', () => {
-  config.notifRead = Date.now();
-  saveConfig(config);
-  win && win.webContents.send('notifications-changed');
-});
 
 // ---------- 使用历史（Dock 右区=曾经用过的应用；系统 URI 跳转不计入） ----------
 const isScheme = (p) => /^[a-z][a-z0-9+.-]+:/i.test(p);

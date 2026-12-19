@@ -21,7 +21,9 @@ export function startClock(onTick) {
 }
 
 // ---------- 天气 ----------
-// Open-Meteo 免费无 key；定位失败时回退到北京
+// Open-Meteo 免费无 key。IP 定位按“BigDataCloud（中文、按出口 IP）→ GeoJS → ipapi.is”回退：
+// 旧的 ipapi.co 匿名请求会 403，于是每次都落到默认北京；这里改成多源定位，全失败就抛错（保留旧显示），
+// 不再悄悄把别处的天气写成北京。
 const WMO = {
   0: ['晴', '☀️'], 1: ['多云', '🌤️'], 2: ['阴', '⛅'], 3: ['阴', '☁️'],
   45: ['雾', '🌫️'], 48: ['雾凇', '🌫️'],
@@ -32,14 +34,45 @@ const WMO = {
   95: ['雷阵雨', '⛈️'], 96: ['雷阵雨', '⛈️'], 99: ['雷阵雨', '⛈️'],
 };
 
+const cleanCity = (s) => String(s || '').trim().replace(/\s+/g, ' ')
+  .replace(/^中国(?:[·\s,，-]*)/, '')
+  .replace(/^(.{2,})市$/, '$1')
+  .replace(/^(.{2,})特别行政区$/, '$1');
+const validPlace = (lat, lon, city) => {
+  lat = Number(lat); lon = Number(lon);
+  return Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
+    ? { lat, lon, city: cleanCity(city) } : null;
+};
+const GEO_SOURCES = [
+  { url: 'https://api.bigdatacloud.net/data/reverse-geocode-client?localityLanguage=zh',
+    pick: (r) => validPlace(r.latitude, r.longitude, r.city || r.locality || r.principalSubdivision) },
+  { url: 'https://get.geojs.io/v1/ip/geo.json',
+    pick: (r) => validPlace(r.latitude, r.longitude, r.city || r.region) },
+  { url: 'https://api.ipapi.is/',
+    pick: (r) => validPlace(r.lat, r.lon, r.city || r.region) },
+];
+let weatherPlace = null; // 本会话内 IP 归属地只查一次，30 分钟一次的天气刷新不再重复打定位接口
+
+async function locateWeather() {
+  for (const src of GEO_SOURCES) {
+    try {
+      const res = await fetch(src.url, { signal: AbortSignal.timeout(5000) });
+      if (!res.ok) continue;
+      const place = src.pick(await res.json());
+      if (place) return place;
+    } catch { /* 换下一个定位源 */ }
+  }
+  throw new Error('weather location unavailable');
+}
+
 export async function fetchWeather() {
-  let lat = 39.9, lon = 116.4, city = '北京';
-  try {
-    const geo = await (await fetch('https://ipapi.co/json/', { signal: AbortSignal.timeout(5000) })).json();
-    if (geo.latitude) { lat = geo.latitude; lon = geo.longitude; city = geo.city || city; }
-  } catch { /* 回退默认 */ }
+  if (!weatherPlace) weatherPlace = await locateWeather();
+  const { lat, lon, city } = weatherPlace;
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1`;
-  const r = await (await fetch(url, { signal: AbortSignal.timeout(8000) })).json();
+  const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+  if (!res.ok) throw new Error(`weather http ${res.status}`);
+  const r = await res.json();
+  if (!r || !r.current || !r.daily) throw new Error('weather bad payload');
   const [desc, icon] = WMO[r.current.weather_code] || ['未知', '🌡️'];
   return {
     city,

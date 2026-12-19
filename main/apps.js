@@ -9,6 +9,42 @@ function createApps({ app, getWindow, getSmoke, safeHandle, iconScheme }) {
   // 扫描开始菜单快捷方式
   // 启动时主进程（图标提取）与渲染进程（应用列表）各要一次：结果缓存 5 分钟，避免重复遍历
   let appScan = { at: 0, list: null };
+  // 系统应用白名单：设置 / 资源管理器 / 计算器 / 任务管理器等不属于开始菜单 Programs 下的 .lnk
+  // （UWP 或系统自带工具），全量扫描拿不到，这里直接补进列表：
+  // - 文件路径项与快捷方式同走图标提取、launch-app 校验与启动链路；
+  // - ms-settings: 这类 URI 由 launch-app 的协议白名单放行，icon 字段指定图标源 exe。
+  // 画图 / 终端在 Win11 是应用执行别名（%LOCALAPPDATA%\Microsoft\WindowsApps），故多根查找。
+  const sysRoot = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
+  const exeRoots = [
+    path.join(sysRoot, 'System32'),
+    sysRoot,
+    path.join(sysRoot, 'ImmersiveControlPanel'),
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps') : '',
+  ].filter(Boolean);
+  const findExe = (name) => {
+    for (const root of exeRoots) {
+      const p = path.join(root, name);
+      // 应用执行别名（WindowsApps\wt.exe 等）是 0 字节 reparse point：existsSync/stat 会 EACCES 返回 false，
+      // 只有 lstat 能确认条目存在；后续图标提取与启动交给 shell/打开链路
+      try { fs.lstatSync(p); return p; } catch { /* 不存在或无权限目录跳过 */ }
+    }
+    return null;
+  };
+  function systemApps() {
+    const out = [];
+    const add = (name, p, icon) => { if (p) out.push(icon ? { name, path: p, icon } : { name, path: p }); };
+    add('文件资源管理器', findExe('explorer.exe'));
+    const settingsIcon = findExe('SystemSettings.exe');
+    if (settingsIcon) add('设置', 'ms-settings:', settingsIcon);
+    add('计算器', findExe('calc.exe'));
+    add('记事本', findExe('notepad.exe'));
+    add('画图', findExe('mspaint.exe'));
+    add('终端', findExe('wt.exe'));
+    add('命令提示符', findExe('cmd.exe'));
+    add('任务管理器', findExe('taskmgr.exe'));
+    add('控制面板', findExe('control.exe'));
+    return out;
+  }
   function scanApps() {
     if (appScan.list && Date.now() - appScan.at < 5 * 60 * 1000) return appScan.list;
     const roots = [
@@ -36,8 +72,18 @@ function createApps({ app, getWindow, getSmoke, safeHandle, iconScheme }) {
       seen.add(k);
       return true;
     });
-    appScan = { at: Date.now(), list };
-    return list;
+    // 合并系统应用：同名（开始菜单已有快捷方式）或同路径不重复，扫描到的快捷方式优先；
+    // 放在列表最前，抽屉里打开就能看到，不用滚过几百个开始菜单项或靠搜索
+    const sysList = [];
+    for (const s of systemApps()) {
+      const k = s.name.toLowerCase(), pk = s.path.toLowerCase();
+      if (seen.has(k) || list.some(a => a.path.toLowerCase() === pk)) continue;
+      seen.add(k);
+      sysList.push(s);
+    }
+    const merged = [...sysList, ...list];
+    appScan = { at: Date.now(), list: merged };
+    return merged;
   }
   safeHandle('get-apps', () => scanApps());
   // 图标提取可能几秒才完成：get-icons 等到提取结束再返回，渲染层因此不必依赖一次性的 icons-ready 广播
@@ -341,6 +387,14 @@ function createApps({ app, getWindow, getSmoke, safeHandle, iconScheme }) {
       if (fs.existsSync(f)) { icons[a.path] = iconUrl(a.path); continue; }
       if (missing.has(a.path)) continue;
       const isLnk = /\.lnk$/i.test(a.path);
+      const iconSrc = a.icon || a.path; // 系统 URI（ms-settings:）用指定 exe 作图标源
+      // 应用执行别名（WindowsApps\mspaint.exe / wt.exe）是 reparse point，图标 API 读不了：
+      // readlink 拿到 WindowsApps 包目录里的真实 exe，作为第二个图标候选
+      let aliasTarget = null;
+      if (!isLnk && !a.icon) {
+        try { const t = fs.readlinkSync(iconSrc); if (t && fs.existsSync(t)) aliasTarget = t; } catch { /* 普通文件不是链接 */ }
+      }
+      const iconCands = aliasTarget ? [iconSrc, aliasTarget] : [iconSrc];
       const info = isLnk ? lnkInfo(a.path) : null;
       let effTarget = info && info.target;
       if (!effTarget && info && info.pidl && info.pidl.length > 6) { // IDList-only 快捷方式：SHGetPathFromIDListW 解 PIDL
@@ -357,7 +411,7 @@ function createApps({ app, getWindow, getSmoke, safeHandle, iconScheme }) {
         }
       }
       if (!png && effTarget && fs.existsSync(effTarget)) png = iconPngFor(effTarget); // ② 快捷方式目标
-      if (!png && !isLnk) png = iconPngFor(a.path); // 非快捷方式的资源文件本身
+      if (!png && !isLnk) { for (const c of iconCands) { png = iconPngFor(c); if (png) break; } } // ③ 非快捷方式的资源文件本身（exe 系统应用 / URI 图标源 / 别名解析目标）
       if (!png) { // ④ 关联图标：文档类目标（.pdf/.chm/.html/.txt）走注册表 DefaultIcon，再退 shell ICONLOCATION
         const cands = [];
         const ext = effTarget ? path.extname(effTarget).toLowerCase() : '';
@@ -366,7 +420,7 @@ function createApps({ app, getWindow, getSmoke, safeHandle, iconScheme }) {
           if (di) cands.push(di);
         }
         if (effTarget && fs.existsSync(effTarget)) { const l = shellIconLocation(effTarget); if (l && l.path) cands.push(l.path + (l.index ? ',' + l.index : '')); }
-        { const l = shellIconLocation(a.path); if (l && l.path) cands.push(l.path + (l.index ? ',' + l.index : '')); }
+        for (const c of iconCands) { const l = shellIconLocation(c); if (l && l.path) cands.push(l.path + (l.index ? ',' + l.index : '')); }
         for (const cand of cands) {
           let ip = cand, idx = 0;
           const ci = ip.lastIndexOf(',');
@@ -379,7 +433,7 @@ function createApps({ app, getWindow, getSmoke, safeHandle, iconScheme }) {
         }
       }
       if (!png && effTarget && fs.existsSync(effTarget)) png = shellIconPng(effTarget, false) || shellIconPng(effTarget, true); // ⑤ 目标文件的 shell 图标（exe/dll 直取不加箭头）
-      if (!png) png = shellIconPng(a.path, false) || shellIconPng(a.path, true); // ⑥ 最后兑底：shell 直取（此路会烤入快捷方式小箭头）
+      if (!png) { for (const c of iconCands) { png = shellIconPng(c, false) || shellIconPng(c, true); if (png) break; } } // ⑥ 最后兑底：shell 直取（此路会烤入快捷方式小箭头）
       if (png) { fs.writeFileSync(f, png); icons[a.path] = iconUrl(a.path); }
       else missing.add(a.path);
       await new Promise((r) => setImmediate(r)); // 逐个让出事件循环，避免主进程长时间阻塞
@@ -396,8 +450,14 @@ function createApps({ app, getWindow, getSmoke, safeHandle, iconScheme }) {
     if (!iconCache || !iconCache.allowed.has(p.toLowerCase())) return null;
     return path.join(iconCache.dir, iconCache.idOf(p) + '.png');
   }
+  // 启动应用前解析快捷方式的真实目标，用于在已有窗口时先聚焦/还原（而不是再开一个新实例）
+  function launchTargetOf(p) {
+    if (!/\.lnk$/i.test(p)) return /^[a-zA-Z]:[\\/]/.test(p) ? p : ''; // URI（ms-settings:）没有可聚焦的进程
+    const info = lnkInfo(p);
+    return (info && info.target) || '';
+  }
   return {
-    scanApps, extractIcons, abortIcons, resolveIconFile, pngEncode,
+    scanApps, extractIcons, abortIcons, resolveIconFile, launchTargetOf, pngEncode,
     get iconReady() { return iconReady; },
     get iconMap() { return iconMap; },
     get iconCache() { return iconCache; },

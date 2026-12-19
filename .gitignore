@@ -19,8 +19,12 @@ crop-*.png
 
 # 运行时用户数据 / 图标缓存（绝不提交）
 /userData/
+/userData-smoke-*/
 /config.json
 icon-cache*/
+
+# 设计评审过程稿（本地保留，不入库）
+/design-review/
 
 # 编辑器与系统文件
 .vscode/

@@ -8,7 +8,7 @@
 //  · 键盘专属：只在按键时移动焦点；鼠标悬停不抢焦点，焦点环交给 :focus-visible 区分来源
 
 // 弹层优先级：高层在前（同时只应有一个打开）
-const PANELS = ['#search-pop', '#mini-prompt', '#drawer', '#settings', '#control-pop', '#notif-pop'];
+const PANELS = ['#search-pop', '#mini-prompt', '#drawer', '#settings', '#control-pop'];
 const LEAF = 'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
 
 let opener = null;                 // 打开弹层前的焦点元素
@@ -51,7 +51,7 @@ function candidates() {
   return pageRoots().flatMap(leaves);
 }
 
-// 让焦点离开滚动容器可视区时贴边滚入（抽屉/设置/通知列表）
+// 让焦点离开滚动容器可视区时贴边滚入（抽屉/设置列表）
 function reveal(el) {
   try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch { /* 忽略 */ }
 }

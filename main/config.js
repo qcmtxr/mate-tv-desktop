@@ -4,7 +4,7 @@
 const path = require('path');
 const fs = require('fs');
 
-const MAX_PATH_LEN = 1024, MAX_NAME_LEN = 256, MAX_TEXT_LEN = 512, MAX_PAGES = 24, MAX_PAGE_APPS = 64;
+const MAX_PATH_LEN = 1024, MAX_NAME_LEN = 256, MAX_PAGES = 24, MAX_PAGE_APPS = 64;
 const SETTING_BOOL = new Set(['fullscreen', 'glass', 'glow', 'aiAgent', 'autostart', 'lyrics', 'showTimeWeather']);
 const SETTING_INT = new Set(['lastPage', 'defaultScene']);
 const SETTING_LIST = new Set(['removedCards', 'dockApps', 'folderApps', 'videoApps', 'musicApps']);
@@ -31,7 +31,7 @@ function validPathList(v) {
 const HOME_LAYOUT_MAX = 4;
 const DEFAULT_HOME_LAYOUT = Object.freeze([
   Object.freeze({ id: 'music', type: 'music', span: 2 }),
-  Object.freeze({ id: 'video', type: 'folder', span: 1, title: '影视', zone: 'video', cols: 2 }),
+  Object.freeze({ id: 'video', type: 'folder', span: 1, title: '影视', zone: 'video', cols: 3 }),
   Object.freeze({ id: 'folder', type: 'folder', span: 1, title: '常用', zone: 'folder', cols: 3 }),
 ]);
 function homeDefaultLayout() {
@@ -58,8 +58,8 @@ function sanitizeHomeLayout(v) {
       ids.add(id);
       const defTitle = zone === 'video' ? '影视' : '常用';
       const title = isStr(raw.title) ? (stripCtrl(raw.title).slice(0, 12) || defTitle) : defTitle;
-      const cols = zone === 'video' ? 2 : 3;
-      out.push({ id, type: 'folder', span: 1, title, zone, cols }); spanSum += 1;
+      // 两类文件夹卡统一 3×3（54px 图标）；cols 保留在配置结构中，渲染层按 zone 取应用列表。
+      out.push({ id, type: 'folder', span: 1, title, zone, cols: 3 }); spanSum += 1;
     } else {
       return null; // 未知卡片类型：忽略整次提交，避免写坏布局
     }
@@ -142,7 +142,7 @@ function createConfig(app, env = process.env) {
   }
   const config = loadConfig();
   config.homeLayout = normalizeHomeLayout(config);
-  // 落盘合并：翻页/使用记录/通知是高频操作，150ms 防抖合批，退出前强制落盘（见 flush）
+  // 落盘合并：翻页/使用记录是高频操作，150ms 防抖合批，退出前强制落盘（见 flush）
   let saveTimer = null;
   function writeConfigNow() {
     const tmp = configPath + '.tmp';
@@ -164,7 +164,7 @@ function createConfig(app, env = process.env) {
 module.exports = {
   createConfig,
   SETTING_BOOL, SETTING_INT, SETTING_LIST, SETTING_DEFAULTS,
-  MAX_PATH_LEN, MAX_NAME_LEN, MAX_TEXT_LEN, MAX_PAGES, MAX_PAGE_APPS,
+  MAX_PATH_LEN, MAX_NAME_LEN, MAX_PAGES, MAX_PAGE_APPS,
   isStr, clampInt, stripCtrl, validPathList, sanitizePages,
   HOME_LAYOUT_MAX, DEFAULT_HOME_LAYOUT, homeDefaultLayout, sanitizeHomeLayout, normalizeHomeLayout,
   fullscreenOn, currentSettings,

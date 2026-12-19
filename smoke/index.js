@@ -3,6 +3,7 @@
 // 场景分支的执行顺序、SMOKE_* 名称、截图文件名与抽离前完全一致
 const fs = require('fs');
 const path = require('path');
+const { writeWallpapers } = require('./wallpapers');
 
 let ctx = null;                // main.js 注入的运行时上下文
 let iconsReadyPending = false;
@@ -11,6 +12,130 @@ let iconsReadyPending = false;
 function shotPath(c, name) {
   return path.join(c.appRoot.includes('app.asar') ? c.app.getPath('userData') : c.appRoot, name);
 }
+
+// ===== 全局玻璃材质契约（SMOKE_GLASS / SMOKE_GLASSWALL 共用） =====
+// 唯一基准 = B 奶白厚纱：rgba(250,250,248,.26) 底 + 1px 白 .46 描边 + 双层 inset 高光 + 轻阴影；
+// 控制中心/设置面板（A 方案可读性）固定 rgba(250,250,248,.48) 底，描边/阴影契约不变；
+// 圆角按形状分三档：矩形卡 24px / 正圆 50% / 胶囊 999px（只有轮廓不同，材质完全一致）。
+const GLASS_SEL = {
+  music: '#home-music', folder: '#home-folder', dock: '.dock-group', hero: '#hero',
+  status: '.status-btn', avatar: '#avatar', extClock: '#ext-clock', ext: '#ext-panel',
+  sceneAdd: '#scene-add', organize: '#organize-bar',
+  drawer: '#drawer-panel', settings: '#settings-panel', search: '#search-panel',
+  control: '#control-pop', mini: '#mini-prompt',
+};
+const GLASS_RECT = ['music', 'folder', 'dock', 'hero', 'ext', 'drawer', 'settings', 'search', 'control', 'mini'];
+const GLASS_CIRCLE = ['status', 'avatar', 'sceneAdd'];
+const GLASS_PILL = ['extClock', 'organize'];
+// 舞台 zoom 缩放下 1px 描边计算值约 0.8px，按范围校验；A 方案两面底色 .48，其余玻璃面 .26
+const glassUnified = (s, k) => (k === 'control' || k === 'settings'
+  ? s.bg === 'rgba(250, 250, 248, 0.48)'
+  : s.bg === 'rgba(250, 250, 248, 0.26)')
+  && parseFloat(s.bw) >= 0.75 && parseFloat(s.bw) <= 1.1 && s.bc === 'rgba(255, 255, 255, 0.46)'
+  && /rgba\(24, 26, 34, 0\.2\) 0px 12px 32px 0px/.test(s.sh)
+  && /rgba\(255, 255, 255, 0\.55\) 0px 1px 0px 0px inset/.test(s.sh)
+  && /rgba\(30, 30, 36, 0\.08\) 0px -1px 0px 0px inset/.test(s.sh);
+const glassRadiusOk = (s, k) => GLASS_RECT.includes(k) ? s.r === '24px'
+  : (GLASS_CIRCLE.includes(k) ? s.r === '50%' : s.r === '999px');
+const isNonEmptyCss = (s) => typeof s === 'string' && s.trim().length > 0;
+// 防止选择器表被清空后 [].every() 恒真：必须覆盖全部 15 个玻璃面才允许通过
+const glassAll = (st, pred) => {
+  const keys = Object.keys(GLASS_SEL);
+  return keys.length >= 15 && keys.every(k => st[k] && pred(st[k], k));
+};
+
+// 「改造前」对照组：把旧白色半透明玻璃临时注入回同一批组件（仅截图用，不写入 style.css）。
+// 旧桌面并不是一套材质，而是四档白玻璃混用：卡片 15% / Dock 35% / 弹层 56% / 菜单·搜索 90–96%。
+const OLD_GLASS_CSS = `
+.home-wide, .home-square, .home-folder, #hero, .status-btn, .avatar, #ext-panel {
+  background: rgba(255, 255, 255, .15) !important;
+  border: 1px solid rgba(255, 255, 255, .4) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 12px 32px rgba(0, 0, 0, .26) !important;
+}
+.home-wide, .home-square, .home-folder { border-radius: 16px !important; }
+#hero { border-radius: 28px !important; }
+.status-btn, .avatar { border-radius: 50% !important; }
+.dock-group {
+  background: rgba(255, 255, 255, .35) !important;
+  border: 1px solid rgba(255, 255, 255, .16) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), 0 12px 32px rgba(0, 0, 0, .25) !important;
+  border-radius: 24px !important;
+}
+#drawer-panel, #settings-panel, #control-pop {
+  background: rgba(255, 255, 255, .56) !important;
+  border: 1px solid rgba(255, 255, 255, .4) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 12px 32px rgba(0, 0, 0, .25) !important;
+  border-radius: 24px !important;
+}
+#search-panel {
+  background: rgba(255, 255, 255, .96) !important;
+  border: 1px solid rgba(255, 255, 255, .6) !important;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255, 255, 255, .85) !important;
+  border-radius: 24px !important;
+}
+#ctx-menu, #mini-prompt {
+  background: rgba(255, 255, 255, .9) !important;
+  border: 1px solid rgba(255, 255, 255, .4) !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .28), 0 0 0 1px rgba(28, 29, 36, .06), inset 0 1px 0 rgba(255, 255, 255, .55) !important;
+  border-radius: 24px !important;
+}
+#organize-bar {
+  background: rgba(20, 20, 28, .74) !important;
+  border: 1px solid rgba(255, 255, 255, .22) !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255, 255, 255, .18) !important;
+  border-radius: 999px !important;
+}
+#ext-clock {
+  background: rgba(255, 255, 255, .15) !important;
+  border: 1px solid rgba(255, 255, 255, .4) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 12px 32px rgba(0, 0, 0, .26) !important;
+  border-radius: 999px !important;
+}
+#scene-add { background: none !important; border: none !important; box-shadow: none !important; border-radius: 0 !important; }
+body.glass-blur .home-wide, body.glass-blur .home-square, body.glass-blur .home-folder,
+body.glass-blur .dock-group, body.glass-blur #hero, body.glass-blur #ext-panel,
+body.glass-blur .status-btn, body.glass-blur .avatar, body.glass-blur #ext-clock,
+body.glass-blur #organize-bar, body.glass-blur #drawer-panel, body.glass-blur #settings-panel,
+body.glass-blur #search-panel, body.glass-blur #control-pop, body.glass-blur #ctx-menu,
+body.glass-blur #mini-prompt {
+  backdrop-filter: blur(24px) saturate(1.6) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(1.6) !important;
+}`;
+
+// 第二轮浅白玻璃候选：仅供 SMOKE_GLASS_CANDIDATES 运行时注入，不修改生产 CSS。
+// 关模糊使用较低白底和较强边缘；开模糊提高白底，保持 28px/1.25 滤镜不变。
+const GLASS_CANDIDATE_CSS = {
+  a: `:root {
+    --glass-bg: rgba(255, 255, 255, .14);
+    --glass-border: 1px solid rgba(255, 255, 255, .34);
+    --glass-shadow: 0 12px 32px rgba(0, 0, 0, .20), inset 0 1px 0 rgba(255, 255, 255, .36);
+  }
+  body.glass-blur {
+    --glass-bg: rgba(255, 255, 255, .26);
+    --glass-border: 1px solid rgba(255, 255, 255, .28);
+    --glass-shadow: 0 12px 32px rgba(0, 0, 0, .16), inset 0 1px 0 rgba(255, 255, 255, .28);
+  }`,
+  b: `:root {
+    --glass-bg: rgba(250, 250, 252, .18);
+    --glass-border: 1px solid rgba(255, 255, 255, .38);
+    --glass-shadow: 0 12px 32px rgba(0, 0, 0, .20), inset 0 1px 0 rgba(255, 255, 255, .40);
+  }
+  body.glass-blur {
+    --glass-bg: rgba(250, 250, 252, .32);
+    --glass-border: 1px solid rgba(255, 255, 255, .32);
+    --glass-shadow: 0 12px 32px rgba(0, 0, 0, .16), inset 0 1px 0 rgba(255, 255, 255, .32);
+  }`,
+  c: `:root {
+    --glass-bg: rgba(244, 246, 248, .20);
+    --glass-border: 1px solid rgba(255, 255, 255, .42);
+    --glass-shadow: 0 12px 32px rgba(0, 0, 0, .22), inset 0 1px 0 rgba(255, 255, 255, .44);
+  }
+  body.glass-blur {
+    --glass-bg: rgba(244, 246, 248, .36);
+    --glass-border: 1px solid rgba(255, 255, 255, .36);
+    --glass-shadow: 0 12px 32px rgba(0, 0, 0, .18), inset 0 1px 0 rgba(255, 255, 255, .36);
+  }`,
+};
 // 音乐卡带持续合成动画（呼吸/旋转），窗口被遮挡时 capturePage 可能先拿到旧合成帧：
 // 强制重绘并丢弃预热帧后再截最终帧，保证截图与当前 DOM 状态一致。
 async function captureFresh(win, rect, file) {
@@ -268,6 +393,109 @@ function startSmoke(c) {
     setTimeout(() => js("document.querySelector('#wallpaper').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:280,clientY:620})); true"), 9800);
     setTimeout(async () => { await state('after-blankmenu'); await cap('preview-blankmenu.png'); }, 10300);
     setTimeout(() => { Object.assign(config, JSON.parse(before)); saveConfig(config); console.log('[smoke] organize done'); app.quit(); }, 11000);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_FOLDERDRAG) {
+    // 文件夹卡拖拽回归（需 常用 9 项 + 影视 1 项）：
+    // ① 同区拖出再拖回，.tile 不得累积放大 ② 影视项拖出再回位，常用不受影响
+    // ③ 跨区有空位 → 移动；目标已满 → 与落点项换位（两区数量不变）
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const orig = { videoApps: config.videoApps ? [...config.videoApps] : null, folderApps: config.folderApps ? [...config.folderApps] : null };
+    const snap = async () => JSON.parse(await js(`(() => {
+      const info = (sel) => {
+        const g = document.querySelector(sel + ' .hf-grid');
+        return {
+          zone: g ? g.dataset.sortZone || '' : '',
+          paths: g ? [...g.querySelectorAll(':scope > [data-path]')].map(x => x.dataset.path) : [],
+          tiles: g ? [...g.querySelectorAll('.tile')].map(t => t.offsetWidth) : [],
+          empty: !!(g && g.querySelector('.wide-empty')),
+          add: !!(g && g.querySelector('.folder-add')),
+        };
+      };
+      return JSON.stringify({ organizing: document.body.classList.contains('organizing'), folder: info('#home-folder'), video: info('#home-video') });
+    })()`));
+    const centerOf = async (sel) => JSON.parse(await js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return 'null'; const r = el.getBoundingClientRect(); return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 }); })()`));
+    const pointer = (x, y, extra) => `Object.assign({ bubbles: true, cancelable: true, clientX: ${x}, clientY: ${y}, button: 0, pointerId: 77, pointerType: 'mouse' }, ${JSON.stringify(extra || {})})`;
+    // 从 fromSel 中心按住，拖到 blank 再回原位松开（完整走一遍同区“拖出再拖回”）
+    const dragOutAndBack = async (fromSel) => {
+      const c = await centerOf(fromSel);
+      return js(`(() => {
+        const src = document.querySelector(${JSON.stringify(fromSel)}); if (!src) return 'no-src';
+        const x = ${c.x}, y = ${c.y};
+        src.dispatchEvent(new PointerEvent('pointerdown', ${pointer('x', 'y')}));
+        document.dispatchEvent(new PointerEvent('pointermove', ${pointer(960, 200, { buttons: 1 })}));
+        document.dispatchEvent(new PointerEvent('pointermove', ${pointer('x', 'y', { buttons: 1 })}));
+        document.dispatchEvent(new PointerEvent('pointerup', ${pointer('x', 'y')}));
+        return 'drag-out-back';
+      })()`);
+    };
+    const dragToPoint = async (fromSel, to) => js(`(() => {
+      const src = document.querySelector(${JSON.stringify(fromSel)}); if (!src) return 'no-src';
+      const r = src.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      src.dispatchEvent(new PointerEvent('pointerdown', ${pointer('x', 'y')}));
+      document.dispatchEvent(new PointerEvent('pointermove', ${pointer(to.x, to.y, { buttons: 1 })}));
+      document.dispatchEvent(new PointerEvent('pointerup', ${pointer(to.x, to.y)}));
+      return 'drag-to-point';
+    })()`);
+    const sameSet = (a, b) => a.length === b.length && a.every(p => b.includes(p));
+    const widthsOk = (s, w) => s.folder.tiles.length === s.folder.paths.length && s.video.tiles.length === s.video.paths.length
+      && s.folder.tiles.every(x => x === w) && s.video.tiles.every(x => x === w);
+    setTimeout(async () => {
+      const checks = {};
+      try {
+        await wait(500);
+        await js("document.querySelector('#wallpaper').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:300,clientY:600})); true");
+        await wait(250);
+        await js("(() => { const b=[...document.querySelectorAll('#ctx-menu .menu-item')].find(e=>e.textContent.includes('整理桌面')); if(b) b.click(); return !!b; })()");
+        await wait(450);
+        const s0 = await snap();
+        checks.initial = s0.organizing === true && s0.video.zone === 'video' && s0.folder.zone === 'folder'
+          && s0.folder.paths.length === 9 && s0.video.paths.length === 1 && s0.folder.tiles[0] === 62 && s0.video.tiles[0] === 62;
+        const baseFolder = [...s0.folder.paths], baseVideo = [...s0.video.paths];
+        const W = s0.folder.tiles[0];
+
+        // ① 同区拖出再拖回 ×3，图标不能变大
+        for (let i = 0; i < 3; i++) { await dragOutAndBack('#home-folder .hf-grid > [data-path]:first-child'); await wait(300); }
+        const s1 = await snap();
+        checks.growthStable = widthsOk(s1, W) && sameSet(s1.folder.paths, baseFolder) && s1.folder.paths.length === 9 && s1.folder.empty === false;
+
+        // ② 影视项拖出再回位，常用不得被清空（原 bug：srcZone 取错 + 写入 folderList）
+        await dragOutAndBack('#home-video .hf-grid > [data-path]:first-child'); await wait(300);
+        const s2 = await snap();
+        checks.videoDragKeepsFolder = s2.folder.paths.length === 9 && s2.folder.empty === false && sameSet(s2.folder.paths, s1.folder.paths)
+          && sameSet(s2.video.paths, baseVideo) && widthsOk(s2, W);
+
+        // ③ 影视 → 已满的常用：换位（数量不变，两边内容互换一项）
+        const tv = await centerOf('#home-folder .hf-grid > [data-path]:nth-child(4)');
+        await dragToPoint('#home-video .hf-grid > [data-path]:first-child', tv); await wait(400);
+        const s3 = await snap();
+        const swapV = s2.video.paths[0], swapT = s2.folder.paths[3];
+        checks.fullTargetSwaps = s3.folder.paths.length === 9 && s3.video.paths.length === 1 && s3.folder.empty === false
+          && s3.folder.paths.includes(swapV) && !s3.folder.paths.includes(swapT) && s3.video.paths.includes(swapT) && !s3.video.paths.includes(swapV)
+          && widthsOk(s3, W);
+
+        // ④ 常用 → 有位的影视：跨区移动
+        const tv2 = await centerOf('#home-video .hf-grid > [data-path]:first-child');
+        const movedPath = s3.folder.paths[0];
+        await dragToPoint('#home-folder .hf-grid > [data-path]:first-child', tv2); await wait(400);
+        const s4 = await snap();
+        checks.crossZoneMove = s4.folder.paths.length === 8 && s4.video.paths.length === 2 && s4.folder.add === true
+          && !s4.folder.paths.includes(movedPath) && s4.video.paths.includes(movedPath) && widthsOk(s4, W);
+
+        const failed = Object.keys(checks).filter(k => !checks[k]);
+        console.log('[smoke] folderdrag-state', JSON.stringify({
+          s0: { zone: [s0.video.zone, s0.folder.zone], n: [s0.folder.paths.length, s0.video.paths.length], tile: [s0.folder.tiles[0], s0.video.tiles[0]] },
+          s1: { n: [s1.folder.paths.length, s1.video.paths.length], tileMax: Math.max(...s1.folder.tiles) },
+          s2: { folder: s2.folder.paths.length, empty: s2.folder.empty, video: s2.video.paths.length },
+          s3: { folder: s3.folder.paths.length, video: s3.video.paths.length, swapped: s3.folder.paths.includes(swapV) && s3.video.paths.includes(swapT) },
+          s4: { folder: s4.folder.paths.length, video: s4.video.paths.length, add: s4.folder.add },
+        }));
+        console.log('[smoke] folderdrag-checks', JSON.stringify({ ...checks, all: failed.length === 0, failed }));
+        console.log('[smoke] folderdrag done');
+      } catch (e) { console.error('[smoke] folderdrag failed', e); }
+      Object.assign(config, { videoApps: orig.videoApps, folderApps: orig.folderApps });
+      saveConfig(config);
+      app.quit();
+    }, 3500);
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_SMTC) {
     // 真实 SMTC 端到端回归（需外部媒体正在播放，如 Edge）：状态推送 → 卡片渲染 → 切歌/暂停命令
     const js = (c) => win.webContents.executeJavaScript(c);
@@ -312,9 +540,9 @@ function startSmoke(c) {
         const card = q('#home-music'), prog = q('#music-progress');
         return JSON.stringify({
           cls: card.className, name: q('#music-name').textContent, tag: q('#music-tag').textContent,
-          playMode: q('#music-play').dataset.mode, progressShown: !prog.hidden,
+          playMode: q('#music-play').dataset.mode,           progressShown: !prog.hidden,
           indeterminate: prog.classList.contains('is-indeterminate'),
-          time: q('#music-time').textContent, width: q('#music-progress-fill').style.width,
+          time: q('#music-time').textContent, durText: q('#music-duration').textContent, width: q('#music-progress-fill').style.width,
           ariaText: q('#music-bar').getAttribute('aria-valuetext'),
           hasLyrics: card.classList.contains('has-lyrics'),
           fillAnim: getComputedStyle(q('#music-progress-fill')).animationName,
@@ -348,9 +576,9 @@ function startSmoke(c) {
         const checks = {
           progressShown: st0.progressShown === true && st0.progressVisible !== false,
           indeterminate: st0.indeterminate === true && stPaused.indeterminate === true,
-          elapsedOnly: toSec(st0.time) >= 0 && parseFloat(st0.width) === 0 && st0.ariaText === st0.time,
+          elapsedOnly: toSec(st0.time) >= 0 && parseFloat(st0.width) === 0 && st0.ariaText === st0.time && st0.durText === '',
           ticking: toSec(st1.time) === toSec(t0) + 2 && parseFloat(st1.width) === 0 && st1.cls === st0.cls,
-          pauseFreezes: stPaused.tag === '已暂停' && stPaused.playMode === 'play' && stHold.time === stPaused.time,
+          pauseFreezes: stPaused.tag === '已暂停' && stPaused.playMode === 'play' && stHold.time === stPaused.time && stPaused.durText === '',
           resumeContinues: toSec(stResume.time) > toSec(stHold.time) || (toSec(stResume.time) === 0 && stResume.time !== stHold.time),
           nextResets: stNext.name === '第二首测试曲' && toSec(stNext.time) >= 0 && toSec(stNext.time) <= 1 && stNext.indeterminate === true,
           noLyrics: st0.hasLyrics === false,
@@ -383,6 +611,9 @@ function startSmoke(c) {
           cardClass: card.className,
           cardW: card.offsetWidth, cardH: card.offsetHeight,
           tag: q('#music-tag').textContent,
+          tagHidden: q('#music-tag').hidden || getComputedStyle(q('#music-tag')).display === 'none',
+          dotShown: getComputedStyle(q('#music-state-dot')).display !== 'none',
+          dotBg: getComputedStyle(q('#music-state-dot')).backgroundColor,
           name: q('#music-name').textContent,
           sub: q('#music-sub').textContent,
           hasLyrics: card.classList.contains('has-lyrics'),
@@ -395,7 +626,7 @@ function startSmoke(c) {
           curFont: cs ? cs.fontSize : '', curWeight: cs ? cs.fontWeight : '',
           lines: lines.map(n => ({ t: n.textContent, cls: n.className, shown: shown(n) })),
           progressShown: !q('#music-progress').hidden,
-          barWidth: q('#music-progress-fill').style.width, time: q('#music-time').textContent,
+          barWidth: q('#music-progress-fill').style.width, time: q('#music-time').textContent + (q('#music-duration').textContent ? ' / ' + q('#music-duration').textContent : ''),
           playMode: q('#music-play').dataset.mode, playDisabled: q('#music-play').disabled,
           prevHidden: q('#music-prev').hidden, nextHidden: q('#music-next').hidden,
           coverShown: !q('#music-cover').hidden, coverWidth: q('#music-cover').hidden ? 0 : q('#music-cover').offsetWidth,
@@ -421,14 +652,15 @@ function startSmoke(c) {
         console.log('[smoke] lyrics-ready', JSON.stringify(ready));
         checks.autoShown = !!ready && ready.shown === true && !!ready.cur;
         const stReady = await state('ready-playing');
-        checks.coverWithLyrics = stReady.cardW === 502 && stReady.cardH === 238 && stReady.hasLyrics === true && stReady.lyricsShown === true
+        checks.coverWithLyrics = stReady.cardW === 570 && stReady.cardH === 272 && stReady.hasLyrics === true && stReady.lyricsShown === true
           && stReady.coverShown === true && stReady.artDisplay !== 'none' && stReady.metaDisplay !== 'none'
-          && stReady.curFont === '17px' && stReady.curWeight === '700' && stReady.visibleCount === 3 && stReady.noMask === true;
+          && stReady.curFont === '15px' && stReady.curWeight === '600' && stReady.visibleCount === 2 && stReady.noMask === true
+          && stReady.tagHidden === true && stReady.dotShown === true;
         checks.estimatedProgress = stReady.progressShown === true && stReady.time.includes('/ 3:33') && parseFloat(stReady.barWidth) > 0;
         await capCard('preview-music-media-playing.png');
         await capCard(plainMode ? 'preview-music-lyrics-plain.png' : 'preview-music-lyrics.png');
         if (plainMode) {
-          checks.plainLyrics = stReady.mode === 'plain' && stReady.visibleCount === 3 && stReady.prevText !== '' && stReady.nextText !== ''
+          checks.plainLyrics = stReady.mode === 'plain' && stReady.visibleCount === 2 && stReady.prevText !== '' && stReady.nextText !== ''
             && stReady.progressShown === true && stReady.coverShown === true;
         } else {
           checks.syncedLyrics = stReady.mode === 'synced' && stReady.prevText !== '' && stReady.nextText !== ''
@@ -499,15 +731,21 @@ function startSmoke(c) {
       await capCard(name);
       if (variant) await capCard(name.replace('.png', `-${variant}.png`));
     };
-    const state = async (tag) => console.log(`[smoke] ${tag}`, await js(`(() => {
+    const state = async (tag) => {
+      const raw = await js(`(() => {
       const q = (s) => document.querySelector(s);
       const card = q('#home-music');
       const cover = q('#music-cover'), neutral = q('#music-neutral'), ico = q('#music-app-icon');
       const name = q('#music-name'), sub = q('#music-sub');
       const nameCs = getComputedStyle(name), subCs = getComputedStyle(sub);
-      const bar = q('#music-bar'), fill = q('#music-progress-fill'), timeEl = q('#music-time'), tagEl = q('#music-tag');
+      const bar = q('#music-bar'), fill = q('#music-progress-fill'), timeEl = q('#music-time'), durEl = q('#music-duration'), tagEl = q('#music-tag');
       const icoBox = ico && !ico.hidden ? ico.getBoundingClientRect() : null;
-      const time = timeEl.textContent, width = fill.style.width;
+      const time = timeEl.textContent + (durEl && durEl.textContent ? ' / ' + durEl.textContent : ''), width = fill.style.width;
+      // 轴对齐：进度条中轴 vs 可见控制键组中轴（应同为信息列中线，误差 < 1px）
+      const barRect = bar.getBoundingClientRect();
+      const ctlBtns = [...document.querySelectorAll('.mc-actions .mc-btn')].filter(b => !b.hidden && getComputedStyle(b).display !== 'none');
+      const barMid = (barRect.left + barRect.right) / 2;
+      const ctlMid = ctlBtns.length ? (Math.min(...ctlBtns.map(b => b.getBoundingClientRect().left)) + Math.max(...ctlBtns.map(b => b.getBoundingClientRect().right))) / 2 : 0;
       return JSON.stringify({
         cardClass: card.className,
         tag: tagEl.textContent, tagShown: getComputedStyle(tagEl).display !== 'none',
@@ -531,6 +769,14 @@ function startSmoke(c) {
         nextBox: (() => { const r = q('#music-next').getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width)].join(','); })(),
         progressShown: !q('#music-progress').hidden,
         barWidth: width, time, ariaNow: bar.getAttribute('aria-valuenow'), ariaText: bar.getAttribute('aria-valuetext'),
+        barCenter: +barMid.toFixed(2), ctlCenter: +ctlMid.toFixed(2),
+        dotShown: getComputedStyle(q('#music-state-dot')).display !== 'none',
+        dotBg: getComputedStyle(q('#music-state-dot')).backgroundColor,
+        dotMode: card.classList.contains('is-playing') ? 'playing' : card.classList.contains('is-paused') ? 'paused' : '',
+        durText: durEl ? durEl.textContent : '',
+        nameClip: nameCs.overflow + '/' + nameCs.textOverflow,
+        subClip: subCs.overflow + '/' + subCs.textOverflow,
+        bottomWithin: (() => { const cr = card.getBoundingClientRect(), br = q('.mc-bottom').getBoundingClientRect(); return br.top >= cr.top - 1 && br.bottom <= cr.bottom + 1 && br.left >= cr.left - 1 && br.right <= cr.right + 1; })(),
         fillBg: getComputedStyle(fill).backgroundImage.slice(0, 40),
         wallLight: document.body.classList.contains('wall-light'),
         scrim: (() => { const c = getComputedStyle(card, '::after'); return c.content + ' ' + c.height + ' ' + c.backgroundImage.replace(/\s+/g, ' ').slice(0, 90); })(),
@@ -538,29 +784,33 @@ function startSmoke(c) {
         checks: {
           singleLine: nameCs.whiteSpace === 'nowrap' && subCs.whiteSpace === 'nowrap',
           timeFmt: /^\\d+:\\d{2} \\/ \\d+:\\d{2}$/.test(time),
+          axisAligned: ctlBtns.length > 0 && Math.abs(barMid - ctlMid) < 1,
           widthPct: /^\\d+(\\.\\d+)?%$/.test(width),
           mediaShownExclusive: card.classList.contains('is-active') ? (!cover.hidden !== !neutral.hidden) : true,
         },
         aria: card.getAttribute('aria-label'),
       });
-    })()`));
+    })()`);
+      console.log(`[smoke] ${tag}`, raw);
+      return JSON.parse(raw);
+    };
     setTimeout(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       try {
         const ignoreOnce = !!process.env.SMOKE_MEDIA_IGNORE_ONCE;
-        await state('playing');
+        const stPlaying = await state('playing');
         await capVariants('preview-music-media-playing.png');
         // 进度增量：等待至少一次 1Hz progress，只允许宽度/时间变化，封面与歌名节点必须原样保留
-        await js("(() => { window.__mcProbe = { cover: document.querySelector('#music-cover'), name: document.querySelector('#music-name'), time: document.querySelector('#music-time').textContent, width: document.querySelector('#music-progress-fill').style.width }; return true; })()");
+        await js("(() => { window.__mcProbe = { cover: document.querySelector('#music-cover'), name: document.querySelector('#music-name'), time: document.querySelector('#music-time').textContent + (document.querySelector('#music-duration').textContent ? ' / ' + document.querySelector('#music-duration').textContent : ''), width: document.querySelector('#music-progress-fill').style.width }; return true; })()");
         await wait(1250);
         console.log('[smoke] progress-tick', await js(`(() => {
           const p = window.__mcProbe, c = document.querySelector('#music-cover'), n = document.querySelector('#music-name');
-          const t = document.querySelector('#music-time').textContent, w = document.querySelector('#music-progress-fill').style.width;
+          const de = document.querySelector('#music-duration'), t = document.querySelector('#music-time').textContent + (de && de.textContent ? ' / ' + de.textContent : ''), w = document.querySelector('#music-progress-fill').style.width;
           return JSON.stringify({ sameCoverNode: p.cover === c, sameNameNode: p.name === n, timeBefore: p.time, timeAfter: t, widthBefore: p.width, widthAfter: w, changed: p.time !== t && p.width !== w });
         })()`));
         console.log('[smoke] action pause', await js("(() => { document.querySelector('#music-play').click(); return 'clicked'; })()"));
         await wait(350);
-        await state('toggle-optimistic'); // 乐观更新：应显示「已暂停」
+        const stOpt = await state('toggle-optimistic'); // 乐观更新：应显示「已暂停」
         if (ignoreOnce) {
           await wait(1600);
           await state('toggle-reconciled'); // 播放器未响应：超时后用主进程真实状态纠正回「播放中」
@@ -569,10 +819,27 @@ function startSmoke(c) {
         await capVariants('preview-music-media-paused.png');
         console.log('[smoke] action next', await js("(() => { document.querySelector('#music-next').click(); return 'clicked'; })()"));
         await wait(450);
-        await state('next'); await capVariants('preview-music-media-next.png');
+        const stNext = await state('next'); await capVariants('preview-music-media-next.png');
         console.log('[smoke] action toggle', await js("(() => { document.querySelector('#music-play').click(); return 'clicked'; })()"));
         await wait(450);
-        await state('toggled');
+        const stToggled = await state('toggled');
+        const clipOk = (st) => (!st.nameOverflow || st.nameClip === 'hidden/ellipsis')
+          && (!st.subOverflow || st.subClip === 'hidden/ellipsis');
+        const baseOk = (st) => st.checks.singleLine && st.checks.timeFmt && st.checks.axisAligned
+          && st.checks.widthPct && st.checks.mediaShownExclusive && st.bottomWithin && clipOk(st);
+        const checks = {
+          playingState: baseOk(stPlaying) && stPlaying.dotShown && stPlaying.dotMode === 'playing'
+            && stPlaying.dotBg !== 'rgba(0, 0, 0, 0)' && stPlaying.tagShown === false && stPlaying.tag === '播放中'
+            && stPlaying.playMode === 'pause' && stPlaying.playTitle === '暂停' && stPlaying.progressShown === true
+            && /^\d+:\d{2}$/.test(stPlaying.durText) && stPlaying.hasLyrics === false,
+          pausedState: baseOk(stOpt) && stOpt.dotShown && stOpt.dotMode === 'paused'
+            && stOpt.tag === '已暂停' && stOpt.playMode === 'play' && stOpt.durText === stPlaying.durText,
+          nextState: baseOk(stNext) && stNext.dotMode === 'playing'
+            && stNext.durText !== stPlaying.durText && stNext.checks.timeFmt,
+          togglePaused: baseOk(stToggled) && stToggled.dotMode === 'paused'
+            && stToggled.tag === '已暂停' && stToggled.playMode === 'play',
+        };
+        console.log('[smoke] media-checks', JSON.stringify({ ...checks, all: Object.values(checks).every(Boolean) }));
         console.log('[smoke] media done'); app.quit();
       } catch (e) { console.error('[smoke] media failed', e); app.quit(); }
     }, 9000);
@@ -712,10 +979,10 @@ function startSmoke(c) {
         await wait(700);
         const s2 = await snap(), c2 = readLayout();
         const checks = {
-          initial: s0.order === 'home-music,home-video,home-folder' && s0.cols === 4 && s0.musicW === 502 && s0.heads === 0 && Array.isArray(c0) && c0.length === 3,
+          initial: s0.order === 'home-music,home-video,home-folder' && s0.cols === 4 && s0.videoCols === 3 && s0.musicW === 570 && s0.heads === 0 && Array.isArray(c0) && c0.length === 3,
           menuRemoved: menu.open && menu.items.some(t => t.includes('删除卡片')),
           removed: s1.order === 'home-music,home-video' && s1.cols === 3 && Array.isArray(c1) && c1.length === 2,
-          restored: s2.order === 'home-music,home-video,home-folder' && s2.cols === 4 && Array.isArray(c2) && c2.length === 3,
+          restored: s2.order === 'home-music,home-video,home-folder' && s2.cols === 4 && s2.videoCols === 3 && Array.isArray(c2) && c2.length === 3,
         };
         const failed = Object.keys(checks).filter(k => !checks[k]);
         console.log('[smoke] layout-state', JSON.stringify({ s0, c0: c0 && c0.map(c => c.id), s1, c1: c1 && c1.map(c => c.id), s2, c2: c2 && c2.map(c => c.id), menuItems: menu.items.length }));
@@ -723,6 +990,422 @@ function startSmoke(c) {
         console.log('[smoke] layout done');
         app.quit();
       } catch (e) { console.error('[smoke] layout failed', e); app.quit(); }
+    }, 2600);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_PANELS) {
+    // 弹层截图回归：控制中心 → 桌面设置 → 全局搜索（空/结果）→ 全部应用抽屉 → 右键菜单
+    // 可选 SMOKE_TAG 前缀用于多壁纸对照；强制 glass=true 观察统一磨砂玻璃；结束恢复原设置
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const tag = process.env.SMOKE_TAG || 'panels';
+    const cap = async (name) => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath(`preview-${tag}-${name}.png`), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); } };
+    const probe = async (tag2) => {
+      const out = await js(`(() => {
+        const g = (s, p) => { const e = document.querySelector(s); return e ? getComputedStyle(e)[p] : 'no-el'; };
+        return JSON.stringify({ label: g('#settings-panel .set-label', 'color'), desc: g('#settings-panel .set-desc', 'color'), drawerText: g('#drawer-panel', 'color'), searchText: g('#search-panel', 'color'), controlText: g('#control-pop', 'color'), ccTile: g('.cc-tile', 'backgroundColor'), setBtn: g('.set-btn', 'backgroundColor'), searchQuick: g('.search-quick', 'backgroundColor'), wallLight: document.body.classList.contains('wall-light') });
+      })()`);
+      console.log(`[smoke-panels] ${tag2}`, out);
+    };
+    setTimeout(async () => {
+      try {
+        await js("window.desktop.setSetting('glass', true); true");
+        await wait(900);
+        await probe('home'); await cap('home');
+        // 新建拓展页并加 10 个应用，截统一玻璃下的拓展面板，再回首页
+        await js("document.querySelector('#scene-add').click(); true"); await wait(650);
+        await js("document.querySelector('#ext-add-btn').click(); true"); await wait(450);
+        await js("(() => { for (const b of [...document.querySelectorAll('#drawer-grid .drawer-app')].slice(0, 10)) b.click(); return true; })()"); await wait(500);
+        await js("document.querySelector('#drawer-close').click(); true"); await wait(450);
+        await cap('ext');
+        await js("document.querySelectorAll('#scene-bar .scene-dot')[0].click(); true"); await wait(450);
+        await js("document.querySelector('#btn-control').click(); true"); await wait(450);
+        await probe('control'); await cap('control');
+        await js("document.querySelector('#cc-app-settings').click(); true"); await wait(500);
+        await probe('settings'); await cap('settings');
+        await js("document.querySelector('#settings-close').click(); true"); await wait(300);
+        await js("document.querySelector('#btn-search').click(); true"); await wait(450);
+        await probe('search-empty'); await cap('search-empty');
+        await js("(() => { const i = document.querySelector('#search-input'); i.value = '设置'; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()"); await wait(450);
+        await probe('search-results'); await cap('search-results');
+        await js("document.querySelector('#search-close').click(); true"); await wait(300);
+        await js("document.querySelector('.dock-all').click(); true"); await wait(500);
+        await probe('drawer'); await cap('drawer');
+        await js("document.querySelector('#drawer-close').click(); true"); await wait(300);
+        await js("(() => { const el = document.querySelector('#home-music'); const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); return true; })()"); await wait(350);
+        await probe('menu'); await cap('menu');
+        await js("document.body.click(); true");
+        await js("window.desktop.setSetting('glass', false); true");
+        console.log('[smoke-panels] done');
+        app.quit();
+      } catch (e) { console.error('[smoke] panels failed', e); app.quit(); }
+    }, 3200);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_GLASS) {
+    // 全局玻璃材质回归：glass=false（清透）→ true（磨砂）→ false；
+    // 校验所有玻璃面统一材质参数（rgba(250,250,248,.26) / 白 .46 描边 / 双层 inset 高光 / 24px 圆角）且只有开关打开时统一 blur(28px)/1.2
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const cap = async (name) => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); } };
+    const state = async (tag) => {
+      const j = JSON.parse(await js(`(async () => {
+        const pv = (s) => { const e = document.querySelector(s); if (!e) return null; const c = getComputedStyle(e); return { filter: c.backdropFilter, bg: c.backgroundColor, bw: c.borderTopWidth, bc: c.borderTopColor, r: c.borderTopLeftRadius, sh: c.boxShadow }; };
+        const cfg = await window.desktop.getSettings();
+        const out = { cfgGlass: cfg.glass, bodyCls: document.body.className };
+        for (const [k, s] of Object.entries(${JSON.stringify(GLASS_SEL)})) out[k] = pv(s);
+        return JSON.stringify(out);
+      })()`));
+      console.log(`[smoke-glass] ${tag}`, JSON.stringify(j));
+      return j;
+    };
+    // #ctx-menu 是动态创建的，单独开一次空白菜单验证它也跟随开关与统一材质
+    const probeCtx = async () => {
+      await js("document.querySelector('#ctx-menu')?.remove(); document.querySelector('#wallpaper').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:300,clientY:600})); true");
+      await wait(220);
+      const raw = await js(`(() => { const e=document.querySelector('#ctx-menu'); if(!e) return 'null'; const c=getComputedStyle(e); return JSON.stringify({ bg:c.backgroundColor, bw:c.borderTopWidth, bc:c.borderTopColor, r:c.borderTopLeftRadius, sh:c.boxShadow, filter:c.backdropFilter }); })()`);
+      await js("document.body.click(); true");
+      await wait(120);
+      return raw === 'null' ? null : JSON.parse(raw);
+    };
+    // 帧率探针：毛玻璃开启后多出 ~12 层 backdrop-filter，这里量一下实际掉帧
+    const fps = async () => JSON.parse(await js(`new Promise((res) => {
+      let n = 0; const t0 = performance.now();
+      const tick = () => { if (++n < 60) requestAnimationFrame(tick); else { const ms = performance.now() - t0; res(JSON.stringify({ frames: n, ms: Math.round(ms), fps: Math.round(n / (ms / 1000)) })); } };
+      requestAnimationFrame(tick);
+    })`));
+    setTimeout(async () => {
+      try {
+        const s0 = await state('clear');
+        const c0 = await probeCtx();
+        const f0 = await fps();
+        await cap('preview-glass-clear.png');
+        await js("window.desktop.setSetting('glass', true); true");
+        await wait(650);
+        const s1 = await state('blur');
+        const c1 = await probeCtx();
+        const f1 = await fps();
+        await cap('preview-glass-blur.png');
+        await js("window.desktop.setSetting('glass', false); true");
+        await wait(500);
+        const s2 = await state('clear-again');
+        const checks = {
+          startClear: s0.cfgGlass === false && !s0.bodyCls.includes('glass-blur'),
+          classOn: s1.cfgGlass === true && s1.bodyCls.includes('glass-blur'),
+          clearNoBlur: glassAll(s0, (s) => s.filter === 'none'),
+          blurAllUnified: glassAll(s1, (s) => s.filter === 'blur(28px) saturate(1.2)'),
+          materialUnified: glassAll(s1, glassUnified),
+          radii: glassAll(s1, glassRadiusOk),
+          backClear: s2.cfgGlass === false && !s2.bodyCls.includes('glass-blur') && glassAll(s2, (s, k) => s.filter === 'none' && glassUnified(s, k)),
+          rgbMatches: s1.music.bg === s1.ext.bg && s1.ext.bg === s1.dock.bg && s1.dock.bg === s1.drawer.bg,
+          fpsClearOk: f0.fps >= 50, fpsBlurOk: f1.fps >= 50,
+          ctxClear: !!c0 && c0.filter === 'none' && glassUnified(c0),
+          ctxBlur: !!c1 && c1.filter === 'blur(28px) saturate(1.2)' && glassUnified(c1),
+        };
+        console.log('[smoke-glass] fps', JSON.stringify({ clear: f0, blur: f1 }));
+        console.log('[smoke-glass] checks', JSON.stringify({ ...checks, all: Object.values(checks).every(Boolean), missing: Object.keys(GLASS_SEL).filter(k => !s1[k]) }));
+        app.quit();
+      } catch (e) { console.error('[smoke] glass failed', e); app.quit(); }
+    }, 2600);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_GLASS_CANDIDATES) {
+    // 第二轮候选对比：同一真实壁纸 × A/B/C × 清透/磨砂；只注入临时变量，不改生产材质。
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const beforeGlass = config.glass === true;
+    const probe = async () => JSON.parse(await js(`(() => {
+      const pv = (s) => { const c = getComputedStyle(document.querySelector(s)); return { bg: c.backgroundColor, border: c.border, shadow: c.boxShadow, filter: c.backdropFilter }; };
+      return JSON.stringify({ music: pv('#home-music'), dock: pv('.dock-group'), hero: pv('#hero'), ext: pv('#ext-panel'), drawer: pv('#drawer-panel') });
+    })()`));
+    setTimeout(async () => {
+      try {
+        if (!Object.keys(GLASS_CANDIDATE_CSS).length || !Object.values(GLASS_CANDIDATE_CSS).every(isNonEmptyCss)) {
+          throw new Error('GLASS_CANDIDATE_CSS is empty');
+        }
+        await js("(() => { const s = document.createElement('style'); s.id = 'glass-candidate-override'; document.head.appendChild(s); return true; })()");
+        for (const [id, css] of Object.entries(GLASS_CANDIDATE_CSS)) {
+          await js(`document.querySelector('#glass-candidate-override').textContent = ${JSON.stringify(css)}; true`);
+          await js("window.desktop.setSetting('glass', false); true");
+          await wait(550);
+          const clear = await probe();
+          await captureFresh(win, undefined, smokeShotPath(`preview-candidate-${id}-clear.png`));
+          await js("window.desktop.setSetting('glass', true); true");
+          await wait(650);
+          const blur = await probe();
+          await captureFresh(win, undefined, smokeShotPath(`preview-candidate-${id}-blur.png`));
+          console.log(`[smoke-candidates] ${id}`, JSON.stringify({ clear, blur }));
+        }
+        await js("document.querySelector('#glass-candidate-override').remove(); true");
+        await js("window.desktop.setSetting('glass', " + JSON.stringify(beforeGlass) + "); true");
+        console.log('[smoke-candidates] done');
+        app.quit();
+      } catch (e) { console.error('[smoke] candidates failed', e); app.quit(); }
+    }, 2600);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_GLASSWALL) {
+    // 多壁纸玻璃回归：红 / 绿森林 / 白 / 黑 四张合成壁纸 × 清透 / 磨砂两态。
+    // 走真实壁纸链路（config.wallpaper → matetv-wallpaper:// 协议 → 渲染层重挂壁纸并重采亮度），
+    // 因此 body.wall-light / wall-top-light 是壁纸自己算出来的，不是手工塞的。
+    // 校验：各壁纸下玻璃材质参数完全一致（材质不随壁纸漂移）；白壁纸触发 wall-light 且文字切墨色；
+    //       红/绿/黑壁纸不误触发 wall-light；截图留档 preview-<tag>-<壁纸>-<状态>.png
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const tag = process.env.SMOKE_TAG || 'glasswall';
+    const cap = async (name) => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); } };
+    const walls = writeWallpapers(path.join(app.getPath('userData'), 'test-wallpapers'));
+    const before = JSON.stringify({ wallpaper: config.wallpaper, glass: config.glass });
+    const state = async (label) => {
+      const j = JSON.parse(await js(`(() => {
+        const pv = (s) => { const e = document.querySelector(s); if (!e) return null; const c = getComputedStyle(e); return { filter: c.backdropFilter, bg: c.backgroundColor, bw: c.borderTopWidth, bc: c.borderTopColor, r: c.borderTopLeftRadius, sh: c.boxShadow, color: c.color }; };
+        const out = { bodyCls: document.body.className };
+        for (const [k, s] of Object.entries(${JSON.stringify(GLASS_SEL)})) out[k] = pv(s);
+        out.ink = { hero: pv('#hero').color, clock: pv('#clock').color, extTitle: pv('#ext-title').color, obTitle: pv('.ob-title').color, mcName: pv('.mc-name').color, sceneAdd: pv('#scene-add').color, status: pv('.status-btn').color };
+        return JSON.stringify(out);
+      })()`));
+      console.log(`[smoke-glasswall] ${label}`, JSON.stringify(j));
+      return j;
+    };
+    setTimeout(async () => {
+      try {
+        const results = {};
+        // 整理工具条默认隐藏：截图时临时显示，便于核对它是否也统一到同一套玻璃材质（不影响功能逻辑）
+        await js("document.querySelector('#organize-bar').hidden = false; true");
+        // SMOKE_GLASS_OLD=1：先单独截一组旧材质对照（带 old- 前缀），随后移除注入，
+        // 继续跑当前新材质的完整断言，避免旧覆盖层把新材质验收一起污染
+        if (process.env.SMOKE_GLASS_OLD) {
+          if (!isNonEmptyCss(OLD_GLASS_CSS) || !/\.home-wide[\s\S]*rgba\(255,\s*255,\s*255,\s*\.15\)/.test(OLD_GLASS_CSS)
+            || !/#search-panel[\s\S]*rgba\(255,\s*255,\s*255,\s*\.96\)/.test(OLD_GLASS_CSS)) {
+            throw new Error('OLD_GLASS_CSS missing baseline declarations');
+          }
+          await js(`(() => { const s = document.createElement('style'); s.id = 'old-glass-override'; s.textContent = ${JSON.stringify(OLD_GLASS_CSS)}; document.head.appendChild(s); return true; })()`);
+          await wait(400);
+          await js("window.desktop.setSetting('glass', true); true");
+          await wait(700);
+          for (const [name, file] of Object.entries(walls)) {
+            config.wallpaper = file; saveConfig(config);
+            win.webContents.send('wallpaper-changed', file);
+            await wait(1700);
+            await cap(`preview-${tag}-old-${name}-blur.png`);
+            await js("window.desktop.setSetting('glass', false); true");
+            await wait(700);
+            await cap(`preview-${tag}-old-${name}-clear.png`);
+            await js("window.desktop.setSetting('glass', true); true");
+            await wait(500);
+          }
+          await js("document.querySelector('#old-glass-override')?.remove(); true");
+          await wait(450);
+        }
+        await js("window.desktop.setSetting('glass', true); true");
+        await wait(700);
+        for (const [name, file] of Object.entries(walls)) {
+          config.wallpaper = file; saveConfig(config);
+          win.webContents.send('wallpaper-changed', file);
+          await wait(1700);
+          const sBlur = await state(`${name}/blur`);
+          await cap(`preview-${tag}-${name}-blur.png`);
+          await js("window.desktop.setSetting('glass', false); true");
+          await wait(700);
+          const sClear = await state(`${name}/clear`);
+          await cap(`preview-${tag}-${name}-clear.png`);
+          await js("window.desktop.setSetting('glass', true); true");
+          await wait(600);
+          results[name] = {
+            cls: sBlur.bodyCls,
+            unifiedBlur: glassAll(sBlur, glassUnified),
+            radii: glassAll(sBlur, glassRadiusOk),
+            blurOn: glassAll(sBlur, (s) => s.filter === 'blur(28px) saturate(1.2)'),
+            unifiedClear: glassAll(sClear, glassUnified),
+            noBlurClear: glassAll(sClear, (s) => s.filter === 'none'),
+            ink: sBlur.ink,
+          };
+        }
+        // 浅色壁纸：白壁纸必须触发 wall-light，且主时钟/页名文字切墨色；暗壁纸不得误触发
+        const lightOk = !!(results.white && results.white.cls.includes('wall-light'));
+        const darkOk = ['red', 'green', 'black'].every(k => results[k] && !results[k].cls.includes('wall-light'));
+        const inkDark = results.white && results.white.ink && /^rgb\(28, 29, 36\)/.test(results.white.ink.hero || '');
+        const checks = {
+          lightOk, darkOk, inkDark,
+          materials: Object.values(results).every(r => r.unifiedBlur && r.unifiedClear),
+          radii: Object.values(results).every(r => r.radii),
+          blurToggle: Object.values(results).every(r => r.blurOn && r.noBlurClear),
+        };
+        console.log('[smoke-glasswall] checks', JSON.stringify({ ...checks, all: Object.values(checks).every(Boolean) }));
+        // 还原测试前的壁纸与毛玻璃开关
+        const b = JSON.parse(before);
+        config.wallpaper = b.wallpaper; saveConfig(config);
+        await js("window.desktop.setSetting('glass', " + JSON.stringify(!!b.glass) + "); true");
+        win.webContents.send('wallpaper-changed', b.wallpaper || '');
+        await wait(400);
+        app.quit();
+      } catch (e) { console.error('[smoke] glasswall failed', e); app.quit(); }
+    }, 2600);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_EXT) {
+    // 拓展页自适应高度回归：空态（3 行）→ 14 个应用（2 行 308）→ 24 个（3 行 414）→ 26 个（封顶 420 且内部滚动）
+    // 建议配独立 SMOKE_USERDATA：会在末尾新建一个拓展页并添加 26 个应用
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const cap = async (name) => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); } };
+    const state = async (tag) => {
+      const s = JSON.parse(await js(`(() => {
+        const p = document.querySelector('#ext-panel'), g = document.querySelector('#ext-grid');
+        const cs = p ? getComputedStyle(p) : null;
+        const cells = document.querySelectorAll('#ext-grid .ext-cell');
+        const tile = document.querySelector('#ext-grid .ext-app .tile');
+        const pr = p.getBoundingClientRect(), sc = document.querySelector('#scenes').getBoundingClientRect();
+        return JSON.stringify({
+          w: p ? p.offsetWidth : 0, h: p ? p.offsetHeight : 0,
+          centerDy: +(((pr.top + pr.bottom) / 2 - (sc.top + sc.bottom) / 2)).toFixed(1),
+          radius: cs ? cs.borderTopLeftRadius : '', blur: cs ? cs.backdropFilter : '',
+          title: (document.querySelector('#ext-title') || {}).textContent || '',
+          count: (document.querySelector('#ext-count') || {}).textContent || '',
+          cells: cells.length, empty: !!document.querySelector('#ext-empty'),
+          emptyAdd: !!document.querySelector('.ext-empty-add'),
+          addBtnHidden: !!(document.querySelector('#ext-add-btn') && document.querySelector('#ext-add-btn').hidden),
+          cols: g ? getComputedStyle(g).gridTemplateColumns.split(' ').filter(Boolean).length : 0,
+          tile: tile ? tile.offsetWidth : 0,
+          scroll: g ? g.scrollHeight > g.clientHeight + 1 : false,
+        });
+      })()`));
+      console.log(`[smoke-ext] ${tag}`, JSON.stringify(s));
+      return s;
+    };
+    const addApps = (from, n) => js(`(() => {
+      const list = [...document.querySelectorAll('#drawer-grid .drawer-app')];
+      for (const b of list.slice(${from}, ${from + n})) b.click();
+      return JSON.stringify({ total: list.length, picked: list.slice(${from}, ${from + n}).map(b => b.dataset.name) });
+    })()`);
+    setTimeout(async () => {
+      try {
+        await state('initial');
+        await cap('preview-ext-initial.png');
+        await js("document.querySelector('#scene-add').click(); true");
+        await wait(900);
+        const s0 = await state('empty');
+        await cap('preview-ext-empty.png');
+        const emptyClicked = await js("(() => { const b = document.querySelector('.ext-empty-add'); if (!b) return false; b.click(); return true; })()");
+        await wait(500);
+        const emptyDrawerOpen = await js("!document.querySelector('#drawer').hidden");
+        const a1 = JSON.parse(await addApps(0, 14));
+        await js("document.querySelector('#drawer-close').click(); true"); await wait(600);
+        const s14 = await state('14');
+        await cap('preview-ext-14.png');
+        await js("document.querySelector('#ext-add-btn').click(); true"); await wait(500);
+        const a2 = JSON.parse(await addApps(14, 10));
+        await js("document.querySelector('#drawer-close').click(); true"); await wait(600);
+        const s24 = await state('24');
+        await cap('preview-ext-24.png');
+        await js("document.querySelector('#ext-add-btn').click(); true"); await wait(500);
+        const a3 = JSON.parse(await addApps(24, 2));
+        await js("document.querySelector('#drawer-close').click(); true"); await wait(600);
+        const s26 = await state('26');
+        await cap('preview-ext-26.png');
+        const checks = {
+          emptyPanel: s0.w === 1166 && s0.h >= 400 && s0.h <= 420 && s0.empty === true && s0.emptyAdd === true && s0.addBtnHidden === true
+            && emptyClicked === true && emptyDrawerOpen === true && s0.radius === '24px' && (s0.blur || 'none') === 'none',
+          filled14: s14.cells === 14 && s14.h === 308 && s14.cols === 8 && s14.tile === 64 && s14.scroll === false && s14.title.length > 0 && s14.addBtnHidden === false,
+          filled24: s24.cells === 24 && s24.h === 414 && s24.scroll === false,
+          overflow26: s26.cells === 26 && s26.h === 420 && s26.scroll === true,
+          centered: Math.abs(s0.centerDy) <= 1 && Math.abs(s14.centerDy) <= 1 && Math.abs(s24.centerDy) <= 1,
+        };
+        console.log('[smoke-ext] added', JSON.stringify({ a1, a2, a3 }));
+        console.log('[smoke-ext] checks', JSON.stringify({ ...checks, all: Object.values(checks).every(Boolean) }));
+        console.log('[smoke-ext] done');
+        app.quit();
+      } catch (e) { console.error('[smoke] ext failed', e); app.quit(); }
+    }, 2600);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_INDICATOR) {
+    // 首页文件夹 3×3 + 页码指示条回归：影视/常用网格规格、"+" 的圆钮材质、与 Dock 的间距及全屏切换时的同步升降
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const geom = async () => JSON.parse(await js(`(() => {
+      const box = (el) => { const b = el.getBoundingClientRect(); return { top: +b.top.toFixed(2), bottom: +b.bottom.toFixed(2), width: +b.width.toFixed(2), height: +b.height.toFixed(2) }; };
+      const pill = document.querySelector('#scene-pill'), add = document.querySelector('#scene-add'), dock = document.querySelector('#dock'), bar = document.querySelector('#scene-bar');
+      const grid = (sel) => { const el = document.querySelector(sel); if (!el) return null; const cs = getComputedStyle(el); return { cols: cs.gridTemplateColumns.split(' ').filter(Boolean).length, rows: cs.gridTemplateRows.split(' ').filter(Boolean).length }; };
+      const tile = (sel) => { const el = document.querySelector(sel + ' .tile'); return el ? el.offsetWidth : 0; };
+      const acs = getComputedStyle(add);
+      return JSON.stringify({
+        dock: box(dock), bar: box(bar), add: box(add),
+        music: box(document.querySelector('#home-music')), video: box(document.querySelector('#home-video')), folder: box(document.querySelector('#home-folder')),
+        musicH: document.querySelector('#home-music').offsetHeight, videoH: document.querySelector('#home-video').offsetHeight, folderH: document.querySelector('#home-folder').offsetHeight,
+        musicW: document.querySelector('#home-music').offsetWidth, videoW: document.querySelector('#home-video').offsetWidth, folderW: document.querySelector('#home-folder').offsetWidth,
+        cardRadius: getComputedStyle(document.querySelector('#home-music')).borderTopLeftRadius,
+        folderRadius: getComputedStyle(document.querySelector('#home-folder')).borderTopLeftRadius,
+        dockRadius: getComputedStyle(document.querySelector('.dock-group')).borderTopLeftRadius,
+        addInPill: pill.contains(add), addRadius: acs.borderRadius, addBg: acs.backgroundColor, addBorder: acs.borderTopWidth,
+        dots: [...pill.querySelectorAll('.scene-dot')].map(d => Math.round(d.getBoundingClientRect().height)),
+        videoGrid: grid('#home-video .hf-grid'), folderGrid: grid('#home-folder .hf-grid'),
+        videoTile: tile('#home-video'), folderTile: tile('#home-folder'),
+        videoNames: document.querySelectorAll('#home-video .hf-name').length,
+        videoColsAttr: document.querySelector('#home-video') ? document.querySelector('#home-video').dataset.cols : '',
+        tb: getComputedStyle(document.documentElement).getPropertyValue('--tb').trim(),
+      });
+    })()`));
+    setTimeout(async () => {
+      try {
+        const g0 = await geom();
+        // 首页左上时间卡片 / 拓展页右上小玻璃时钟
+        const head = async () => JSON.parse(await js(`(() => {
+          const h = document.querySelector('#hero'), e = document.querySelector('#ext-clock');
+          const hs = getComputedStyle(h), es = getComputedStyle(e);
+          const p = document.querySelector('#ext-panel'), g = document.querySelector('#ext-grid');
+          return JSON.stringify({
+            pageExt: document.body.classList.contains('page-ext'),
+            heroShown: hs.display !== 'none', heroRadius: hs.borderTopLeftRadius,
+            extShown: es.display !== 'none', extText: e.textContent, extW: Math.round(e.getBoundingClientRect().width),
+            extH: Math.round(e.getBoundingClientRect().height), extRadius: es.borderTopLeftRadius,
+            extBg: es.backgroundColor, extBorder: es.borderTopWidth,
+            panelW: p ? p.offsetWidth : 0, panelH: p ? p.offsetHeight : 0,
+            panelRadius: p ? getComputedStyle(p).borderTopLeftRadius : '',
+            panelFilter: p ? getComputedStyle(p).backdropFilter : '',
+            extTitle: (document.querySelector('#ext-title') || {}).textContent || '',
+            extCount: (document.querySelector('#ext-count') || {}).textContent || '',
+            extEmpty: !!document.querySelector('#ext-empty'),
+            extAddBtn: !!document.querySelector('#ext-add-btn'),
+            extZone: g ? g.dataset.sortZone || '' : '',
+          });
+        })()`));
+        const headHome = await head();
+        await js("document.querySelector('#scene-add').click(); true");
+        await wait(500);
+        const headExt = await head();
+        await js("document.querySelectorAll('#scene-bar .scene-dot')[0].click(); true");
+        await wait(450);
+        const headBack = await head();
+        await js("window.desktop.setSetting('fullscreen', false); true");
+        await wait(900);
+        const gOff = await geom();
+        await js("window.desktop.setSetting('fullscreen', true); true");
+        await wait(900);
+        const gOn = await geom();
+        const gap = (g) => +(g.dock.top - g.bar.bottom).toFixed(2);
+        const checks = {
+          videoGrid3x3: !!g0.videoGrid && g0.videoGrid.cols === 3 && g0.videoGrid.rows === 3,
+          folderGrid3x3: !!g0.folderGrid && g0.folderGrid.cols === 3 && g0.folderGrid.rows === 3,
+          bothTiles62: g0.videoTile === 62 && g0.folderTile === 62,
+          videoNoNames: g0.videoNames === 0 && g0.videoColsAttr === '3',
+          addInPill: g0.addInPill === true,
+          addRound: g0.addRadius === '50%' && g0.add.width === g0.add.height,
+          addVisibleFill: g0.addBg !== 'rgba(0, 0, 0, 0)' && g0.addBorder !== '0px',
+          dotsAll12: g0.dots.length >= 3 && g0.dots.every(h => h === g0.dots[0]),
+          gapNearDock: gap(g0) >= 4 && gap(g0) <= 16,
+          allCards272: g0.musicH === 272 && g0.videoH === 272 && g0.folderH === 272,
+          bothFoldersSquare272: g0.videoH === 272 && g0.videoW === 272 && g0.folderH === 272 && g0.folderW === 272,
+          wideMusic570: g0.musicW === 570 && g0.musicH === 272,
+          topsAndBottomsAligned: Math.abs(g0.music.top - g0.video.top) < 1 && Math.abs(g0.music.top - g0.folder.top) < 1 && Math.abs(g0.music.bottom - g0.video.bottom) < 1 && Math.abs(g0.folder.bottom - g0.video.bottom) < 1,
+          radiusMatchesDock: g0.cardRadius === '24px' && g0.folderRadius === g0.dockRadius && g0.cardRadius === g0.dockRadius,
+          homeTimeCard: headHome.heroShown === true && headHome.extShown === false && headHome.heroRadius === '24px',
+          extMiniClock: headExt.pageExt === true && headExt.heroShown === false && headExt.extShown === true
+            && /^\d{2}:\d{2}$/.test(headExt.extText) && headExt.extW > 0 && headExt.extH > 0
+            && headExt.extBg !== 'rgba(0, 0, 0, 0)' && headExt.extBorder !== '0px',
+          // 面板高度随行数自适应：空态撑满 3 行（约 414，上限 420）；自检强制清透（config.glass=false）时面板不带模糊，模糊由 SMOKE_GLASS 回归
+          extGlassPanel: headExt.panelW === 1166 && headExt.panelH >= 400 && headExt.panelH <= 420 && headExt.panelRadius === '24px'
+            && (headExt.panelFilter || 'none') === 'none'
+            && headExt.extTitle.length > 0 && headExt.extCount === ''
+            && headExt.extEmpty === true && headExt.extAddBtn === true && headExt.extZone === 'ext',
+          backToHomeTime: headBack.pageExt === false && headBack.heroShown === true && headBack.extShown === false,
+          fullscreenOffMovesDock: gOn.dock.top - gOff.dock.top > 1,
+          indicatorFollowsDock: Math.abs((gOn.dock.top - gOff.dock.top) - (gOn.bar.top - gOff.bar.top)) < 1 && Math.abs(gap(gOn) - gap(gOff)) < 1,
+        };
+        console.log('[smoke] indicator-state', JSON.stringify({ g0, gOff, gOn, gapOn: gap(gOn), gapOff: gap(gOff), headHome, headExt, headBack }));
+        const failed = Object.keys(checks).filter(k => !checks[k]);
+        console.log('[smoke] indicator-checks', JSON.stringify({ ...checks, all: failed.length === 0, failed }));
+        console.log('[smoke] indicator done');
+        app.quit();
+      } catch (e) { console.error('[smoke] indicator failed', e); app.quit(); }
     }, 2600);
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_ICONS) {
     // 只跑图标全量提取 + 截图（由 extractIcons 回调收尾）
@@ -784,7 +1467,7 @@ function startSmoke(c) {
         })()`));
         const winCount = BrowserWindow.getAllWindows().length;
         console.log('[smoke-sec] window', JSON.stringify(Object.assign({}, openRes, { winCount })));
-        // ③ 非法 settings / pages / 通知 / 使用记录 / 音量亮度：必须被忽略
+        // ③ 非法 settings / pages / 使用记录 / 音量亮度：必须被忽略
         const cfgRes = JSON.parse(await js(`(async () => {
           const d = window.desktop;
           const s0 = await d.getSettings();
@@ -796,8 +1479,6 @@ function startSmoke(c) {
           await d.setSetting('homeLayout', []);
           await d.setPages('not-an-array');
           await d.setPages([{ evil: 1, name: 'x'.repeat(999), apps: 'no' }]);
-          await d.pushNotification({ type: 'evil-type', text: 'bad\u0000text' });
-          await d.pushNotification({ type: 'info', text: 'x'.repeat(9999) });
           await d.recordUsage({ path: 'ms-settings:bluetooth', name: 'x' });
           await d.recordUsage({ path: 123, name: 'x' });
           await d.setVolume('abc');
@@ -809,16 +1490,13 @@ function startSmoke(c) {
         })()`));
         await wait(400);
         const after = readCfg();
-        const notif = after.notifications || [];
         const usageKeys = Object.keys(after.usage || {});
         console.log('[smoke-sec] config', JSON.stringify({
           pagesUnchanged: JSON.stringify(before.pages) === JSON.stringify(after.pages),
           fullscreenUnchanged: before.fullscreen === after.fullscreen,
           dockUnchanged: JSON.stringify(before.dockApps) === JSON.stringify(after.dockApps),
           lastPageUnchanged: before.lastPage === after.lastPage,
-          badType: notif.some(n => n.type === 'evil-type'),
-          ctrlText: notif.some(n => /[\u0000-\u001f]/.test(n.text || '')),
-          tooLong: notif.some(n => (n.text || '').length > 512),
+          notifConfigRemoved: !('notifications' in after) && !('notifRead' in after),
           schemeUsage: usageKeys.some(k => /^[a-z][a-z0-9+.-]+:/i.test(k)),
           settingsSame: JSON.stringify(cfgRes.before) === JSON.stringify(cfgRes.after),
           lyricsBadEmpty: cfgRes.lyricsBad === true,
@@ -828,7 +1506,9 @@ function startSmoke(c) {
         // ④ preload API 面完整 + 退订后不再回调
         const apiRes = JSON.parse(await js(`(async () => {
           const d = window.desktop;
-          const expect = ${JSON.stringify(["getConfig","getApps","getIcons","launchApp","openPictures","openVideos","openMusic","getDeviceInfo","getNetworkInfo","getQuickState","onQuickState","setVolume","setBrightness","pushNotification","getNotifications","clearNotifications","markNotificationsRead","onNotificationsChanged","recordUsage","getUsage","removeUsage","onUsageChanged","onOpenSettings","getDisplayInfo","onDisplayChanged","onGlassChanged","getSettings","setSetting","clearWallpaper","onSettingsChanged","showOriginalDesktop","setPages","copyText","editAction","pickWallpaper","getWallpaperData","onWallpaperChanged","onIconsReady","getMediaState","onMediaState","mediaCommand","getLyrics"])};
+          const expect = ${JSON.stringify(["getConfig","getApps","getIcons","launchApp","openPictures","openVideos","openMusic","getDeviceInfo","getNetworkInfo","getQuickState","onQuickState","setVolume","setBrightness","recordUsage","getUsage","removeUsage","onUsageChanged","onOpenSettings","getDisplayInfo","onDisplayChanged","onGlassChanged","getSettings","setSetting","clearWallpaper","onSettingsChanged","showOriginalDesktop","setPages","copyText","editAction","pickWallpaper","getWallpaperData","onWallpaperChanged","onIconsReady","getMediaState","onMediaState","mediaCommand","getLyrics"])};
+          const droppedNotif = ["pushNotification","getNotifications","clearNotifications","markNotificationsRead","onNotificationsChanged"].filter(k => k in d);
+          const notifDom = ["#btn-notif","#notif-pop","#notif-badge"].filter(s => document.querySelector(s));
           const missing = expect.filter(k => typeof d[k] !== 'function');
           const onKeys = expect.filter(k => k.startsWith('on'));
           const noUnsub = onKeys.filter(k => { try { return typeof d[k](() => {}) !== 'function'; } catch (e) { return true; } });
@@ -840,7 +1520,7 @@ function startSmoke(c) {
           off();
           await d.setSetting('glow', true);
           await new Promise(r => setTimeout(r, 400));
-          return JSON.stringify({ missing, noUnsub, fired, afterUnsub: hits });
+          return JSON.stringify({ missing, noUnsub, fired, afterUnsub: hits, droppedNotif, notifDom });
         })()`));
         console.log('[smoke-sec] preload', JSON.stringify(apiRes));
         shell.openPath = realOpenPath;

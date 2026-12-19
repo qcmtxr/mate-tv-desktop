@@ -2,6 +2,8 @@
 // 主进程 Win32 窗口辅助：koffi 窗口置底、铺满物理屏、任务栏显隐、显示信息与全屏应用。
 // BrowserWindow/Tray 的创建仍留在 main.js；这里只持有注入的 screen/getWindow/isFullscreen。
 const koffi = require('koffi');
+const fs = require('fs');
+const path = require('path');
 
 function createWin32({ screen, getWindow, isFullscreen }) {
   const user32 = koffi.load('user32.dll');
@@ -55,6 +57,102 @@ function createWin32({ screen, getWindow, isFullscreen }) {
     win.webContents.send('display-changed', displayInfo());
   }
 
+  // ---------- 已运行窗口唤醒：点击 Dock/图标时先还原已有窗口，而不是再启动一个新实例 ----------
+  const EnumWindowsProc = koffi.proto('bool __stdcall EnumWindowsProc(void *hwnd, intptr_t lParam)');
+  const EnumWindows = user32.func('bool __stdcall EnumWindows(EnumWindowsProc *callback, intptr_t lParam)');
+  const IsWindowVisible = user32.func('bool __stdcall IsWindowVisible(void *hwnd)');
+  const IsIconic = user32.func('bool __stdcall IsIconic(void *hwnd)');
+  const GetWindow = user32.func('void *__stdcall GetWindow(void *hwnd, uint32_t cmd)');
+  const GetWindowTextLengthW = user32.func('int __stdcall GetWindowTextLengthW(void *hwnd)');
+  const GetWindowThreadProcessId = user32.func('uint32_t __stdcall GetWindowThreadProcessId(void *hwnd, uint32_t *pid)');
+  const GetForegroundWindow = user32.func('void *__stdcall GetForegroundWindow()');
+  const SetForegroundWindow = user32.func('bool __stdcall SetForegroundWindow(void *hwnd)');
+  const BringWindowToTop = user32.func('bool __stdcall BringWindowToTop(void *hwnd)');
+  const SetFocus = user32.func('void *__stdcall SetFocus(void *hwnd)');
+  const AttachThreadInput = user32.func('bool __stdcall AttachThreadInput(uint32_t idAttach, uint32_t idAttachTo, bool fAttach)');
+  const SwitchToThisWindow = user32.func('void __stdcall SwitchToThisWindow(void *hwnd, bool altTab)');
+  const kernel32 = koffi.load('kernel32.dll');
+  const OpenProcess = kernel32.func('void *__stdcall OpenProcess(uint32_t access, bool inherit, uint32_t pid)');
+  const CloseHandle = kernel32.func('bool __stdcall CloseHandle(void *handle)');
+  const QueryFullProcessImageNameW = kernel32.func('bool __stdcall QueryFullProcessImageNameW(void *process, uint32_t flags, void *name, uint32_t *size)');
+  const GetCurrentThreadId = kernel32.func('uint32_t __stdcall GetCurrentThreadId()');
+
+  function processImageOf(hwnd) {
+    try {
+      const pidBuf = Buffer.alloc(4);
+      GetWindowThreadProcessId(hwnd, pidBuf);
+      const pid = pidBuf.readUInt32LE(0);
+      if (!pid) return '';
+      const h = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+      if (!h) return '';
+      try {
+        const lenBuf = Buffer.alloc(4);
+        lenBuf.writeUInt32LE(1024, 0);
+        const nameBuf = Buffer.alloc(2048);
+        if (!QueryFullProcessImageNameW(h, 0, nameBuf, lenBuf)) return '';
+        const n = Math.min(lenBuf.readUInt32LE(0), 1024);
+        return nameBuf.toString('utf16le', 0, n * 2);
+      } finally {
+        try { CloseHandle(h); } catch { /* 已退出 */ }
+      }
+    } catch { return ''; }
+  }
+
+  // targetPath 为快捷方式解析出的目标 exe。按完整进程映像路径匹配可见顶层窗口（防止误唤醒同名 exe）；
+  // 找到后还原并实际置前，只有前台窗口确实切到目标才返回 true，否则回退 shell.openPath。
+  function canonicalPath(p) {
+    const raw = String(p || '').trim();
+    if (!raw) return '';
+    let out = raw;
+    try { out = fs.realpathSync.native(raw); } catch { /* 文件不存在时仍按规范化路径比较 */ }
+    return path.win32.normalize(out).replace(/\\+$/, '').toLowerCase();
+  }
+  function activateRunningWindow(targetPath) {
+    if (!targetPath || !/\.exe$/i.test(targetPath)) return false;
+    const wanted = new Set([canonicalPath(targetPath)]);
+    let hit = null, hitTitled = null;
+    try {
+      EnumWindows((hwnd) => {
+        if (!hwnd || !IsWindowVisible(hwnd)) return true;
+        if (GetWindow(hwnd, 4)) return true; // GW_OWNER：跳过弹层/附属窗
+        const winExe = processImageOf(hwnd);
+        if (!winExe || !wanted.has(canonicalPath(winExe))) return true;
+        if (!hit) hit = hwnd;
+        // 优先有标题的主窗口；无标题窗口保留兜底，不直接跳过（有些主窗口标题为空）
+        if (GetWindowTextLengthW(hwnd) > 0) { hitTitled = hwnd; return false; }
+        return true;
+      }, 0);
+    } catch { return false; }
+    hit = hitTitled || hit;
+    if (!hit) return false;
+    try {
+      const fg0 = GetForegroundWindow();
+      const curTid = GetCurrentThreadId();
+      const tidOf = (h) => { const pid = Buffer.alloc(4); return h ? GetWindowThreadProcessId(h, pid) : 0; };
+      const attached = [];
+      const attach = (a, b) => {
+        if (!a || !b || a === b) return;
+        try { if (AttachThreadInput(a, b, true)) attached.push([a, b]); } catch { /* 跨桌面/无权限时跳过 */ }
+      };
+      attach(curTid, fg0 ? tidOf(fg0) : 0);
+      attach(curTid, tidOf(hit));
+      try {
+        if (IsIconic(hit)) ShowWindow(hit, 9); // SW_RESTORE：还原最小化窗口
+        BringWindowToTop(hit);
+        SetForegroundWindow(hit);
+        SetFocus(hit);
+      } finally {
+        for (const [a, b] of attached) { try { AttachThreadInput(a, b, false); } catch { /* 已分离 */ } }
+      }
+      if (GetForegroundWindow() !== hit) {
+        SwitchToThisWindow(hit, true);
+        SetForegroundWindow(hit);
+      }
+      // SetForegroundWindow 受前台锁影响可能失败；以实际前台窗口校验，避免误报成功后再也不启动
+      return GetForegroundWindow() === hit;
+    } catch { return false; }
+  }
+
   function applyFullscreen() {
     setTaskbarHidden(isFullscreen());
     // 工作区变化是异步的，等它生效后再铺屏并通知渲染层重排
@@ -65,7 +163,7 @@ function createWin32({ screen, getWindow, isFullscreen }) {
     }, 300);
   }
 
-  return { sendToBottom, fillScreen, displayInfo, setTaskbarHidden, resizeAll, applyFullscreen };
+  return { sendToBottom, fillScreen, displayInfo, setTaskbarHidden, resizeAll, applyFullscreen, activateRunningWindow };
 }
 
 module.exports = { createWin32 };
