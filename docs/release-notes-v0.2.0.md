@@ -24,7 +24,7 @@
 
 本项目源码同步开源（MIT 许可），无需申请即可查看、克隆与自行构建：
 
-- 仓库：[qcmtxr/mate-tv-desktop](https://github.com/qcmtxr/mate-tv-desktop)。`main` 分支当前即 v0.2.0 源码，提交 `58594fe`，tag `v0.2.0` 指向同一提交。
+- 仓库：[qcmtxr/mate-tv-desktop](https://github.com/qcmtxr/mate-tv-desktop)。tag `v0.2.0` 指向提交 `58594fe`，该提交即 v0.2.0 完整源码；`main` 分支为最新源码。
 - 本版本源码归档：[zip](https://github.com/qcmtxr/mate-tv-desktop/archive/refs/tags/v0.2.0.zip) · [tar.gz](https://github.com/qcmtxr/mate-tv-desktop/archive/refs/tags/v0.2.0.tar.gz)，即 Assets 列表中的 `Source code` 链接。
 - 构建方式：`git clone` 后 `npm ci`，再 `npm run dist`；详见 [README 快速开始](https://github.com/qcmtxr/mate-tv-desktop#快速开始) 与 [docs/DEVELOPMENT.md](https://github.com/qcmtxr/mate-tv-desktop/blob/main/docs/DEVELOPMENT.md)。
 
