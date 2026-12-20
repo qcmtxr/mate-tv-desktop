@@ -1,6 +1,6 @@
 # MateTV Desktop v0.2.0 发布说明
 
-发布日期：2026-12-21（待维护者批准后发布）
+发布日期：2026-12-21
 
 本次为 v0.1.17 之后的首个公开整理版本：统一奶白玻璃材质分级与可读性、重做设置界面信息架构与交互一致性、补齐发布合规文档。功能不涉及破坏性变更，旧版本配置可直接沿用。
 
@@ -19,6 +19,14 @@
 - 配置文件（`%APPDATA%/mate-tv-desktop/config.json`）向后兼容：0.1.x 旧配置首次启动自动清理已移除的通知字段，缺失 `homeLayout` 时按旧 `removedCards` 迁移，壁纸、拓展页、使用记录、Dock/文件夹列表原样保留。
 - 「重置外观与首页」更名为「重置外观设置」，不再重置首页布局；需要恢复首页请使用「恢复首页布局」。
 - 设置中的「在线歌词匹配」移至「系统与隐私」，说明明确为「联网匹配仅发送歌名、歌手、专辑、时长」。
+
+## 源码
+
+本项目源码同步开源（MIT 许可），无需申请即可查看、克隆与自行构建：
+
+- 仓库：[qcmtxr/mate-tv-desktop](https://github.com/qcmtxr/mate-tv-desktop)。`main` 分支当前即 v0.2.0 源码，提交 `58594fe`，tag `v0.2.0` 指向同一提交。
+- 本版本源码归档：[zip](https://github.com/qcmtxr/mate-tv-desktop/archive/refs/tags/v0.2.0.zip) · [tar.gz](https://github.com/qcmtxr/mate-tv-desktop/archive/refs/tags/v0.2.0.tar.gz)，即 Assets 列表中的 `Source code` 链接。
+- 构建方式：`git clone` 后 `npm ci`，再 `npm run dist`；详见 [README 快速开始](https://github.com/qcmtxr/mate-tv-desktop#快速开始) 与 [docs/DEVELOPMENT.md](https://github.com/qcmtxr/mate-tv-desktop/blob/main/docs/DEVELOPMENT.md)。
 
 ## 发布产物
 
