@@ -747,13 +747,9 @@ body.wall-light #drawer-search { background-image: var(--drawer-search-ico-dark)
   border-radius: var(--r-card); display: flex; flex-direction: column; overflow: hidden;
   /* 材质由下方「全局统一玻璃材质」块统一提供 */
 }
-#ext-head { flex: none; min-height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 16px; }
-/* 页名当轻量说明字（15px/500、低对比、松字距），不再用大标题压住图标网格；计数交给图标本身 */
-#ext-title {
-  margin: 0; max-width: 900px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 15px; font-weight: 500; line-height: 22px; letter-spacing: .08em;
-  color: rgba(255, 255, 255, .72); text-shadow: 0 1px 4px rgba(0, 0, 0, .35);
-}
+#ext-head { flex: none; min-height: 42px; display: flex; align-items: center; justify-content: flex-end; gap: 18px; margin-bottom: 16px; }
+/* 页名已移除：左上空出，仅保留右侧「添加应用」；空态时按钮隐藏（无内容）→ 整行收起，面板不留顶部空带 */
+#ext-head:has(#ext-add-btn[hidden]) { display: none; }
 #ext-add-btn {
   flex: none; display: inline-flex; align-items: center; gap: 7px; height: 42px; padding: 0 18px;
   border-radius: 999px; border: 1px solid rgba(255, 255, 255, .34);
@@ -819,8 +815,7 @@ body.wall-light #drawer-search { background-image: var(--drawer-search-ico-dark)
 .ext-empty-add:focus-visible .ext-empty-label, .ext-empty-add.tv-focus .ext-empty-label { color: #fff; }
 #ext-add-btn[hidden] { display: none; }
 
-/* 浅色壁纸：面板里的页名、应用名与按钮统一切墨字 */
-body.wall-light #ext-title { color: rgba(28, 29, 36, .78); text-shadow: none; }
+/* 浅色壁纸：面板里的应用名与按钮统一切墨字 */
 body.wall-light .ext-cell span { color: var(--ink-2); text-shadow: none; }
 body.wall-light #ext-add-btn { color: var(--ink); border-color: rgba(28, 29, 36, .2); background: rgba(255, 255, 255, .35); }
 body.wall-light .ext-empty-add { color: var(--ink); }
@@ -1025,11 +1020,13 @@ body.wall-light #ctx-menu, body.wall-light #mini-prompt {
 }
 /* 材质分级：L2 中玻璃 / L3 阅读玻璃 / L4 强玻璃
    —— 外框的描边、阴影、圆角与模糊仍走全局玻璃令牌，只有底色按等级递增。 */
-#control-pop, #drawer-panel, #ext-panel { background: var(--glass-medium-bg); }   /* L2 .70 */
+/* 拓展页面板回 L1 清透玻璃（与首页卡片 / Dock 同语言，走统一块的 --glass-bg .26 + 白字），
+   不再列入 L2 中玻璃；下方墨字/壁纸反色也只作用于真正的 L2–L4 弹层。 */
+#control-pop, #drawer-panel { background: var(--glass-medium-bg); }               /* L2 .70 */
 #settings-panel, #search-panel { background: var(--glass-readable-bg); }          /* L3 .78 */
 #ctx-menu, #mini-prompt { background: var(--glass-solid-bg); }                    /* L4 .86 */
 /* L2–L4 为浅底固定墨字：与壁纸明暗、毛玻璃开关均解耦，文字对比不随壁纸漂移 */
-#control-pop, #drawer-panel, #ext-panel, #settings-panel, #search-panel, #ctx-menu, #mini-prompt {
+#control-pop, #drawer-panel, #settings-panel, #search-panel, #ctx-menu, #mini-prompt {
   color: var(--text-primary);
   --ink: var(--text-primary);
   --ink-2: var(--text-secondary);
@@ -1063,10 +1060,8 @@ body.wall-light #ctx-menu, body.wall-light #mini-prompt {
   --panel-switch-off: rgba(41, 41, 41, .18);
   --panel-danger: #a8301f;
 }
-/* 拓展页改浅底墨字：取消为暗壁纸准备的白字描边 */
-#ext-panel #ext-title { color: var(--text-primary); text-shadow: none; }
-#ext-panel .ext-cell span { color: var(--ink-2); text-shadow: none; }
-#ext-panel #ext-add-btn { color: var(--text-primary); border-color: rgba(41, 41, 41, .2); background: rgba(255, 255, 255, .35); }
+
+/* 拓展页已回 L1 清透玻璃：不再覆写为墨字，沿用上方白字 + 文字投影，浅色壁纸由 body.wall-light 规则切墨色 */
 
 /* ===== 毛玻璃开关：唯一 blur 来源，不再有组件常驻或重复的 backdrop-filter ===== */
 body.glass-blur .home-wide, body.glass-blur .home-square, body.glass-blur .home-folder,

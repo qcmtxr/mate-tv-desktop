@@ -2017,8 +2017,6 @@ function renderExt() {
   const grid = $('#ext-grid');
   grid.innerHTML = '';
   if (!p) return;
-  const title = $('#ext-title');
-  if (title) title.textContent = p.name || '拓展页';
   for (const path of p.apps) {
     const app = appByPath(path);
     const cell = document.createElement('div');

@@ -31,13 +31,9 @@ body { font-family: "HarmonyOS Sans SC", "Microsoft YaHei UI", sans-serif; }
   border-radius: var(--r-card); display: flex; flex-direction: column; overflow: hidden;
   /* 材质由下方「卡片与 Dock 统一通透玻璃材质」块统一提供 */
 }
-#ext-head { flex: none; min-height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 16px; }
-/* 页名当轻量说明字（15px/500、低对比、松字距），不再用大标题压住图标网格；计数交给图标本身 */
-#ext-title {
-  margin: 0; max-width: 900px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 15px; font-weight: 500; line-height: 22px; letter-spacing: .08em;
-  color: rgba(255, 255, 255, .72); text-shadow: 0 1px 4px rgba(0, 0, 0, .35);
-}
+#ext-head { flex: none; min-height: 42px; display: flex; align-items: center; justify-content: flex-end; gap: 18px; margin-bottom: 16px; }
+/* 页名已移除：左上空出，仅保留右侧「添加应用」；空态时按钮隐藏（无内容）→ 整行收起，面板不留顶部空带 */
+#ext-head:has(#ext-add-btn[hidden]) { display: none; }
 #ext-add-btn {
   flex: none; display: inline-flex; align-items: center; gap: 7px; height: 42px; padding: 0 18px;
   border-radius: 999px; border: 1px solid rgba(255, 255, 255, .34);
@@ -103,8 +99,7 @@ body { font-family: "HarmonyOS Sans SC", "Microsoft YaHei UI", sans-serif; }
 .ext-empty-add:focus-visible .ext-empty-label, .ext-empty-add.tv-focus .ext-empty-label { color: #fff; }
 #ext-add-btn[hidden] { display: none; }
 
-/* 浅色壁纸：面板里的页名、应用名与按钮统一切墨字 */
-body.wall-light #ext-title { color: rgba(28, 29, 36, .78); text-shadow: none; }
+/* 浅色壁纸：面板里的应用名与按钮统一切墨字 */
 body.wall-light .ext-cell span { color: var(--ink-2); text-shadow: none; }
 body.wall-light #ext-add-btn { color: var(--ink); border-color: rgba(28, 29, 36, .2); background: rgba(255, 255, 255, .35); }
 body.wall-light .ext-empty-add { color: var(--ink); }
@@ -171,7 +166,6 @@ body.glass-blur #control-pop, body.glass-blur #ctx-menu, body.glass-blur #mini-p
 <section class="scene" data-scene="ext">
   <div id="ext-panel">
     <header id="ext-head">
-      <h2 id="ext-title">拓展</h2>
       <button id="ext-add-btn" type="button" title="添加应用"><span class="ext-add-ico" data-ico="add"></span><span>添加应用</span></button>
     </header>
     <div id="ext-grid" data-sort-zone="ext"></div>
@@ -187,8 +181,6 @@ function renderExt() {
   const grid = $('#ext-grid');
   grid.innerHTML = '';
   if (!p) return;
-  const title = $('#ext-title');
-  if (title) title.textContent = p.name || '拓展页';
   for (const path of p.apps) {
     const app = appByPath(path);
     const cell = document.createElement('div');

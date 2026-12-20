@@ -14,7 +14,7 @@ function shotPath(c, name) {
 }
 
 // ===== 玻璃材质分级契约（SMOKE_GLASS / SMOKE_GLASSWALL 共用） =====
-// 分级：L1 轻玻璃 .26（音乐卡等轻量展示）/ L2 中玻璃 .70（控制中心·抽屉·拓展页）
+// 分级：L1 轻玻璃 .26（音乐卡 / 首页卡 / Dock / 拓展页面板）/ L2 中玻璃 .70（控制中心·抽屉）
 //       L3 阅读玻璃 .78（桌面设置·搜索）/ L4 强玻璃 .86（右键菜单·确认弹窗·小型输入弹窗）；
 // 描边（1px 白 .46）、阴影（双层 inset 高光 + 轻阴影）、圆角、模糊四维度全局统一，只有底色按等级递增。
 // 圆角按形状分三档：矩形卡 24px / 正圆 50% / 胶囊 999px（只有轮廓不同，材质完全一致）。
@@ -32,15 +32,15 @@ const GLASS_CIRCLE = ['status', 'avatar', 'sceneAdd'];
 const GLASS_PILL = ['extClock', 'organize'];
 // 舞台 zoom 缩放下 1px 描边计算值约 0.8px，按范围校验；底色按 L1–L4 分级期望校验
 const GLASS_TIER = {
-  L1: 'rgba(250, 250, 248, 0.26)',   // 音乐卡 / 首页卡 / Dock / Hero / 状态钮 / 整理条
-  L2: 'rgba(250, 250, 248, 0.70)',   // 控制中心 / 全部应用抽屉 / 拓展页
+  L1: 'rgba(250, 250, 248, 0.26)',   // 音乐卡 / 首页卡 / Dock / Hero / 状态钮 / 整理条 / 拓展页面板
+  L2: 'rgba(250, 250, 248, 0.70)',   // 控制中心 / 全部应用抽屉
   L3: 'rgba(250, 250, 248, 0.78)',   // 桌面设置 / 搜索面板
   L4: 'rgba(250, 250, 248, 0.86)',   // 右键菜单 + 确认弹窗 / 小型输入弹窗
 };
 const GLASS_TIER_OF = {
   music: 'L1', folder: 'L1', dock: 'L1', hero: 'L1', status: 'L1', avatar: 'L1',
-  extClock: 'L1', sceneAdd: 'L1', organize: 'L1',
-  control: 'L2', drawer: 'L2', ext: 'L2',
+  extClock: 'L1', sceneAdd: 'L1', organize: 'L1', ext: 'L1',
+  control: 'L2', drawer: 'L2',
   settings: 'L3', search: 'L3',
   mini: 'L4',
 };
@@ -1451,7 +1451,7 @@ function startSmoke(c) {
         const pv = (s) => { const e = document.querySelector(s); if (!e) return null; const c = getComputedStyle(e); return { filter: c.backdropFilter, bg: c.backgroundColor, bw: c.borderTopWidth, bc: c.borderTopColor, r: c.borderTopLeftRadius, sh: c.boxShadow, color: c.color }; };
         const out = { bodyCls: document.body.className };
         for (const [k, s] of Object.entries(${JSON.stringify(GLASS_SEL)})) out[k] = pv(s);
-        out.ink = { hero: pv('#hero').color, clock: pv('#clock').color, extTitle: pv('#ext-title').color, obTitle: pv('.ob-title').color, mcName: pv('.mc-name').color, sceneAdd: pv('#scene-add').color, status: pv('.status-btn').color };
+        out.ink = { hero: pv('#hero').color, clock: pv('#clock').color, obTitle: pv('.ob-title').color, mcName: pv('.mc-name').color, sceneAdd: pv('#scene-add').color, status: pv('.status-btn').color };
         return JSON.stringify(out);
       })()`));
       console.log(`[smoke-glasswall] ${label}`, JSON.stringify(j));
@@ -1548,8 +1548,6 @@ function startSmoke(c) {
           w: p ? p.offsetWidth : 0, h: p ? p.offsetHeight : 0,
           centerDy: +(((pr.top + pr.bottom) / 2 - (sc.top + sc.bottom) / 2)).toFixed(1),
           radius: cs ? cs.borderTopLeftRadius : '', blur: cs ? cs.backdropFilter : '',
-          title: (document.querySelector('#ext-title') || {}).textContent || '',
-          count: (document.querySelector('#ext-count') || {}).textContent || '',
           cells: cells.length, empty: !!document.querySelector('#ext-empty'),
           emptyAdd: !!document.querySelector('.ext-empty-add'),
           addBtnHidden: !!(document.querySelector('#ext-add-btn') && document.querySelector('#ext-add-btn').hidden),
@@ -1592,9 +1590,10 @@ function startSmoke(c) {
         const s26 = await state('26');
         await cap('preview-ext-26.png');
         const checks = {
-          emptyPanel: s0.w === 1166 && s0.h >= 400 && s0.h <= 420 && s0.empty === true && s0.emptyAdd === true && s0.addBtnHidden === true
+          // 空态：链头文字已删、添加键隐藏 → #ext-head 整行收起，高度只剩 3 行网格 + 内边距（实测 356）
+          emptyPanel: s0.w === 1166 && s0.h >= 345 && s0.h <= 365 && s0.empty === true && s0.emptyAdd === true && s0.addBtnHidden === true
             && emptyClicked === true && emptyDrawerOpen === true && s0.radius === '24px' && (s0.blur || 'none') === 'none',
-          filled14: s14.cells === 14 && s14.h === 308 && s14.cols === 8 && s14.tile === 64 && s14.scroll === false && s14.title.length > 0 && s14.addBtnHidden === false,
+          filled14: s14.cells === 14 && s14.h === 308 && s14.cols === 8 && s14.tile === 64 && s14.scroll === false && s14.addBtnHidden === false,
           filled24: s24.cells === 24 && s24.h === 414 && s24.scroll === false,
           overflow26: s26.cells === 26 && s26.h === 420 && s26.scroll === true,
           centered: Math.abs(s0.centerDy) <= 1 && Math.abs(s14.centerDy) <= 1 && Math.abs(s24.centerDy) <= 1,
@@ -1649,7 +1648,6 @@ function startSmoke(c) {
             panelW: p ? p.offsetWidth : 0, panelH: p ? p.offsetHeight : 0,
             panelRadius: p ? getComputedStyle(p).borderTopLeftRadius : '',
             panelFilter: p ? getComputedStyle(p).backdropFilter : '',
-            extTitle: (document.querySelector('#ext-title') || {}).textContent || '',
             extCount: (document.querySelector('#ext-count') || {}).textContent || '',
             extEmpty: !!document.querySelector('#ext-empty'),
             extAddBtn: !!document.querySelector('#ext-add-btn'),
@@ -1689,10 +1687,10 @@ function startSmoke(c) {
           extMiniClock: headExt.pageExt === true && headExt.heroShown === false && headExt.extShown === true
             && /^\d{2}:\d{2}$/.test(headExt.extText) && headExt.extW > 0 && headExt.extH > 0
             && headExt.extBg !== 'rgba(0, 0, 0, 0)' && headExt.extBorder !== '0px',
-          // 面板高度随行数自适应：空态撑满 3 行（约 414，上限 420）；自检强制清透（config.glass=false）时面板不带模糊，模糊由 SMOKE_GLASS 回归
-          extGlassPanel: headExt.panelW === 1166 && headExt.panelH >= 400 && headExt.panelH <= 420 && headExt.panelRadius === '24px'
+          // 面板高度随行数自适应：空态 3 行网格 + 内边距（页头因无标题且添加键隐藏而收起，约 356，上限 420）；自检强制清透（config.glass=false）时面板不带模糊，模糊由 SMOKE_GLASS 回归
+          extGlassPanel: headExt.panelW === 1166 && headExt.panelH >= 345 && headExt.panelH <= 365 && headExt.panelRadius === '24px'
             && (headExt.panelFilter || 'none') === 'none'
-            && headExt.extTitle.length > 0 && headExt.extCount === ''
+            && headExt.extCount === ''
             && headExt.extEmpty === true && headExt.extAddBtn === true && headExt.extZone === 'ext',
           backToHomeTime: headBack.pageExt === false && headBack.heroShown === true && headBack.extShown === false,
           fullscreenOffMovesDock: gOn.dock.top - gOff.dock.top > 1,

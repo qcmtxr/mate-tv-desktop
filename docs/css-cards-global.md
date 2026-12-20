@@ -125,8 +125,9 @@ body.glass-blur #control-pop, body.glass-blur #ctx-menu, body.glass-blur #mini-p
 阴影 `0 12px 32px rgba(0,0,0,.16)` + `inset 0 1px 0 rgba(255,255,255,.28)`；
 圆角：矩形卡 24px / 圆钮 50% / 胶囊 999px。
 
-**`#ext-panel` 说明**：面板自身没有独立背景或渐变，材质完全来自上面的统一材质块；
-`body.wall-light` 下只切文字墨色（`#ext-title` / `.ext-cell span` / `#ext-add-btn` / `.ext-empty-*`），材质不变。
+**`#ext-panel` 说明**：面板自身没有独立背景或渐变，材质完全来自上面的统一材质块；面板为 **L1 轻玻璃**
+（与首页卡片 / Dock 同语言：26% 底 + 白字 / 文字投影），左上角页名已移除、仅保留右上「添加应用」，
+空态时添加键隐藏且页头收起；`body.wall-light` 下只切文字墨色（`.ext-cell span` / `#ext-add-btn` / `.ext-empty-*`），材质不变。
 
 **`#toast` 说明**：Toast 是瞬时提示胶囊，保持 `rgba(46,48,51,.9)` 实底、不参与玻璃族，
 保证任何壁纸上文字都可读；它没有 `backdrop-filter`，也不在统一材质清单里。
