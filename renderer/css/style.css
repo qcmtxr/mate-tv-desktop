@@ -24,10 +24,22 @@
   --r-row: 12px; --r-photo: 16px; --r-icon: 14px; --r-icon-lg: 16px;
   --r-card: 24px; --r-pill: 999px;
   /* 统一玻璃材质（唯一基准 = B 奶白厚纱）：26% 奶白底 + 28px/1.2 磨砂 + 46% 白描边 + 双层 inset 高光 + 24px 圆角 */
-  --glass-bg: rgba(250, 250, 248, .26);
-  --glass-border: 1px solid rgba(255, 255, 255, .46);
-  --glass-shadow: 0 12px 32px rgba(24, 26, 34, .20), inset 0 1px 0 rgba(255, 255, 255, .55), inset 0 -1px 0 rgba(30, 30, 36, .08);
-  --glass-blur: blur(28px) saturate(1.2);
+  /* 玻璃材质分级：L1 轻玻璃（已确认） / L2 中玻璃 / L3 阅读玻璃 / L4 强玻璃 */
+  --glass-light-bg: rgba(250, 250, 248, .26);
+  --glass-light-border: 1px solid rgba(255, 255, 255, .46);
+  --glass-light-shadow: 0 12px 32px rgba(24, 26, 34, .20), inset 0 1px 0 rgba(255, 255, 255, .55), inset 0 -1px 0 rgba(30, 30, 36, .08);
+  --glass-light-blur: blur(28px) saturate(1.2);
+  --glass-medium-bg: rgba(250, 250, 248, .70);
+  --glass-readable-bg: rgba(250, 250, 248, .78);
+  --glass-solid-bg: rgba(250, 250, 248, .86);
+  /* 文字基准（面板内语义色）：--text-secondary 实测 4.6:1 达 WCAG AA */
+  --text-primary: #292929;
+  --text-secondary: #474747;   /* 经审查批准 #4f4f4f；实测 12px 抗锯齿后有效色偏浅约 10%，再压深一档确保普通字号 ≥4.5:1 */
+  --text-muted: #858585;
+  --glass-bg: var(--glass-light-bg);
+  --glass-border: var(--glass-light-border);
+  --glass-shadow: var(--glass-light-shadow);
+  --glass-blur: var(--glass-light-blur);
   --glass-radius: 24px;
   /* 弹层内部语义色（统一玻璃上的文字/填充）：默认暗壁纸白字，浅色壁纸在 body.wall-light 下切墨字 */
   --panel-ink: rgba(255, 255, 255, .96);
@@ -559,7 +571,7 @@ body.wall-light .home-music:not(.is-active) .mc-play[data-mode="open"] {
   background-repeat: no-repeat; background-position: 12px center; background-size: 14px 14px;
 }
 body.wall-light #drawer-search { background-image: var(--drawer-search-ico-dark); }
-#drawer-search::placeholder { color: var(--ink-3); }
+#drawer-search::placeholder { color: var(--ink-2); }
 #drawer-search:focus { border-color: var(--accent); }
 #drawer-grid { overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; padding-right: 5px; }
 #drawer-grid::-webkit-scrollbar { width: 5px; }
@@ -613,7 +625,7 @@ body.wall-light #drawer-search { background-image: var(--drawer-search-ico-dark)
   flex: 1; min-width: 0; height: 100%; border: none; background: none; outline: none;
   font-size: var(--fp20); color: var(--ink);
 }
-#search-input::placeholder { color: var(--ink-3); }
+#search-input::placeholder { color: var(--ink-2); }
 /* 输入框焦点由胶囊描边表达，不再叠矩形焦点环 */
 #search-pop #search-input.tv-focus, #search-pop #search-input:focus-visible { box-shadow: none !important; outline: none !important; }
 /* 关闭按钮与抽屉/设置同一规格 */
@@ -629,7 +641,8 @@ body.wall-light #drawer-search { background-image: var(--drawer-search-ico-dark)
 #search-body { flex: 1; overflow-y: auto; padding: 12px 14px 14px; }
 #search-body::-webkit-scrollbar { width: 5px; }
 #search-body::-webkit-scrollbar-thumb { background: var(--panel-track); border-radius: 3px; }
-.search-group-title { font-size: var(--fp12); letter-spacing: 1.5px; color: var(--ink-3); padding: 10px 10px 4px; }
+/* 12px 宽字距分组标题笔画细，用主文字色保证普通字号 ≥4.5:1 */
+.search-group-title { font-size: var(--fp12); letter-spacing: 1.5px; color: var(--ink); padding: 10px 10px 4px; }
 .search-group-title:first-child { padding-top: 0; }
 /* 空查询：一行 4 个紧凑快捷入口 */
 .search-quick-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
@@ -666,14 +679,42 @@ body.wall-light #drawer-search { background-image: var(--drawer-search-ico-dark)
 #search-empty { padding: 34px 12px 24px; text-align: center; color: var(--ink-2); font-size: var(--fp16); }
 #search-empty .se-ico { display: flex; justify-content: center; margin-bottom: 8px; color: var(--ink-3); }
 #search-empty .se-ico svg { width: 26px; height: 26px; }
-#search-empty .se-sub { font-size: var(--fp12); color: var(--ink-3); margin-top: 4px; }
+#search-empty .se-sub { font-size: var(--fp12); color: var(--ink-2); margin-top: 4px; }
 
-/* ---------- 设置：List 行 + Connect Switch ---------- */
-.set-group { font-size: var(--fp12); letter-spacing: 3px; color: var(--ink-3); margin: 14px 0 6px; }
-.set-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 9px 2px; }
-.set-label { font-size: var(--fp16); color: var(--ink); }
-.set-col { flex-direction: column; align-items: stretch; gap: 6px; }
-.set-wall-ctrl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+/* ---------- 设置：三分类导航 + List 行 + Connect Switch（方案 A / B 取向） ---------- */
+#settings-main { display: flex; align-items: stretch; min-height: 0; }
+#settings-nav {
+  width: 168px; flex: none; display: flex; flex-direction: column; gap: 3px;
+  padding: 4px 14px 0 0; margin-right: 20px;
+  border-right: 1px solid var(--ink-line);
+}
+.set-nav-item {
+  text-align: left; padding: 10px 13px; border: 0; border-radius: 11px;
+  background: transparent; color: var(--ink-2);
+  font-size: var(--fp14); font-weight: 500; line-height: 1.4; cursor: pointer; transition: background .18s, color .18s;
+}
+.set-nav-item:hover { background: var(--panel-fill-dim); }
+.set-nav-item.is-active { background: var(--panel-fill); color: var(--ink); font-weight: 600; }
+/* 焦点环与激活态分离：激活 = 实底 + 600，焦点 = 淡底 + 2px accent 内环 */
+.set-nav-item.tv-focus, .set-nav-item:focus-visible { outline: none; background: var(--panel-fill-dim); box-shadow: inset 0 0 0 2px var(--accent); }
+#settings-content { flex: 1; min-width: 0; min-height: 0; }
+.set-page { display: flex; flex-direction: column; min-height: 0; max-height: 100%; }
+.set-page[hidden] { display: none; }
+.set-rows { overflow-y: auto; min-height: 0; padding-right: 2px; }
+.set-rows::-webkit-scrollbar { width: 5px; }
+.set-rows::-webkit-scrollbar-thumb { background: var(--panel-track); border-radius: 3px; }
+.set-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-top: 1px solid var(--ink-line); }
+/* 开关行整行可点（点击文字/说明由脚本代理到 input） */
+#settings-panel .set-row:has(.switch) { cursor: pointer; }
+/* 统一行高节奏：48px 控件 + 上下 12px 内边距 = 72px，开关行与按钮行同高 */
+#settings-panel .set-row { min-height: 72px; }
+.set-rows .set-row:first-child { border-top: 0; }
+.set-label-wrap { min-width: 0; }
+.set-label { font-size: var(--fp16); font-weight: 500; color: var(--ink); line-height: 1.4; }
+.set-desc { margin-top: 4px; font-size: var(--fp12); color: var(--ink-2); line-height: 1.55; text-wrap: pretty; }
+/* 设置面板控件列固定宽度并右对齐：不同行的控件起止位置一致 */
+.set-btn-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.set-ctrl { flex: none; display: flex; align-items: center; gap: 8px; min-width: 240px; justify-content: flex-end; }
 #set-thumb { width: 86px; height: 48px; object-fit: cover; border-radius: 8px; border: 1px solid var(--ink-line); background: linear-gradient(140deg, #2b2140, #151024); }
 .set-btn {
   padding: 7px 12px; border-radius: 10px;
@@ -682,6 +723,9 @@ body.wall-light #drawer-search { background-image: var(--drawer-search-ico-dark)
 }
 .set-btn:hover { background: var(--panel-fill-hover); }
 .set-btn:focus-visible { outline: none; background: var(--panel-fill-hover); box-shadow: none; }
+/* 设置内按钮紧凑化：与 31px 开关同一行高节奏；控制中心按钮仍走全局 65px 规格 */
+#settings-panel .set-btn { height: 48px; padding: 0 20px; }
+#settings-panel .set-btn.tv-focus, #settings-panel .set-btn:focus-visible { background: var(--panel-fill-hover); box-shadow: 0 0 0 2px var(--accent); }
 /* Connect 开关：track 1.8:1 全圆角 / knob 80% / OFF 白60% / ON #0A59F7 */
 .switch { position: relative; width: 40px; height: 22px; flex: none; }
 .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; z-index: 1; }
@@ -693,7 +737,7 @@ body.wall-light #drawer-search { background-image: var(--drawer-search-ico-dark)
 }
 .switch input:checked + span { background: var(--switch-on); }
 .switch input:checked + span::after { left: 20px; }
-#settings-foot { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--ink-line); font-size: var(--fp12); color: var(--ink-3); letter-spacing: 1px; }
+#settings-foot { margin-top: auto; padding: 12px 13px 0 0; font-size: var(--fp12); color: var(--ink-2); letter-spacing: .3px; white-space: nowrap; }
 
 /* ---------- 拓展页：一张和首页同语言的玻璃应用面板（1166 宽 = 首页 bento 行宽，居中） ---------- */
 #ext-panel {
@@ -816,8 +860,12 @@ body.no-glow #cursor-glow { display: none; }
 .scene-dot.active { width: 19px; height: 12px; border-radius: 6px; }
 /* Toast：#2e3033@90%，147×64 → 高 77，字 fp24 */
 #toast { background: rgba(46, 48, 51, .9); font-size: var(--fp24); padding: 21px 32px; }
-/* Dialog-TV 宽 460 → 552，内边距 32 → 38 */
-#settings-panel { width: 552px; padding: 38px; }
+/* Dialog-TV：设置面板改为三分类双栏布局，宽度对齐审查方案 */
+#settings-panel { width: 764px; padding: 26px 30px 22px; display: flex; flex-direction: column; }
+#settings-head { flex: none; }
+#settings-main { flex: 1; min-height: 0; }
+#settings-content { display: flex; flex-direction: column; }
+.set-rows { flex: 1; }
 /* List 单行 64 → 77 */
 .drawer-app { min-height: 77px; padding: 12px 16px; }
 /* Button 54 高 → 65，胶囊 */
@@ -828,9 +876,14 @@ body.no-glow #cursor-glow { display: none; }
 .switch { width: 58px; height: 31px; }
 .switch span::after { width: 26px; height: 26px; top: 2.5px; left: 2.5px; background: #e5e5e5; }
 .switch input:checked + span::after { left: 29px; background: #fff; }
-#settings-panel { max-height: 82%; overflow-y: auto; }
-#settings-panel::-webkit-scrollbar { width: 5px; }
-#settings-panel::-webkit-scrollbar-thumb { background: var(--panel-track); border-radius: 3px; }
+#settings-panel { max-height: 82%; overflow: hidden; }
+/* 窄窗口：舞台整体缩小，字号与点击目标站内放大，内容区滚动 */
+@media (max-width: 1280px) {
+  #settings-panel { width: 820px; }
+  .set-nav-item { font-size: var(--fp16); padding: 12px 14px; }
+  .set-label { font-size: var(--fp20); }
+  .set-desc { font-size: var(--fp14); }
+}
 
 /* ---------- 右上角功能态 ---------- */
 .avatar { cursor: pointer; }
@@ -858,6 +911,8 @@ body.wall-top-light .status-btn, body.wall-top-light .avatar { color: var(--ink)
 .pop-close svg { width: 12px; height: 12px; }
 .pop-close:hover { background: var(--panel-icon-hover); color: var(--ink); }
 /* 快捷开关：2×2 横向磁贴，图标+名称+状态，右侧箭头提示会打开系统设置 */
+/* 分组标题是结构标题而非辅助说明：用主文字色保证普通字号 ≥4.5:1，靠字号/字距与辅助说明区分 */
+.cc-group { font-size: var(--fp12); font-weight: 600; letter-spacing: 2px; color: var(--ink); margin: 0 0 8px; }
 .cc-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
 .cc-tile {
   position: relative; display: grid; grid-template-columns: 36px 1fr;
@@ -884,7 +939,7 @@ body.wall-top-light .status-btn, body.wall-top-light .avatar { color: var(--ink)
 .cc-tile.off .cc-ico svg { color: var(--ink-3); }
 .cc-name { font-size: var(--fp14); font-weight: 500; line-height: 1.2; }
 .cc-tile.off .cc-name { color: var(--ink-2); }
-.cc-sub { font-size: var(--fp12); color: var(--ink-3); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-sub { font-size: var(--fp12); color: var(--ink-2); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 滑杆卡片：轨道填充色由 JS 写入 --p */
 .cc-slider {
   display: flex; align-items: center; gap: 10px;
@@ -909,8 +964,7 @@ body.wall-top-light .status-btn, body.wall-top-light .avatar { color: var(--ink)
 .cc-actions { display: flex; gap: 8px; }
 .cc-actions .set-btn { flex: 1; height: 44px; padding: 0 8px; font-size: var(--fp14); }
 /* ---------- 设置描述行 ---------- */
-.set-label-wrap { display: flex; flex-direction: column; gap: 2px; }
-.set-desc { font-size: var(--fp12); color: var(--ink-3); }
+/* 说明文字颜色统一由上面的 .set-desc 定义（--ink-2 = --text-secondary），此处不再重复覆写 */
 
 /* ---------- Dock 编辑态 / 文件夹添加 ---------- */
 .dock-item.editable { cursor: grab; }
@@ -969,24 +1023,50 @@ body.wall-light #ctx-menu, body.wall-light #mini-prompt {
   --panel-switch-off: rgba(255, 255, 255, .6);
   --panel-danger: #d5432f;
 }
-/* 控制中心 / 设置面板可读性（A 方案）：固定 48% 奶白底 + 中性墨色令牌，
-   不随壁纸明暗与毛玻璃开关漂移；描边/阴影/圆角仍走全局玻璃变量。 */
-#control-pop, #settings-panel {
-  background: rgba(250, 250, 248, .48);
-  color: #1c1d24;
-  --ink: #1c1d24;
-  --ink-2: rgba(28, 29, 36, .62);
-  --ink-3: rgba(28, 29, 36, .45);
-  --ink-line: rgba(28, 29, 36, .12);
-  --panel-fill: rgba(255, 255, 255, .26);
-  --panel-fill-hover: rgba(255, 255, 255, .46);
-  --panel-fill-dim: rgba(28, 29, 36, .06);
-  --panel-icon-bg: rgba(28, 29, 36, .07);
-  --panel-icon-hover: rgba(28, 29, 36, .14);
-  --panel-track: rgba(28, 29, 36, .20);
-  --panel-switch-off: rgba(28, 29, 36, .16);
-  --panel-danger: #d5432f;
+/* 材质分级：L2 中玻璃 / L3 阅读玻璃 / L4 强玻璃
+   —— 外框的描边、阴影、圆角与模糊仍走全局玻璃令牌，只有底色按等级递增。 */
+#control-pop, #drawer-panel, #ext-panel { background: var(--glass-medium-bg); }   /* L2 .70 */
+#settings-panel, #search-panel { background: var(--glass-readable-bg); }          /* L3 .78 */
+#ctx-menu, #mini-prompt { background: var(--glass-solid-bg); }                    /* L4 .86 */
+/* L2–L4 为浅底固定墨字：与壁纸明暗、毛玻璃开关均解耦，文字对比不随壁纸漂移 */
+#control-pop, #drawer-panel, #ext-panel, #settings-panel, #search-panel, #ctx-menu, #mini-prompt {
+  color: var(--text-primary);
+  --ink: var(--text-primary);
+  --ink-2: var(--text-secondary);
+  --ink-3: var(--text-muted);
+  --ink-line: rgba(41, 41, 41, .12);
+  --panel-fill: rgba(255, 255, 255, .38);
+  --panel-fill-hover: rgba(255, 255, 255, .58);
+  --panel-fill-dim: rgba(41, 41, 41, .05);
+  --panel-icon-bg: rgba(41, 41, 41, .07);
+  --panel-icon-hover: rgba(41, 41, 41, .16);
+  --panel-track: rgba(41, 41, 41, .18);
+  --panel-switch-off: rgba(41, 41, 41, .18);
+  --panel-danger: #a8301f;
+  /* 分组承托：磁贴 / 滑杆组坐在奶白纸面上，关闭模糊时隔离底层图标 */
+  --cc-paper: rgba(255, 255, 255, .46);
 }
+/* 浅色壁纸覆写：L2–L4 恒为浅底墨字，不再需要壁纸相关的反向令牌 */
+body.wall-light #drawer-panel, body.wall-light #search-panel,
+body.wall-light #ctx-menu, body.wall-light #mini-prompt {
+  color: var(--text-primary);
+  --ink: var(--text-primary);
+  --ink-2: var(--text-secondary);
+  --ink-3: var(--text-muted);
+  --ink-line: rgba(41, 41, 41, .12);
+  --panel-fill: rgba(255, 255, 255, .38);
+  --panel-fill-hover: rgba(255, 255, 255, .58);
+  --panel-fill-dim: rgba(41, 41, 41, .05);
+  --panel-icon-bg: rgba(41, 41, 41, .07);
+  --panel-icon-hover: rgba(41, 41, 41, .16);
+  --panel-track: rgba(41, 41, 41, .18);
+  --panel-switch-off: rgba(41, 41, 41, .18);
+  --panel-danger: #a8301f;
+}
+/* 拓展页改浅底墨字：取消为暗壁纸准备的白字描边 */
+#ext-panel #ext-title { color: var(--text-primary); text-shadow: none; }
+#ext-panel .ext-cell span { color: var(--ink-2); text-shadow: none; }
+#ext-panel #ext-add-btn { color: var(--text-primary); border-color: rgba(41, 41, 41, .2); background: rgba(255, 255, 255, .35); }
 
 /* ===== 毛玻璃开关：唯一 blur 来源，不再有组件常驻或重复的 backdrop-filter ===== */
 body.glass-blur .home-wide, body.glass-blur .home-square, body.glass-blur .home-folder,
@@ -1143,7 +1223,7 @@ body.organizing .ext-app:hover { transform: none; }
 #ctx-menu::-webkit-scrollbar-thumb { background: var(--panel-track); border-radius: 3px; }
 .menu-head { padding: 10px 14px 9px; margin-bottom: 6px; border-bottom: 1px solid var(--ink-line); }
 .menu-title { font-size: var(--fp16); font-weight: 600; }
-.menu-desc { font-size: var(--fp12); color: var(--ink-3); margin-top: 3px; line-height: 1.5; }
+.menu-desc { font-size: var(--fp12); color: var(--ink-2); margin-top: 3px; line-height: 1.5; }
 .menu-item:focus-visible {
   outline: none; background: var(--panel-fill);
   box-shadow: none;
@@ -1154,7 +1234,7 @@ body.organizing .ext-app:hover { transform: none; }
   outline: none;
 }
 /* 开关 input 透明；键盘焦点不额外描边 */
-.switch input:focus-visible + span { box-shadow: none; }
+.switch input:focus-visible + span { box-shadow: 0 0 0 2px var(--accent); }
 /* 滑杆键盘聚焦：只做轻微提亮，不做光晕 */
 .cc-slider input[type="range"]:focus-visible::-webkit-slider-thumb {
   box-shadow: 0 1px 4px rgba(0, 0, 0, .3);
@@ -1199,6 +1279,14 @@ body.organizing .ext-app:hover { transform: none; }
 @keyframes dialog-up { from { opacity: 0; transform: translateY(20px) scale(.97); } to { opacity: 1; transform: none; } }
 @keyframes dialog-pop { from { opacity: 0; transform: scale(.95); } to { opacity: 1; transform: none; } }
 #control-pop:not([hidden]) { animation: pop-top .3s var(--ease-spring); transform-origin: top right; }
+/* 控制中心分组承托：把磁贴 / 滑杆 / 底部按钮垫在奶白纸面上，文字不依赖高斯模糊 */
+.cc-grid, .cc-slider { position: relative; }
+.cc-grid::before, .cc-slider::before {
+  content: ''; position: absolute; inset: -10px -12px; z-index: -1;
+  border-radius: 16px; background: var(--cc-paper, rgba(250, 250, 248, .92));
+}
+#control-pop .cc-slider:first-of-type { margin-top: 10px; }
+#control-pop .cc-actions { margin-top: 14px; }
 @keyframes pop-top { from { opacity: 0; transform: translateY(-12px) scale(.96); } to { opacity: 1; transform: none; } }
 #ctx-menu { animation: menu-in .2s var(--ease-spring); transform-origin: top center; }
 @keyframes menu-in { from { opacity: 0; transform: translateY(-6px) scale(.97); } to { opacity: 1; transform: none; } }
@@ -1286,7 +1374,7 @@ body.organizing .ext-app:hover { transform: none; }
 .drawer-app.tv-focus { background: var(--panel-fill-hover); border-color: var(--ink-line); }
 .cc-tile.tv-focus { background: var(--panel-fill-hover); }
 /* 弹层内键盘焦点同样只复用 hover 反馈，不再描边 */
-.switch input.tv-focus + span { box-shadow: none; }
+.switch input.tv-focus + span { box-shadow: 0 0 0 2px var(--accent); }
 .cc-slider input.tv-focus::-webkit-slider-thumb {
   box-shadow: 0 1px 4px rgba(0, 0, 0, .3);
 }

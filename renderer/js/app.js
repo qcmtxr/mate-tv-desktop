@@ -1,7 +1,7 @@
 // UI 组装与交互：首页+拓展页 / 光点指示 / 滑动切页 / Dock与文件夹自定义 / 使用历史
 import { startClock, fetchWeather, loadApps, launch, loadWallpaper, getWallpaperCache } from './data.js';
 import { HMOS_ICONS } from './hmos-icons.js';
-import { moveFocus, markOpener, openPanelFocus, closePanelFocus, anyPanelOpen, savePageFocus, restorePageFocus } from './focus.js';
+import { moveFocus, markOpener, openPanelFocus, closePanelFocus, anyPanelOpen, savePageFocus, restorePageFocus, focusElement } from './focus.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -227,7 +227,7 @@ function showBlankMenu(x, y) {
     { label: organizing ? '完成整理' : '整理桌面', ico: organizing ? 'allread' : 'more',
       fn: () => organizing ? exitOrganize() : enterOrganize() },
     { label: '更换壁纸…', ico: 'folder', fn: () => window.desktop.pickWallpaper() },
-    { label: '桌面设置', ico: 'settings', fn: () => openSettings() },
+    { label: 'MateTV 设置', ico: 'settings', fn: () => openSettings() },
   ];
   if (!homeLayoutIsDefault() || !timeWeatherOn) items.push({ label: '恢复默认布局', ico: 'refresh', fn: restoreAllCards });
   items.push({ sep: true }, { label: '显示原桌面', ico: 'close', fn: () => window.desktop.showOriginalDesktop() });
@@ -1707,7 +1707,7 @@ const SICON = {
 // 常用功能保留多处便捷入口（搜索里直接搜到 Windows 设置 / 网络 / 蓝牙 / 护眼），
 // 只精简排版，不压缩常用目标的到达路径
 const SEARCH_ACTIONS = [
-  { title: '桌面设置', ico: 'settings', kw: '设置 桌面 外观 毛玻璃 追光 开机自启', fn: () => openSettings() },
+  { title: 'MateTV 设置', ico: 'settings', kw: '设置 桌面 外观 毛玻璃 指针 光晕 追光 开机自启 隐私', fn: () => openSettings() },
   { title: 'Windows 设置', ico: 'windows', kw: 'windows 系统 设置', fn: () => launch('ms-settings:', 'Windows 设置') },
   { title: '网络设置', ico: 'wifi', kw: 'wlan wifi 无线 网络', fn: () => launch('ms-settings:network-wifi', '网络') },
   { title: '蓝牙设置', ico: 'bt', kw: '蓝牙 设备 bt', fn: () => launch('ms-settings:bluetooth', '蓝牙') },
@@ -1723,7 +1723,7 @@ const SEARCH_ACTIONS = [
   { title: '恢复默认首页布局', ico: 'refresh', kw: '卡片 恢复 删除 首页 布局', fn: () => restoreAllCards() },
 ];
 const SEARCH_ORDER = ['应用', '功能', '页面'];
-const SEARCH_HOT = ['桌面设置', '更换壁纸…', '整理桌面', '全部应用'];
+const SEARCH_HOT = ['MateTV 设置', '更换壁纸…', '整理桌面', '全部应用'];
 // 与 sketch 搜索组件一致的细线图标（描边而非实心字形）
 const ICO_LINE_SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>';
 let searchQuery = '', searchIdx = -1;
@@ -2182,9 +2182,23 @@ function bindHomeCardMenu(card) {
   }, { passive: true });
 })();
 
-// ---------- 设置 ----------
+// ---------- 设置（三分类导航：外观 / 桌面 / 系统与隐私） ----------
+const SETTING_FIRST_FOCUS = { appearance: '#set-pick-wall', desktop: '#set-organize', system: '#set-show-desktop' };
+function setCategory(cat) {
+  document.querySelectorAll('.set-nav-item').forEach(b => b.classList.toggle('is-active', b.dataset.cat === cat));
+  document.querySelectorAll('.set-page').forEach(p => { p.hidden = p.dataset.cat !== cat; });
+  const rows = document.querySelector('.set-page[data-cat="' + cat + '"] .set-rows');
+  if (rows) rows.scrollTop = 0;
+}
+// 键盘/遥控确认切换分类后，焦点进入新页首个控件；鼠标点击则留在标签上（由点击事件区分）
+function focusCategoryFirst(cat) {
+  const target = document.querySelector('#settings ' + SETTING_FIRST_FOCUS[cat]);
+  if (!target || $('#settings').hidden || target.closest('[hidden]')) return false;
+  return focusElement(target);
+}
 function openSettings() {
   markOpener();
+  setCategory('appearance');
   $('#settings').hidden = false;
   openPanelFocus('#settings', '#set-pick-wall');
 }
@@ -2195,6 +2209,21 @@ function closeSettings() {
 }
 $('#settings-close').addEventListener('click', closeSettings);
 $('#settings').addEventListener('click', (e) => { if (e.target.id === 'settings') closeSettings(); });
+document.querySelectorAll('.set-nav-item').forEach(b => b.addEventListener('click', (e) => {
+  setCategory(b.dataset.cat);
+  // detail===0：键盘 Enter / 遥控确认；>0：鼠标点击
+  if (e.detail === 0) focusCategoryFirst(b.dataset.cat);
+  else b.focus({ preventScroll: true });
+}));
+// 开关行整行可点：只代理 .switch 以外的区域（文字/说明/空白），开关本体交给 label 默认激活，避免重复切换
+document.querySelectorAll('#settings-panel .set-row').forEach((row) => {
+  const input = row.querySelector('.switch input');
+  if (!input) return;
+  row.addEventListener('click', (e) => {
+    if (e.target.closest('.switch')) return;
+    input.click();
+  });
+});
 function applyGlass(on) { document.body.classList.toggle('glass-blur', !!on); }
 function applySettings(s) {
   applyGlass(s.glass);
@@ -2235,14 +2264,14 @@ $('#set-win-network').addEventListener('click', () => launch('ms-settings:networ
 $('#set-win-bt').addEventListener('click', () => launch('ms-settings:bluetooth', '蓝牙'));
 $('#set-reset').addEventListener('click', (e) => {
   showConfirm(e.clientX, e.clientY, {
-    title: '重置外观与行为',
-    desc: '恢复默认开关与卡片显示，保留壁纸、拓展屏与整理后的布局。',
+    title: '重置外观设置',
+    desc: '毛玻璃恢复关闭，指针光晕恢复开启；不影响壁纸与首页布局。',
     ok: '重置', danger: true,
     fn: () => {
+      // 只复位外观开关；首页布局由「恢复首页布局」独立负责，重置不触碰壁纸/拓展页/应用排序
       window.desktop.setSetting('glass', false);
       window.desktop.setSetting('glow', true);
-      restoreAllCards();
-      toast('已重置外观与行为');
+      toast('已重置外观设置');
     },
   });
 });
@@ -2258,7 +2287,7 @@ function applyQuick(s) {
   $('#cc-wifi').classList.toggle('off', s.net.connected === false && !s.net.unknown);
   $('#cc-bt-sub').textContent = s.bt ? '已开启' : '关闭';
   $('#cc-bt').classList.toggle('off', !s.bt);
-  if (s.volume != null && document.activeElement !== $('#cc-volume')) { $('#cc-volume').value = s.volume; $('#cc-vol-val').textContent = s.volume; }
+  if (s.volume != null && document.activeElement !== $('#cc-volume')) { $('#cc-volume').value = s.volume; $('#cc-vol-val').textContent = s.volume + '%'; }
   paintRange($('#cc-volume'));
   const briRow = $('#cc-brightness').closest('.cc-slider');
   if (s.brightness == null) briRow.style.display = 'none';
@@ -2287,7 +2316,7 @@ $('#cc-eye').addEventListener('click', () => launch('ms-settings:nightlight', '�
 $('#cc-dark').addEventListener('click', () => launch('ms-settings:colors', '主题'));
 // range 的 input 每帧都会触发；系统调用放到 change（松开）执行，
 // 避免拖拽时高频触发系统调用造成卡顿
-$('#cc-volume').addEventListener('input', (e) => { $('#cc-vol-val').textContent = e.target.value; paintRange(e.target); });
+$('#cc-volume').addEventListener('input', (e) => { $('#cc-vol-val').textContent = e.target.value + '%'; paintRange(e.target); });
 $('#cc-volume').addEventListener('change', (e) => window.desktop.setVolume(+e.target.value));
 $('#cc-brightness').addEventListener('input', (e) => paintRange(e.target));
 $('#cc-brightness').addEventListener('change', (e) => window.desktop.setBrightness(+e.target.value));

@@ -162,85 +162,104 @@
     <!-- 控制中心（HarmonyOS 标题栏逻辑：滑杆=快捷设置） -->
     <div id="control-pop" hidden>
       <div class="pop-head"><span>控制中心</span><button class="pop-close" id="control-close"></button></div>
+      <div class="cc-group">系统快捷设置</div>
       <div class="cc-grid">
         <button class="cc-tile" id="cc-wifi"><span class="cc-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2.5 9a15 15 0 0 1 19 0M5.5 12.5a10 10 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.2" r="1.1" fill="currentColor" stroke="none"/></svg></span><span class="cc-name">WLAN</span><span class="cc-sub" id="cc-wifi-sub">--</span></button>
         <button class="cc-tile" id="cc-bt"><span class="cc-ico" data-ico="bt"></span><span class="cc-name">蓝牙</span><span class="cc-sub" id="cc-bt-sub">--</span></button>
-        <button class="cc-tile" id="cc-eye"><span class="cc-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg></span><span class="cc-name">护眼</span><span class="cc-sub">夜间光</span></button>
-        <button class="cc-tile" id="cc-dark"><span class="cc-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg></span><span class="cc-name">深色</span><span class="cc-sub">系统主题</span></button>
+        <button class="cc-tile" id="cc-eye"><span class="cc-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg></span><span class="cc-name">夜间光</span><span class="cc-sub">系统设置</span></button>
+        <button class="cc-tile" id="cc-dark"><span class="cc-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg></span><span class="cc-name">深色模式</span><span class="cc-sub">系统设置</span></button>
       </div>
+      <div class="cc-group">显示与声音</div>
       <div class="cc-slider"><span class="cc-sico" data-ico="bright_reduce"></span><input type="range" id="cc-brightness" min="0" max="100" value="50" /><span class="cc-sico" data-ico="bright_plus"></span></div>
       <div class="cc-slider"><span class="cc-sico cc-vol"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h3l4 3.4V6.6L7 10H4z"/><path d="M15 9.3a4 4 0 0 1 0 5.4M17.5 6.9a7.4 7.4 0 0 1 0 10.2"/></svg></span><input type="range" id="cc-volume" min="0" max="100" value="0" /><span class="cc-val" id="cc-vol-val">--</span></div>
       <div class="cc-actions">
-        <button class="set-btn" id="cc-app-settings">桌面设置</button>
+        <button class="set-btn" id="cc-app-settings">MateTV 设置</button>
         <button class="set-btn" id="cc-win-settings">Windows 设置</button>
       </div>
     </div>
 
 
-    <!-- 设置面板 -->
+    <!-- 设置面板：三分类导航（外观 / 桌面 / 系统与隐私），仅内容区滚动 -->
     <div id="settings" hidden>
       <div id="settings-panel" class="glass-chip">
         <div id="settings-head">
-          <span>设置</span>
+          <span>MateTV 设置</span>
           <button id="settings-close" title="关闭 (Esc)">✕</button>
         </div>
-        <div class="set-group">外观</div>
-        <div class="set-row set-wall-row">
-          <div class="set-label">壁纸</div>
-          <div class="set-wall-ctrl">
-            <img id="set-thumb" alt="壁纸预览" />
-            <button class="set-btn" id="set-pick-wall">选择壁纸…</button>
-            <button class="set-btn" id="set-default-wall">恢复默认</button>
+        <div id="settings-main">
+          <nav id="settings-nav" aria-label="设置分类">
+            <button class="set-nav-item is-active" data-cat="appearance">外观</button>
+            <button class="set-nav-item" data-cat="desktop">桌面</button>
+            <button class="set-nav-item" data-cat="system">系统与隐私</button>
+            <div id="settings-foot">v0.2.0</div>
+          </nav>
+          <div id="settings-content">
+            <section class="set-page" data-cat="appearance">
+              <div class="set-rows">
+                <div class="set-row set-wall-row">
+                  <div class="set-label-wrap"><div class="set-label">桌面壁纸</div><div class="set-desc">图片或视频背景</div></div>
+                  <div class="set-ctrl set-btn-row">
+                    <img id="set-thumb" alt="壁纸预览" />
+                    <button class="set-btn" id="set-pick-wall">选择壁纸…</button>
+                    <button class="set-btn" id="set-default-wall">恢复默认</button>
+                  </div>
+                </div>
+                <div class="set-row">
+                  <div class="set-label-wrap"><div class="set-label">毛玻璃效果</div><div class="set-desc">卡片与面板的磨砂效果</div></div>
+                  <div class="set-ctrl"><label class="switch"><input type="checkbox" id="set-glass" /><span></span></label></div>
+                </div>
+                <div class="set-row">
+                  <div class="set-label-wrap"><div class="set-label">指针光晕</div><div class="set-desc">指针移动时的暖白光晕</div></div>
+                  <div class="set-ctrl"><label class="switch"><input type="checkbox" id="set-glow" /><span></span></label></div>
+                </div>
+              </div>
+            </section>
+            <section class="set-page" data-cat="desktop" hidden>
+              <div class="set-rows">
+                <div class="set-row">
+                  <div class="set-label-wrap"><div class="set-label">整理桌面</div><div class="set-desc">拖拽排序 Dock、影视卡与文件夹</div></div>
+                  <div class="set-ctrl"><button class="set-btn" id="set-organize">进入整理</button></div>
+                </div>
+                <div class="set-row">
+                  <div class="set-label-wrap"><div class="set-label">恢复首页布局</div><div class="set-desc">找回已删除的卡片，恢复默认排列</div></div>
+                  <div class="set-ctrl"><button class="set-btn" id="set-restore-cards">恢复布局</button></div>
+                </div>
+                <div class="set-row">
+                  <div class="set-label-wrap"><div class="set-label">开机自启</div><div class="set-desc">登录 Windows 后自动启动</div></div>
+                  <div class="set-ctrl"><label class="switch"><input type="checkbox" id="set-autostart" /><span></span></label></div>
+                </div>
+                <div class="set-row">
+                  <div class="set-label-wrap"><div class="set-label">全屏模式</div><div class="set-desc">隐藏 Windows 任务栏，退出时还原</div></div>
+                  <div class="set-ctrl"><label class="switch"><input type="checkbox" id="set-fullscreen" /><span></span></label></div>
+                </div>
+              </div>
+            </section>
+            <section class="set-page" data-cat="system" hidden>
+              <div class="set-rows">
+                <div class="set-row">
+                  <div class="set-label-wrap"><div class="set-label">Windows 桌面</div><div class="set-desc">最小化 MateTV，回到原桌面</div></div>
+                  <div class="set-ctrl"><button class="set-btn" id="set-show-desktop">显示原桌面</button></div>
+                </div>
+                <div class="set-row">
+                  <div class="set-label-wrap"><div class="set-label">Windows 设置</div><div class="set-desc">系统、网络与蓝牙设置</div></div>
+                  <div class="set-ctrl set-btn-row">
+                    <button class="set-btn" id="set-win-settings">全部设置</button>
+                    <button class="set-btn" id="set-win-network">网络</button>
+                    <button class="set-btn" id="set-win-bt">蓝牙</button>
+                  </div>
+                </div>
+                <div class="set-row">
+                  <div class="set-label-wrap"><div class="set-label">在线歌词匹配</div><div class="set-desc">联网匹配仅发送歌名、歌手、专辑、时长</div></div>
+                  <div class="set-ctrl"><label class="switch"><input type="checkbox" id="set-lyrics" /><span></span></label></div>
+                </div>
+                <div class="set-row">
+                  <div class="set-label-wrap"><div class="set-label">重置外观设置</div><div class="set-desc">毛玻璃与光晕恢复默认，壁纸与布局不变</div></div>
+                  <div class="set-ctrl"><button class="set-btn" id="set-reset">重置…</button></div>
+                </div>
+              </div>
+            </section>
           </div>
         </div>
-        <div class="set-row">
-          <div class="set-label-wrap"><div class="set-label">毛玻璃高斯模糊</div><div class="set-desc">默认关闭：清透质感；开启：磨砂玻璃</div></div>
-          <label class="switch"><input type="checkbox" id="set-glass" /><span></span></label>
-        </div>
-        <div class="set-row">
-          <div class="set-label-wrap"><div class="set-label">追光光标</div><div class="set-desc">指针暖白光晕跟随</div></div>
-          <label class="switch"><input type="checkbox" id="set-glow" /><span></span></label>
-        </div>
-        <div class="set-group">桌面</div>
-        <div class="set-row">
-          <div class="set-label-wrap"><div class="set-label">开机自启</div><div class="set-desc">登录 Windows 后自动运行</div></div>
-          <label class="switch"><input type="checkbox" id="set-autostart" /><span></span></label>
-        </div>
-        <div class="set-row">
-          <div class="set-label-wrap"><div class="set-label">全屏模式</div><div class="set-desc">铺满整屏并隐藏 Windows 任务栏 · 画布按屏幕原生分辨率渲染 · 退出时自动还原任务栏</div></div>
-          <label class="switch"><input type="checkbox" id="set-fullscreen" /><span></span></label>
-        </div>
-        <div class="set-row">
-          <div class="set-label-wrap"><div class="set-label">整理桌面</div><div class="set-desc">统一整理 Dock、影视卡与常用文件夹 · 拖拽排序 / 添加 / 移除</div></div>
-          <button class="set-btn" id="set-organize">进入整理</button>
-        </div>
-        <div class="set-row">
-          <div class="set-label-wrap"><div class="set-label">已删除的卡片</div><div class="set-desc">长按 / 右键卡片可删除，此处恢复</div></div>
-          <button class="set-btn" id="set-restore-cards">恢复全部</button>
-        </div>
-        <div class="set-row">
-          <div class="set-label-wrap"><div class="set-label">原桌面</div><div class="set-desc">临时回到 Windows 桌面（Win+D）</div></div>
-          <button class="set-btn" id="set-show-desktop">显示原桌面</button>
-        </div>
-        <div class="set-group">音乐</div>
-        <div class="set-row">
-          <div class="set-label-wrap"><div class="set-label">歌词匹配</div><div class="set-desc">播放时向 LRCLIB 发送歌名 / 歌手 / 专辑 / 时长以匹配歌词；关闭后不发起任何网络请求</div></div>
-          <label class="switch"><input type="checkbox" id="set-lyrics" /><span></span></label>
-        </div>
-        <div class="set-group">系统</div>
-        <div class="set-row">
-          <div class="set-label">系统设置入口</div>
-          <div class="set-wall-ctrl">
-            <button class="set-btn" id="set-win-settings">Windows</button>
-            <button class="set-btn" id="set-win-network">网络</button>
-            <button class="set-btn" id="set-win-bt">蓝牙</button>
-          </div>
-        </div>
-        <div class="set-row">
-          <div class="set-label-wrap"><div class="set-label">重置外观与行为</div><div class="set-desc">恢复默认开关，保留壁纸与拓展页</div></div>
-          <button class="set-btn" id="set-reset">重置</button>
-        </div>
-        <div id="settings-foot">MateTV Desktop · v0.1.16</div>
       </div>
     </div>
 

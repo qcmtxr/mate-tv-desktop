@@ -20,9 +20,22 @@
 
 - 繁简转换映射（`main/t2s.js`）：取自 **OpenCC** 的 `TSCharacters.txt` 与 `TSPhrases.txt`（Apache License 2.0，https://github.com/BYVoid/OpenCC ），在构建时整理为内嵌映射表；仅用于将歌词统一显示为简体中文，不含 OpenCC 程序代码。
 
+## 外部网络服务（仅运行时按需请求，主进程发起）
+
+| 服务 | 用途 | 发送的数据 | 触发条件 |
+| --- | --- | --- | --- |
+| Open-Meteo（api.open-meteo.com） | 天气数据 | 经纬度坐标 | 首页时间天气卡片刷新（约 30 分钟一次） |
+| BigDataCloud（api.bigdatacloud.net） | IP 反查城市 | 请求方出口 IP（由服务端自然获取），无其他参数 | 天气定位，依次回退 |
+| GeoJS（get.geojs.io） | IP 反查城市 | 同上 | 上一路定位失败时 |
+| ipapi.is（api.ipapi.is） | IP 反查城市 | 同上 | 前两路定位失败时 |
+| LRCLIB（lrclib.net） | 歌词匹配（主源） | 歌名、歌手、专辑、时长 | 播放态且设置中「在线歌词匹配」开启 |
+| 网易云音乐公开歌词接口（music.163.com） | 歌词匹配（LRCLIB 无结果时兜底） | 歌名、歌手（搜索词）与曲目 ID | 同上 |
+
+以上请求均由主进程发出，不携带账号、设备标识或使用记录；关闭「在线歌词匹配」后不发起任何歌词请求。各服务的可用性与数据政策由对应运营方控制，本项目不对其作任何担保。
+
 ## 开源依赖
 
-Electron / Chromium、koffi、electron-builder 等 npm 依赖各自遵循其发布许可（见对应包的 LICENSE）；天气数据来自 Open-Meteo 免费接口（无需密钥，遵循其服务条款）。本项目代码本身采用 MIT 许可，见 `LICENSE`。
+Electron / Chromium、koffi、electron-builder 等 npm 依赖各自遵循其发布许可（见对应包的 LICENSE；打包产物内随附 `LICENSE.electron.txt` 与 `LICENSES.chromium.html`，应用 asar 内随附本项目 `LICENSE` 与 `NOTICE.md`）。本项目代码本身采用 MIT 许可，见 `LICENSE`。
 
 ## 权利方联系
 

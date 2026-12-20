@@ -228,7 +228,7 @@ function refreshTrayMenu() {
   const s = currentSettings();
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '显示 MateTV 桌面', click: () => { if (win) { win.restore(); win.show(); sendToBottom(); } } },
-    { label: '桌面设置', click: () => { if (win) { win.restore(); win.show(); win.webContents.send('open-settings'); } } },
+    { label: 'MateTV 设置', click: () => { if (win) { win.restore(); win.show(); win.webContents.send('open-settings'); } } },
     { label: '显示原桌面 (Win+D)', click: () => { if (win) win.minimize(); } },
     { label: '选择壁纸…', click: pickWallpaper },
     { label: '毛玻璃高斯模糊', type: 'checkbox', checked: s.glass, click: (mi) => setSetting('glass', mi.checked) },

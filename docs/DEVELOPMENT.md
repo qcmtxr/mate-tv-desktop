@@ -193,7 +193,7 @@ appstore/close/add/folder 九枚为 `renderer/js/hmos-icons.js`（currentColor �
 
 - 单一 TV 交互内核：全局事件委托（pointerdown/move/up、contextmenu、keydown 捕获阶段），DOM 重建后无需重新绑定；长按阈值 800ms、位移 >10px 取消；长按后抑制紧随的 click，避免「弹菜单又启动应用」
 - 原生 `confirm()` 全部移除：重置外观、删除拓展页改为 TV 风格列表确认菜单（默认焦点落在「取消」，方向键上下 + 确认键执行 + Esc/← 返回）
-- 右键菜单精简原则：不给每个菜单自动追加「整理桌面」尾项（整理统一走空白桌面菜单 / 整理工具条），卡片 / Dock / 拓展页菜单不提供左移右移与恢复卡片等重复入口；桌面空白菜单只保留整理桌面 / 更换壁纸 / 桌面设置 / 显示原桌面（+ 有已删卡片时的恢复项），标题与说明只在确认类菜单出现
+- 右键菜单精简原则：不给每个菜单自动追加「整理桌面」尾项（整理统一走空白桌面菜单 / 整理工具条），卡片 / Dock / 拓展页菜单不提供左移右移与恢复卡片等重复入口；桌面空白菜单只保留整理桌面 / 更换壁纸 / MateTV 设置 / 显示原桌面（+ 有已删卡片时的恢复项），标题与说明只在确认类菜单出现
 - 整理模式：全桌面图标抖动 + 编辑页面工具条（卡片 / 壁纸 / 完成）；ghost 浮起拖拽 + 虚线占位 + 实时让位，支持 Dock 常用区 / 首页 3×3 文件夹 / 拓展屏 / 影视宽卡的同区排序与跨区移动，顺序落到 `dockApps` / `folderApps` / `pages` / `videoApps`；「最近使用」为时间序只读区，允许拖出到其它区域
 - 舞台 `zoom` 修正：ghost 提到 body 层、占位符尺寸反缩放，避免 1920×1080@125% 下 fixed 坐标二次缩放
 - 菜单改为 90% 白底 + 弱模糊（小面积层仍保留清透偏好），亮壁纸上文字清晰；全局屏蔽 Chromium 原生右键菜单
@@ -202,7 +202,8 @@ appstore/close/add/folder 九枚为 `renderer/js/hmos-icons.js`（currentColor �
 - 输入框右键编辑菜单（`input[type=text/search/...]` / `textarea` / `contenteditable`）：剪切 / 复制 / 粘贴 / 全选，按选区与只读态置灰，`keepFocus` 保持输入焦点与选区；执行经 preload `editAction` → 主进程 `webContents.cut/copy/paste/selectAll`，粘贴后仍停在原输入框
 - 回归自检：`env -u ELECTRON_RUN_AS_NODE SMOKE_TEST=1 SMOKE_ORGANIZE=1 electron .`（Windows 下用 `node_modules/electron/dist/electron.exe`），产出 `preview-organize.png`、`preview-organize-drag.png`、`preview-blankmenu.png`；日志校验 800ms 长按进整理、拖拽后 Dock 顺序变化、空白菜单出现，退出前自动还原测试前的布局配置
 - 右键菜单回归：`SMOKE_TEST=1 SMOKE_MENU=1`（建议配 `SMOKE_NO_MEDIA=1` 与独立 `SMOKE_USERDATA`）校验菜单父节点为 `#ui`、位置不越界、空白菜单 Esc 关闭后焦点落回 body、Dock 全部应用菜单项、输入框编辑菜单禁用态与复制→粘贴闭环（产出 `preview-menu-*.png`）
-- 搜索面板回归：`SMOKE_TEST=1 SMOKE_SEARCH=1` 校验 4 快捷入口与旧 chrome 清除、单行分组结果与 ↑↓ 循环高亮、空态无 chips、输入法组词 Enter 放行 / 结束后 Enter 直达「桌面设置」打开设置面板、快捷入口点击与 Esc 清空复位（产出 `preview-search-*.png`）
+- 搜索面板回归：`SMOKE_TEST=1 SMOKE_SEARCH=1` 校验 4 快捷入口与旧 chrome 清除、单行分组结果与 ↑↓ 循环高亮、空态无 chips、输入法组词 Enter 放行 / 结束后 Enter 直达「MateTV 设置」打开设置面板、快捷入口点击与 Esc 清空复位（产出 `preview-search-*.png`）
+- 设置面板回归：`SMOKE_TEST=1 SMOKE_SETTINGS=1`（建议配 `SMOKE_NO_MEDIA=1` 与独立 `SMOKE_USERDATA`）校验三分类「外观 / 桌面 / 系统与隐私」行数 3 / 4 / 4、页头页副标题已移除、15 个原控件 ID 全部保留、页脚 `v0.2.0` 单行；三页标签与说明均单行且末行不落孤字、不溢出、控件列 `min-width: 240px`、同文案行数行高差 ≤2px；真实鼠标逐一点击开关本体 / 文字 / 说明区域各只翻转一次且配置跟随；导航方向键焦点环、键盘确认后焦点落新页首控件且带 `--accent` 焦点环、开关焦点环有效；重置只复位毛玻璃（关）与光晕（开）、保留壁纸 / 拓展页 / 首页布局与已删卡片记录，随后「恢复首页布局」独立找回默认布局与时间天气且不影响外观开关
 - 拓展页回归：`SMOKE_TEST=1 SMOKE_EXT=1`（建议配 `SMOKE_NO_MEDIA=1` 与独立 `SMOKE_USERDATA`：会在末尾新建一个拓展页并添加 26 个应用）校验面板高度随行数自适应（空态 414 / 14 个应用 308 / 24 个 414 / 26 个封顶 420 且内部滚动）、清透模式下不带 backdrop blur（模糊归毛玻璃开关，见下条）、8 列 64px 图标与面板垂直居中（产出 `preview-ext-empty/14/24/26.png`）
 - 毛玻璃开关回归：`SMOKE_TEST=1 SMOKE_GLASS=1` 切换 `glass` 设置三次（清透 → 磨砂 → 清透）：校验 body 类 `glass-blur`、清透时 15 个玻璃面全部 `backdrop-filter: none`、开启时全部统一 `blur(28px) saturate(1.2)`、材质参数处处一致（底 `rgba(250,250,248,.26)` + 1px `rgba(255,255,255,.46)` 描边 + `0 12px 32px rgba(24,26,34,.20)` 阴影 + `inset 0 1px 0 rgba(255,255,255,.55)` 与 `inset 0 -1px 0 rgba(30,30,36,.08)` 双层高光；控制中心/设置两面按 A 方案可读性例外固定 `rgba(250,250,248,.48)` 底）、圆角按形状分档（矩形卡 24px / 圆钮 50% / 胶囊 999px）、关闭后全部复原，并测 60 帧帧率确认毛玻璃不掉帧（产出 `preview-glass-clear/blur.png`）
 - 多壁纸玻璃回归：`SMOKE_TEST=1 SMOKE_GLASSWALL=1`（建议配独立 `SMOKE_USERDATA`）用自带的红 / 绿森林 / 白 / 黑四张合成壁纸走真实壁纸链路（`config.wallpaper` → `matetv-wallpaper://` 协议 → 渲染层重挂壁纸并重采亮度）：校验各壁纸下玻璃材质完全一致（不随壁纸漂移）、白壁纸自动触发 `body.wall-light` 且文字切墨色、红/绿/黑壁纸不误触发、开关开合各自 `blur(28px)` / `none`（产出 `preview-glasswall-<壁纸>-<状态>.png`；加 `SMOKE_GLASS_OLD=1` 会注入旧白色玻璃材质，额外产出「改造前」对照组）

@@ -1,6 +1,6 @@
 {
   "name": "mate-tv-desktop",
-  "version": "0.1.17",
+  "version": "0.2.0",
   "description": "MateTV 风格的 Windows 桌面美化程序（壁纸层嵌入 + 卡片式 Launcher）",
   "main": "main.js",
   "scripts": {
@@ -28,7 +28,10 @@
       "scripts/**/*",
       "assets/**/*",
       "node_modules/koffi/**/*",
-      "package.json"
+      "package.json",
+      "LICENSE",
+      "NOTICE.md",
+      "CHANGELOG.md"
     ],
     "win": {
       "target": [
@@ -57,6 +60,14 @@
   ],
   "author": "MateTV Desktop contributors",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/qcmtxr/mate-tv-desktop.git"
+  },
+  "homepage": "https://github.com/qcmtxr/mate-tv-desktop#readme",
+  "bugs": {
+    "url": "https://github.com/qcmtxr/mate-tv-desktop/issues"
+  },
   "type": "commonjs",
   "engines": {
     "node": ">=18"

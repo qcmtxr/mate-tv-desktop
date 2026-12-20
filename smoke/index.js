@@ -13,10 +13,13 @@ function shotPath(c, name) {
   return path.join(c.appRoot.includes('app.asar') ? c.app.getPath('userData') : c.appRoot, name);
 }
 
-// ===== 全局玻璃材质契约（SMOKE_GLASS / SMOKE_GLASSWALL 共用） =====
-// 唯一基准 = B 奶白厚纱：rgba(250,250,248,.26) 底 + 1px 白 .46 描边 + 双层 inset 高光 + 轻阴影；
-// 控制中心/设置面板（A 方案可读性）固定 rgba(250,250,248,.48) 底，描边/阴影契约不变；
+// ===== 玻璃材质分级契约（SMOKE_GLASS / SMOKE_GLASSWALL 共用） =====
+// 分级：L1 轻玻璃 .26（音乐卡等轻量展示）/ L2 中玻璃 .70（控制中心·抽屉·拓展页）
+//       L3 阅读玻璃 .78（桌面设置·搜索）/ L4 强玻璃 .86（右键菜单·确认弹窗·小型输入弹窗）；
+// 描边（1px 白 .46）、阴影（双层 inset 高光 + 轻阴影）、圆角、模糊四维度全局统一，只有底色按等级递增。
 // 圆角按形状分三档：矩形卡 24px / 正圆 50% / 胶囊 999px（只有轮廓不同，材质完全一致）。
+// 注：#ctx-menu（右键菜单 + 确认弹窗，与 #mini-prompt 共用同一条 L4 规则）属动态创建，
+//     不在此静态 15 面表内；其运行时底色由 SMOKE_PANELS 与实机审计核对。
 const GLASS_SEL = {
   music: '#home-music', folder: '#home-folder', dock: '.dock-group', hero: '#hero',
   status: '.status-btn', avatar: '#avatar', extClock: '#ext-clock', ext: '#ext-panel',
@@ -27,14 +30,30 @@ const GLASS_SEL = {
 const GLASS_RECT = ['music', 'folder', 'dock', 'hero', 'ext', 'drawer', 'settings', 'search', 'control', 'mini'];
 const GLASS_CIRCLE = ['status', 'avatar', 'sceneAdd'];
 const GLASS_PILL = ['extClock', 'organize'];
-// 舞台 zoom 缩放下 1px 描边计算值约 0.8px，按范围校验；A 方案两面底色 .48，其余玻璃面 .26
-const glassUnified = (s, k) => (k === 'control' || k === 'settings'
-  ? s.bg === 'rgba(250, 250, 248, 0.48)'
-  : s.bg === 'rgba(250, 250, 248, 0.26)')
-  && parseFloat(s.bw) >= 0.75 && parseFloat(s.bw) <= 1.1 && s.bc === 'rgba(255, 255, 255, 0.46)'
-  && /rgba\(24, 26, 34, 0\.2\) 0px 12px 32px 0px/.test(s.sh)
-  && /rgba\(255, 255, 255, 0\.55\) 0px 1px 0px 0px inset/.test(s.sh)
-  && /rgba\(30, 30, 36, 0\.08\) 0px -1px 0px 0px inset/.test(s.sh);
+// 舞台 zoom 缩放下 1px 描边计算值约 0.8px，按范围校验；底色按 L1–L4 分级期望校验
+const GLASS_TIER = {
+  L1: 'rgba(250, 250, 248, 0.26)',   // 音乐卡 / 首页卡 / Dock / Hero / 状态钮 / 整理条
+  L2: 'rgba(250, 250, 248, 0.70)',   // 控制中心 / 全部应用抽屉 / 拓展页
+  L3: 'rgba(250, 250, 248, 0.78)',   // 桌面设置 / 搜索面板
+  L4: 'rgba(250, 250, 248, 0.86)',   // 右键菜单 + 确认弹窗 / 小型输入弹窗
+};
+const GLASS_TIER_OF = {
+  music: 'L1', folder: 'L1', dock: 'L1', hero: 'L1', status: 'L1', avatar: 'L1',
+  extClock: 'L1', sceneAdd: 'L1', organize: 'L1',
+  control: 'L2', drawer: 'L2', ext: 'L2',
+  settings: 'L3', search: 'L3',
+  mini: 'L4',
+};
+// 底色按等级校验：计算样式会丢弃尾随 0（.70 → 0.7），故用数值比较而非字符串比较
+const glassAlpha = (bg) => { const m = /rgba?\(([^)]+)\)/.exec(bg || ''); if (!m) return null; const p = m[1].split(',').map((x) => parseFloat(x)); return p.length >= 4 ? p[3] : 1; };
+const glassUnified = (s, k) => {
+  const a = glassAlpha(s.bg), b = glassAlpha(GLASS_TIER[GLASS_TIER_OF[k]]);
+  return a != null && b != null && Math.abs(a - b) < 0.005
+    && parseFloat(s.bw) >= 0.75 && parseFloat(s.bw) <= 1.1 && s.bc === 'rgba(255, 255, 255, 0.46)'
+    && /rgba\(24, 26, 34, 0\.2\) 0px 12px 32px 0px/.test(s.sh)
+    && /rgba\(255, 255, 255, 0\.55\) 0px 1px 0px 0px inset/.test(s.sh)
+    && /rgba\(30, 30, 36, 0\.08\) 0px -1px 0px 0px inset/.test(s.sh);
+};
 const glassRadiusOk = (s, k) => GLASS_RECT.includes(k) ? s.r === '24px'
   : (GLASS_CIRCLE.includes(k) ? s.r === '50%' : s.r === '999px');
 const isNonEmptyCss = (s) => typeof s === 'string' && s.trim().length > 0;
@@ -324,9 +343,9 @@ function startSmoke(c) {
         })()`));
         await wait(150);
         await cap('preview-search-empty.png');
-        // 输入法组词期间的 Enter 不触发结果；组词结束后 Enter 直达首项（桌面设置 → 设置面板）
+        // 输入法组词期间的 Enter 不触发结果；组词结束后 Enter 直达首项（MateTV 设置 → 设置面板）
         console.log('[smoke] search-ime-enter', await js(`(() => {
-          const i = document.querySelector('#search-input'); i.value = '桌面设置'; i.dispatchEvent(new Event('input', { bubbles: true }));
+          const i = document.querySelector('#search-input'); i.value = 'MateTV 设置'; i.dispatchEvent(new Event('input', { bubbles: true }));
           document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }));
           const composing = { search: !document.querySelector('#search-pop').hidden, settings: !document.querySelector('#settings').hidden };
           document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -338,7 +357,7 @@ function startSmoke(c) {
         // 空查询点击快捷入口：直达设置并关闭搜索
         console.log('[smoke] search-quick-click', await js(`(() => {
           document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
-          const q = [...document.querySelectorAll('#search-body .search-quick')].find(b => b.textContent.includes('桌面设置'));
+          const q = [...document.querySelectorAll('#search-body .search-quick')].find(b => b.textContent.includes('MateTV 设置'));
           if (!q) return 'no-quick';
           q.click();
           return JSON.stringify({ search: !document.querySelector('#search-pop').hidden, settings: !document.querySelector('#settings').hidden });
@@ -991,6 +1010,284 @@ function startSmoke(c) {
         app.quit();
       } catch (e) { console.error('[smoke] layout failed', e); app.quit(); }
     }, 2600);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_SETTINGS) {
+    // 设置面板信息架构与交互回归：三分类重排 / 文案无孤字 / 行高统一 / 焦点环 / 整行开关 / 重置与恢复布局职责独立
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const failed = [];
+    const expect = (name, ok, detail) => { if (!ok) failed.push(detail === undefined ? name : { name, detail }); };
+    const getCfg = async () => JSON.parse(await js(`window.desktop.getConfig().then(c => JSON.stringify({
+      glass: !!c.glass, glow: !!c.glow, wallpaper: c.wallpaper || '', pages: c.pages || [],
+      homeLayout: c.homeLayout, removedCards: c.removedCards || [], showTimeWeather: c.showTimeWeather,
+    }))`));
+    const setS = async (k, v) => {
+      await js(`window.desktop.setSetting(${JSON.stringify(k)}, ${JSON.stringify(v)}); true`);
+      await wait(260);
+    };
+    const realClick = async (sel) => {
+      const raw = await js(`(() => {
+        const el = document.querySelector(${JSON.stringify(sel)});
+        if (!el) return '';
+        const r = el.getBoundingClientRect();
+        return JSON.stringify({ x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) });
+      })()`);
+      if (!raw) throw new Error('click target missing: ' + sel);
+      const p = JSON.parse(raw);
+      win.webContents.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y });
+      win.webContents.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+      win.webContents.sendInputEvent({ type: 'mouseUp', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+      await wait(360);
+    };
+    const mouseSwitch = async (cat) => {
+      await js(`(() => {
+        const b = document.querySelector('.set-nav-item[data-cat=' + ${JSON.stringify(JSON.stringify(cat))} + ']');
+        b.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+        return true;
+      })()`);
+      await wait(220);
+    };
+    const measure = async (cat) => JSON.parse(await js(`(() => {
+      const page = document.querySelector('.set-page[data-cat=' + ${JSON.stringify(JSON.stringify(cat))} + ']');
+      const lineStats = (el) => {
+        const node = [...el.childNodes].find(n => n.nodeType === 3 && n.textContent.trim());
+        if (!node) return { text: '', lines: 0, lastChars: 0 };
+        const text = node.textContent;
+        const range = document.createRange();
+        const lines = [];
+        for (let i = 0; i < text.length; i++) {
+          if (text.charCodeAt(i) <= 32) continue;
+          range.setStart(node, i); range.setEnd(node, i + 1);
+          const rc = range.getBoundingClientRect();
+          if (!rc.width && !rc.height) continue;
+          const top = Math.round(rc.top * 2) / 2;
+          const last = lines[lines.length - 1];
+          if (!last || Math.abs(last.top - top) > 2) lines.push({ top, n: 0 });
+          lines[lines.length - 1].n++;
+        }
+        return { text, lines: lines.length, lastChars: lines.length ? lines[lines.length - 1].n : 0 };
+      };
+      const rows = [...page.querySelectorAll('.set-row')].map((row) => {
+        const labelEl = row.querySelector('.set-label');
+        const descEl = row.querySelector('.set-desc');
+        const ctrl = row.querySelector('.set-ctrl');
+        const rr = row.getBoundingClientRect(), cr = ctrl.getBoundingClientRect();
+        return {
+          label: labelEl.textContent.trim(),
+          labelStats: lineStats(labelEl),
+          descStats: lineStats(descEl),
+          rowH: Math.round(rr.height * 10) / 10,
+          ctrlH: Math.round(cr.height * 10) / 10,
+          rowOverflow: row.scrollWidth > row.clientWidth + 1,
+          descOverflow: descEl.scrollWidth > descEl.clientWidth + 1,
+          ctrlInside: cr.right <= rr.right + 0.6 && cr.left >= rr.left - 0.6,
+          ctrlMinW: parseFloat(getComputedStyle(ctrl).minWidth) || 0,
+        };
+      });
+      const foot = document.querySelector('#settings-foot');
+      const rowsEl = page.querySelector('.set-rows');
+      return JSON.stringify({
+        rows,
+        pageScroll: rowsEl.scrollHeight > rowsEl.clientHeight + 1,
+        panelH: Math.round(document.querySelector('#settings-panel').getBoundingClientRect().height),
+        foot: { text: foot.textContent.trim(), overflow: foot.scrollWidth > foot.clientWidth + 1 },
+      });
+    })()`));
+
+    setTimeout(async () => {
+      try {
+        const cfgOrig = await getCfg();
+        // 打开设置（控制中心入口 → 默认外观页）
+        await js("document.querySelector('#cc-app-settings').click(); true");
+        await wait(800);
+
+        // ① 结构：三分类名称 / 行数分布 / 无页头 / 原控件 ID 全部保留 / 页脚单行
+        const structure = JSON.parse(await js(`(() => {
+          const nav = [...document.querySelectorAll('.set-nav-item')].map(b => ({ cat: b.dataset.cat, label: b.textContent.trim(), active: b.classList.contains('is-active') }));
+          const pages = [...document.querySelectorAll('.set-page')].map(p => ({ cat: p.dataset.cat, hidden: p.hidden, rows: p.querySelectorAll('.set-row').length }));
+          const ids = ['set-thumb','set-pick-wall','set-default-wall','set-glass','set-glow','set-organize','set-restore-cards','set-autostart','set-fullscreen','set-show-desktop','set-win-settings','set-win-network','set-win-bt','set-lyrics','set-reset'];
+          const foot = document.querySelector('#settings-foot');
+          return JSON.stringify({
+            nav, pages,
+            heads: document.querySelectorAll('.set-page-head, .set-page-title, .set-page-sub').length,
+            missingIds: ids.filter(id => !document.getElementById(id)),
+            footText: foot ? foot.textContent.trim() : '',
+            footOverflow: foot ? foot.scrollWidth > foot.clientWidth + 1 : true,
+            resetLabel: document.querySelector('#set-reset').closest('.set-row').querySelector('.set-label').textContent.trim(),
+          });
+        })()`));
+        console.log('[smoke-settings] structure', JSON.stringify(structure));
+        const expectNav = JSON.stringify(['外观', '桌面', '系统与隐私']);
+        const expectCats = { appearance: 3, desktop: 4, system: 4 };
+        expect('navLabels', JSON.stringify(structure.nav.map(x => x.label)) === expectNav, structure.nav);
+        expect('navCats', JSON.stringify(structure.nav.map(x => x.cat)) === JSON.stringify(['appearance', 'desktop', 'system']), structure.nav);
+        expect('navDefaultActive', structure.nav[0].active === true && structure.nav[1].active === false && structure.nav[2].active === false, structure.nav);
+        expect('pageRows', structure.pages.length === 3 && structure.pages.every(p => expectCats[p.cat] === p.rows), structure.pages);
+        expect('noPageHead', structure.heads === 0, structure.heads);
+        expect('controlIdsKept', structure.missingIds.length === 0, structure.missingIds);
+        expect('footSingleLine', structure.footText === 'v0.2.0' && structure.footOverflow === false, structure.footText);
+        expect('resetRenamed', structure.resetLabel === '重置外观设置', structure.resetLabel);
+
+        // ② 三页布局：文案单行/无孤字、不溢出、控件列对齐、行高统一
+        const layouts = {};
+        for (const cat of ['appearance', 'desktop', 'system']) {
+          await mouseSwitch(cat);
+          const m = await measure(cat);
+          layouts[cat] = m;
+          console.log('[smoke-settings] layout-' + cat, JSON.stringify({
+            panelH: m.panelH, pageScroll: m.pageScroll,
+            rows: m.rows.map(r => ({ label: r.label, rowH: r.rowH, ctrlH: r.ctrlH, descLines: r.descStats.lines, descLast: r.descStats.lastChars, labelLines: r.labelStats.lines })),
+          }));
+          expect('rows-' + cat, m.rows.length === expectCats[cat], m.rows.length);
+          for (const r of m.rows) {
+            expect('labelSingle-' + cat + '-' + r.label, r.labelStats.lines === 1, r.labelStats);
+            expect('descSingleLine-' + cat + '-' + r.label, r.descStats.lines === 1 && r.descStats.lastChars >= 2, r.descStats);
+            expect('descNoOverflow-' + cat + '-' + r.label, r.descOverflow === false, r.descStats);
+            expect('rowNoOverflow-' + cat + '-' + r.label, r.rowOverflow === false && r.ctrlInside === true, { rowOverflow: r.rowOverflow, ctrlInside: r.ctrlInside });
+            expect('ctrlColumn-' + cat + '-' + r.label, Math.abs(r.ctrlMinW - 240) < 0.5, r.ctrlMinW);
+          }
+          // 同等文案行数的行必须同高（±2px）
+          for (const n of [1, 2]) {
+            const hs = m.rows.filter(r => r.descStats.lines === n).map(r => r.rowH);
+            if (hs.length > 1) {
+              const spread = Math.max(...hs) - Math.min(...hs);
+              expect('rowHeightUniform-' + cat + '-lines' + n, spread <= 2, { heights: hs, spread });
+            }
+          }
+        }
+        const heightSummary = {};
+        for (const k of Object.keys(layouts)) {
+          heightSummary[k] = { panelH: layouts[k].panelH, scroll: layouts[k].pageScroll, heights: layouts[k].rows.map(r => r.rowH) };
+        }
+        console.log('[smoke-settings] heights', JSON.stringify(heightSummary));
+
+        // ③ 整行开关：真实鼠标逐一点击 开关本体 / 文字 / 说明区域，每次只翻转一次且配置跟随
+        await setS('glass', false);
+        await mouseSwitch('appearance');
+        const toggleSeq = [];
+        const rowDescSel = '.set-page[data-cat="appearance"] .set-row:nth-child(2)';
+        for (const [name, sel] of [
+          ['switch-body', '#set-glass'],
+          ['label-text', rowDescSel + ' .set-label'],
+          ['desc-text', rowDescSel + ' .set-desc'],
+        ]) {
+          const before = JSON.parse(await js("JSON.stringify({ checked: document.querySelector('#set-glass').checked })")).checked;
+          await realClick(sel);
+          const after = JSON.parse(await js("JSON.stringify({ checked: document.querySelector('#set-glass').checked })")).checked;
+          const cfg = await getCfg();
+          toggleSeq.push({ name, before, after, cfgGlass: cfg.glass });
+        }
+        console.log('[smoke-settings] toggles', JSON.stringify(toggleSeq));
+        expect('toggleSwitchBody', toggleSeq[0].before === false && toggleSeq[0].after === true && toggleSeq[0].cfgGlass === true, toggleSeq[0]);
+        expect('toggleLabelOnce', toggleSeq[1].before === true && toggleSeq[1].after === false && toggleSeq[1].cfgGlass === false, toggleSeq[1]);
+        expect('toggleDescOnce', toggleSeq[2].before === false && toggleSeq[2].after === true && toggleSeq[2].cfgGlass === true, toggleSeq[2]);
+
+        // ④ 焦点环与切页焦点：鼠标切页焦点留在标签；方向键在导航内移动有环；键盘确认后进入新页首控件并带环
+        await mouseSwitch('appearance');
+        const mouseFocus = JSON.parse(await js("JSON.stringify({ cls: String(document.activeElement.className || ''), id: document.activeElement.id || '', isNav: !!document.activeElement.closest('.set-nav-item') })"));
+        expect('mouseSwitchKeepsTabFocus', mouseFocus.isNav === true, mouseFocus);
+        await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); true");
+        await wait(120);
+        const navFocus = JSON.parse(await js(`(() => {
+          const a = document.activeElement, cs = getComputedStyle(a);
+          const act = document.querySelector('.set-nav-item.is-active');
+          return JSON.stringify({
+            isNav: !!a.closest('.set-nav-item'), cat: a.dataset ? a.dataset.cat : '', ring: a.classList.contains('tv-focus'),
+            shadow: cs.boxShadow, focusedBg: cs.backgroundColor,
+            activeBg: act ? getComputedStyle(act).backgroundColor : '', activeCat: act ? act.dataset.cat : '',
+          });
+        })()`));
+        console.log('[smoke-settings] nav-focus', JSON.stringify(navFocus));
+        expect('navArrowFocusVisible', navFocus.isNav === true && navFocus.ring === true && /rgb/.test(navFocus.shadow) && navFocus.shadow !== 'none', navFocus);
+        expect('navFocusDiffersFromActive', navFocus.cat !== navFocus.activeCat && navFocus.focusedBg !== navFocus.activeBg, navFocus);
+        // 键盘/遥控确认（click() 的 detail 为 0）：切到桌面页并把焦点落到首控件
+        await js("document.activeElement.click(); true");
+        await wait(320);
+        const kbFocus = JSON.parse(await js(`(() => {
+          const a = document.activeElement, cs = getComputedStyle(a);
+          return JSON.stringify({
+            id: a.id || '', ring: a.classList.contains('tv-focus'), shadow: cs.boxShadow,
+            activeCat: document.querySelector('.set-nav-item.is-active').dataset.cat,
+            desktopShown: !document.querySelector('.set-page[data-cat="desktop"]').hidden,
+            appearanceHidden: document.querySelector('.set-page[data-cat="appearance"]').hidden,
+          });
+        })()`));
+        console.log('[smoke-settings] keyboard-focus', JSON.stringify(kbFocus));
+        expect('keyboardSwitchFocusFirst', kbFocus.id === 'set-organize' && kbFocus.activeCat === 'desktop' && kbFocus.desktopShown === true && kbFocus.appearanceHidden === true, kbFocus);
+        expect('buttonFocusRing', kbFocus.ring === true && /rgb/.test(kbFocus.shadow) && kbFocus.shadow !== 'none', kbFocus);
+        const switchRing = JSON.parse(await js(`(() => {
+          const input = document.querySelector('#set-glass');
+          input.focus(); input.classList.add('tv-focus');
+          const shadow = getComputedStyle(input.nextElementSibling).boxShadow;
+          input.classList.remove('tv-focus'); input.blur();
+          return JSON.stringify({ shadow });
+        })()`));
+        console.log('[smoke-settings] switch-ring', JSON.stringify(switchRing));
+        expect('switchFocusRing', /rgb/.test(switchRing.shadow) && switchRing.shadow !== 'none', switchRing);
+
+        // ⑤ 重置与恢复首页布局职责独立，且不丢壁纸 / 拓展页 / 用户配置
+        const origHome = JSON.parse(JSON.stringify(cfgOrig.homeLayout));
+        await setS('glass', true);
+        await setS('glow', false);
+        await setS('removedCards', ['music']);
+        await setS('showTimeWeather', false);
+        await setS('homeLayout', [{ id: 'music', type: 'music', span: 2 }]);
+        await wait(350);
+        const prepared = await getCfg();
+        await js("document.querySelector('#set-reset').click(); true");
+        await wait(380);
+        const confirmMenu = JSON.parse(await js(`(() => {
+          const m = document.querySelector('#ctx-menu');
+          if (!m) return 'null';
+          const t = m.querySelector('.menu-title'), d = m.querySelector('.menu-desc');
+          return JSON.stringify({ title: t ? t.textContent : '', desc: d ? d.textContent : '', btns: [...m.querySelectorAll('.menu-item')].map(b => b.textContent.trim()) });
+        })()`));
+        await js("(() => { const b = document.querySelector('#ctx-menu .menu-item'); if (b) b.click(); return true; })()");
+        await wait(650);
+        const afterReset = await getCfg();
+        const resetUI = JSON.parse(await js("JSON.stringify({ glass: document.querySelector('#set-glass').checked, glow: document.querySelector('#set-glow').checked })"));
+        console.log('[smoke-settings] reset', JSON.stringify({ confirmMenu, afterReset: { glass: afterReset.glass, glow: afterReset.glow, layoutLen: (afterReset.homeLayout || []).length, removedCards: afterReset.removedCards, showTW: afterReset.showTimeWeather }, resetUI }));
+        expect('resetConfirmCopy', confirmMenu.title === '重置外观设置' && confirmMenu.desc.indexOf('不影响壁纸与首页布局') >= 0 && confirmMenu.btns[0] === '重置', confirmMenu);
+        expect('resetOnlyAppearance', afterReset.glass === false && afterReset.glow === true && resetUI.glass === false && resetUI.glow === true, { afterReset, resetUI });
+        expect('resetKeepsLayout', JSON.stringify(afterReset.homeLayout) === JSON.stringify(prepared.homeLayout) && JSON.stringify(afterReset.removedCards) === JSON.stringify(['music']) && afterReset.showTimeWeather === false, afterReset);
+        expect('resetKeepsUserContent', afterReset.wallpaper === prepared.wallpaper && JSON.stringify(afterReset.pages) === JSON.stringify(prepared.pages), { wallpaper: afterReset.wallpaper });
+        await js("document.querySelector('#set-restore-cards').click(); true");
+        await wait(700);
+        const afterRestore = await getCfg();
+        const expectDefault = [
+          { id: 'music', type: 'music', span: 2 },
+          { id: 'video', type: 'folder', span: 1, title: '影视', zone: 'video', cols: 3 },
+          { id: 'folder', type: 'folder', span: 1, title: '常用', zone: 'folder', cols: 3 },
+        ];
+        console.log('[smoke-settings] restore', JSON.stringify({ layout: afterRestore.homeLayout, removedCards: afterRestore.removedCards, showTW: afterRestore.showTimeWeather, glass: afterRestore.glass, glow: afterRestore.glow }));
+        expect('restoreDefaultLayout', JSON.stringify(afterRestore.homeLayout) === JSON.stringify(expectDefault), afterRestore.homeLayout);
+        expect('restoreRemovedAndWeather', JSON.stringify(afterRestore.removedCards) === '[]' && afterRestore.showTimeWeather === true, afterRestore);
+        expect('restoreKeepsUserContent', afterRestore.wallpaper === prepared.wallpaper && JSON.stringify(afterRestore.pages) === JSON.stringify(prepared.pages) && afterRestore.glass === false && afterRestore.glow === true, afterRestore);
+
+        // 还原配置
+        await setS('glass', cfgOrig.glass);
+        await setS('glow', cfgOrig.glow);
+        await setS('removedCards', Array.isArray(cfgOrig.removedCards) ? cfgOrig.removedCards : []);
+        await setS('showTimeWeather', cfgOrig.showTimeWeather !== false);
+        if (Array.isArray(origHome)) await setS('homeLayout', origHome);
+        await js("document.querySelector('#settings-close').click(); true");
+        await wait(200);
+
+        const checks = {
+          navLabels: structure.nav.map(x => x.label).join('/'),
+          rows: structure.pages.map(p => p.cat + ':' + p.rows).join(','),
+          panelHeights: Object.fromEntries(Object.entries(layouts).map(([k, m]) => [k, m.panelH])),
+          toggleSeq: toggleSeq.map(t => t.name + ':' + t.before + '->' + t.after + '/' + t.cfgGlass),
+          keyboardFocus: kbFocus.id,
+          resetLayoutKept: JSON.stringify(afterReset.homeLayout) === JSON.stringify(prepared.homeLayout),
+          restoreLayoutCount: (afterRestore.homeLayout || []).length,
+          all: failed.length === 0,
+          failed,
+        };
+        console.log('[smoke-settings] checks', JSON.stringify(checks));
+        console.log('[smoke-settings] done');
+        app.quit();
+      } catch (e) { console.error('[smoke-settings] failed', e); app.quit(); }
+    }, 3200);
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_PANELS) {
     // 弹层截图回归：控制中心 → 桌面设置 → 全局搜索（空/结果）→ 全部应用抽屉 → 右键菜单
     // 可选 SMOKE_TAG 前缀用于多壁纸对照；强制 glass=true 观察统一磨砂玻璃；结束恢复原设置
@@ -1093,10 +1390,11 @@ function startSmoke(c) {
           materialUnified: glassAll(s1, glassUnified),
           radii: glassAll(s1, glassRadiusOk),
           backClear: s2.cfgGlass === false && !s2.bodyCls.includes('glass-blur') && glassAll(s2, (s, k) => s.filter === 'none' && glassUnified(s, k)),
-          rgbMatches: s1.music.bg === s1.ext.bg && s1.ext.bg === s1.dock.bg && s1.dock.bg === s1.drawer.bg,
+          // 分级递增：L1 < L2 < L3 < L4（不再要求所有面同一透明度）
+          tierOrder: ['music', 'control', 'settings', 'mini'].every((k, i, arr) => i === 0 || glassAlpha(s1[arr[i - 1]].bg) < glassAlpha(s1[k].bg)),
           fpsClearOk: f0.fps >= 50, fpsBlurOk: f1.fps >= 50,
-          ctxClear: !!c0 && c0.filter === 'none' && glassUnified(c0),
-          ctxBlur: !!c1 && c1.filter === 'blur(28px) saturate(1.2)' && glassUnified(c1),
+          ctxClear: !!c0 && c0.filter === 'none' && glassAlpha(c0.bg) === glassAlpha(GLASS_TIER.L4),
+          ctxBlur: !!c1 && c1.filter === 'blur(28px) saturate(1.2)' && glassAlpha(c1.bg) === glassAlpha(GLASS_TIER.L4),
         };
         console.log('[smoke-glass] fps', JSON.stringify({ clear: f0, blur: f1 }));
         console.log('[smoke-glass] checks', JSON.stringify({ ...checks, all: Object.values(checks).every(Boolean), missing: Object.keys(GLASS_SEL).filter(k => !s1[k]) }));
