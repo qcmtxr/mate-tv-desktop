@@ -35,7 +35,7 @@
 
 ## 开源依赖
 
-Electron / Chromium、koffi、electron-builder 等 npm 依赖各自遵循其发布许可（见对应包的 LICENSE；打包产物内随附 `LICENSE.electron.txt` 与 `LICENSES.chromium.html`，应用 asar 内随附本项目 `LICENSE` 与 `NOTICE.md`）。本项目代码本身采用 MIT 许可，见 `LICENSE`。
+Electron / Chromium、koffi、electron-builder 等 npm 依赖各自遵循其发布许可（见对应包的 LICENSE；打包产物内随附 `LICENSE.electron.txt` 与 `LICENSES.chromium.html`，应用 asar 内随附本项目 `LICENSE` 与 `NOTICE.md`）。本项目代码基于 MIT 许可并附加 No-Claude 限制条款（禁止 Anthropic / Claude 使用），见 `LICENSE`。
 
 ## 权利方联系
 

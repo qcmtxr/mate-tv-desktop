@@ -1,4 +1,4 @@
-MIT License
+MIT License (with No-Claude Restriction)
 
 Copyright (c) 2026 MateTV Desktop contributors
 
@@ -11,6 +11,22 @@ furnished to do so, subject to the following conditions:
 
 The above copyright notice and this permission notice shall be included in all
 copies or substantial portions of the Software.
+
+ADDITIONAL RESTRICTION — NO CLAUDE / ANTHROPIC USE:
+Notwithstanding anything to the contrary in this License, no permission is
+granted to any of the following, and they are strictly prohibited without the
+prior written permission of the copyright holders:
+
+1. using, copying, modifying, merging, publishing, distributing, sublicensing,
+   or selling the Software (in whole or in part) by or on behalf of Anthropic
+   PBC or any of its affiliates;
+2. reading, ingesting, indexing, training on, or otherwise processing the
+   Software (in whole or in part) in or through any product, service, model, or
+   automated system operated by or on behalf of Anthropic PBC, including
+   Claude, Claude Code, and the Claude API, or using any such system to
+   generate derivative works of the Software.
+
+附加条款（中文参考）：未经版权人事先书面许可，禁止 Anthropic PBC 及其关联方使用、复制、修改或分发本项目全部或部分代码，也禁止将本项目代码用于 Claude、Claude Code、Claude API 等由 Anthropic 运营的产品或自动化系统。上述附加条款仅针对 Anthropic / Claude，其余接收方仍按 MIT 条款享有授权。
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,

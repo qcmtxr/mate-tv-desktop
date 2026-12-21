@@ -6,6 +6,7 @@
 
 ### 变更
 
+- **许可附加 No-Claude 条款**：`LICENSE` 在 MIT 基础上新增禁止 Anthropic 及其关联方将本项目用于 Claude（含 Claude Code、Claude API 等）的条款；`package.json`、`README.md`、`NOTICE.md` 同步更新。该条款使许可不再符合 OSI 开源定义，已发布的 v0.2.0 无法追溯变更。
 - **拓展页面板改回 L1 清透玻璃**：不再使用 L2 中玻璃（.70 奶白底），与首页卡片 / Dock 同材质（26% 底、白字 + 文字投影，浅色壁纸切墨字）；移除左上角「拓展 N」页名文字，页头只保留右上「添加应用」，空态时页头随按钮隐藏整行收起（面板高 414 → 356）。`SMOKE_EXT` / `SMOKE_GLASS` / `SMOKE_INDICATOR` 断言同步更新。
 
 ## [0.2.0] - 2026-12-21

@@ -8,7 +8,7 @@
 
 | 平台 | 许可 | 当前版本 | 下载 |
 | --- | --- | --- | --- |
-| Windows 10 / 11 x64 | MIT | [v0.2.0](https://github.com/qcmtxr/mate-tv-desktop/releases/tag/v0.2.0) | [Releases](https://github.com/qcmtxr/mate-tv-desktop/releases/latest) |
+| Windows 10 / 11 x64 | MIT + No-Claude | [v0.2.0](https://github.com/qcmtxr/mate-tv-desktop/releases/tag/v0.2.0) | [Releases](https://github.com/qcmtxr/mate-tv-desktop/releases/latest) |
 
 ## 特性
 
@@ -44,7 +44,7 @@
 
 ## 下载与安装
 
-包装版在 [Releases](https://github.com/qcmtxr/mate-tv-desktop/releases/latest) 发布，源码同步开源（`main` 分支，MIT）：
+包装版在 [Releases](https://github.com/qcmtxr/mate-tv-desktop/releases/latest) 发布，源码同步开源（`main` 分支，MIT + No-Claude 附加条款，见 [LICENSE](LICENSE)）：
 
 | 文件 | 说明 | 大小 |
 | --- | --- | --- |
@@ -156,7 +156,7 @@ docs/                        截图、版本基线、开发记录与发布说明
 
 ## 许可与声明
 
-- 代码采用 **MIT** 许可，见 [LICENSE](LICENSE)。
+- 代码基于 **MIT** 许可并附加 **No-Claude** 条款：禁止 Anthropic PBC 及其关联方使用本项目，也禁止将本项目代码用于 Claude、Claude Code、Claude API 等产品或自动化系统，完整条款见 [LICENSE](LICENSE)。该附加条款使本许可不再符合 OSI 开源定义；v0.2.0 及更早已按纯 MIT 发布的版本无法追溯变更。
 - 第三方资产（HarmonyOS Sans 字体、HarmonyOS 图标矢量、OpenCC 映射表等）与外部网络服务清单见 [NOTICE.md](NOTICE.md)。
 - 本项目不含任何华为官方系统文件；界面上的应用图标在用户本机运行时提取。
 - 本项目为个人学习性质的界面还原作品，与华为技术有限公司无任何关联、授权或背书。
