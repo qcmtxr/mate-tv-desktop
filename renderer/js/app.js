@@ -352,7 +352,7 @@ function finishDrag() {
       displaced = hover || [...desired].reverse().find(p => p !== d.path) || null;
     }
     if (displaced) desired.splice(desired.indexOf(displaced), 1);
-    else { toast(`「${def.label}」最多 ${def.max} 个`); rebuildDesktop(); return; }
+    else { const zoneName = (zoneId === 'folder' || zoneId === 'video') ? zoneTitle(zoneId) : def.label; toast(`「${zoneName}」最多 ${def.max} 个`); rebuildDesktop(); return; }
   }
   if (srcList) {
     const next = srcList.filter(p => p !== d.path);
@@ -705,9 +705,9 @@ function videoList() {
 }
 function addVideoApp(app) {
   materializeVideoOrder();
-  if (videoList().some(a => a.path === app.path)) return toast('已在「影视」中');
+  if (videoList().some(a => a.path === app.path)) return toast(`已在「${zoneTitle('video')}」中`);
   const current = videoList();
-  // 已满时列出当前影视应用，选一个替换；取消时不做任何改动
+  // 已满时列出当前视频应用，选一个替换；取消时不做任何改动
   if (current.length >= FOLDERS.video.max) {
     showMenu(innerWidth / 2, innerHeight / 2, [
       ...current.map((old) => ({
@@ -721,7 +721,7 @@ function addVideoApp(app) {
         },
       })),
       { label: '取消', ico: 'close', fn: () => {} },
-    ], { title: `影视已满（${FOLDERS.video.max} 格）`, desc: `选择要替换为「${app.name}」的应用` });
+    ], { title: `${zoneTitle('video')}已满（${FOLDERS.video.max} 格）`, desc: `选择要替换为「${app.name}」的应用` });
     return;
   }
   detachFromOtherHome(app, 'video');
@@ -730,14 +730,14 @@ function addVideoApp(app) {
   videoOrder.push(app.path);
   window.desktop.setSetting('videoApps', videoOrder);
   rebuildDesktop();
-  toast(`已添加「${app.name}」到影视`);
+  toast(`已添加「${app.name}」到${zoneTitle('video')}`);
 }
 function removeVideoApp(app) {
   materializeVideoOrder();
   videoOrder = pathsOf(videoList()).filter(p => p !== app.path);
   window.desktop.setSetting('videoApps', videoOrder);
   rebuildDesktop();
-  toast(`已从「影视」移除「${app.name}」`);
+  toast(`已从「${zoneTitle('video')}」移除「${app.name}」`);
 }
 function findApp(names) {
   for (const n of names) {
@@ -798,7 +798,7 @@ function miniIconButton(app, label, onMenu) {
   b.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.stopPropagation(); b.click(); } });
   const menu = onMenu || ((e) => showMenu(e.clientX, e.clientY, [
     { label: '打开', ico: 'play', fn: () => launchApp(app) },
-    { label: '添加到常用文件夹', ico: 'add', fn: () => addFolderApp(app) },
+    { label: `添加到${zoneTitle('folder')}`, ico: 'add', fn: () => addFolderApp(app) },
   ]));
   bindLongPress(b, (e) => { e.stopPropagation(); menu(e); });
   return b;
@@ -1237,6 +1237,11 @@ function folderCardTitle(el) {
   if (desc && desc.title) return desc.title;
   return (desc ? desc.zone : el.dataset.zone) === 'video' ? '影视' : '常用';
 }
+// zone 维度标题：菜单 / toast / 抽屉标题统一走这里，重命名后不再冒出旧名称
+function zoneTitle(zone) {
+  const desc = currentHomeLayout().find(c => c.type === 'folder' && c.zone === zone);
+  return (desc && desc.title) || (zone === 'video' ? '影视' : '常用');
+}
 function buildFolderCard(el) {
   const desc = currentHomeLayout().find(c => c.id === el.dataset.cardId) || {
     id: el.dataset.cardId, zone: el.dataset.zone, cols: Number(el.dataset.cols) || 3,
@@ -1266,19 +1271,19 @@ function buildFolderCard(el) {
       if (zone === 'video') {
         showMenu(e.clientX, e.clientY, [
           { label: '打开', ico: 'play', fn: () => launchApp(app) },
-          { label: '从「影视」移除', ico: 'delete', danger: true, fn: () => removeVideoApp(app) },
+          { label: `从「${title}」移除`, ico: 'delete', danger: true, fn: () => removeVideoApp(app) },
         ]);
         return;
       }
       showMenu(e.clientX, e.clientY, [
         { label: '打开', ico: 'play', fn: () => launchApp(app) },
-        { label: '添加应用到文件夹', ico: 'add', fn: () => openDrawer('folder') },
-        { label: '从文件夹移除', ico: 'delete', danger: true, fn: () => {
+        { label: `添加应用到「${title}」`, ico: 'add', fn: () => openDrawer('folder') },
+        { label: `从「${title}」移除`, ico: 'delete', danger: true, fn: () => {
           materializeFolder();
           folderList = folderList.filter(p => p !== app.path);
           window.desktop.setSetting('folderApps', folderList);
           rebuildDesktop();
-          toast(`已从文件夹移除「${app.name}」`);
+          toast(`已从「${title}」移除「${app.name}」`);
         } },
       ]);
     });
@@ -1581,7 +1586,8 @@ function removeDockApp(app) {
 // ---------- 抽屉（搜索 + 三目标添加模式） ----------
 let drawerQuery = '';
 let pickTarget = null; // null | 'page' | 'dock' | 'folder' | 'video' | 'music'
-const PICK_TITLES = { page: '添加到拓展页', dock: '自定义常驻 Dock', folder: '添加到常用', video: '添加到影视', music: '更换音乐应用' };
+const PICK_TITLES = { page: '添加到拓展页', dock: '自定义常驻 Dock', music: '更换音乐应用' };
+const pickTitle = (target) => (target === 'folder' || target === 'video') ? `添加到${zoneTitle(target)}` : PICK_TITLES[target];
 function buildDrawer() {
   const grid = $('#drawer-grid');
   const dockMode = pickTarget === 'dock';
@@ -1669,7 +1675,7 @@ $('#drawer-search').addEventListener('input', (e) => {
 function openDrawer(target) {
   markOpener();
   pickTarget = target || null;
-  $('#drawer-title').textContent = pickTarget ? PICK_TITLES[pickTarget] : '全部应用';
+  $('#drawer-title').textContent = pickTarget ? pickTitle(pickTarget) : '全部应用';
   $('#drawer').hidden = false;
   $('#organize-bar').hidden = true; // 抽屉打开时避免整理工具条遮挡标题与搜索栏
   const search = $('#drawer-search');
@@ -1717,7 +1723,7 @@ const SEARCH_ACTIONS = [
   { title: '全部应用', ico: 'apps', kw: '应用 全部 列表 安装', fn: () => openDrawer(false) },
   { title: '新建拓展屏', ico: 'add', kw: '拓展 屏 页面 新建 添加', fn: () => addExtPage() },
   { title: '控制中心', ico: 'sliders', kw: '控制 中心 音量 亮度 快捷', fn: () => openControl() },
-  { title: '管理常用文件夹', ico: 'folder', kw: '文件夹 常用 管理', fn: () => openDrawer('folder') },
+  { title: `管理${zoneTitle('folder')}文件夹`, ico: 'folder', kw: '文件夹 常用 管理', fn: () => openDrawer('folder') },
   { title: '恢复默认壁纸', ico: 'refresh', kw: '壁纸 恢复 默认 背景', fn: () => window.desktop.clearWallpaper() },
   { title: '显示原桌面', ico: 'monitor', kw: '原桌面 windows 最小化', fn: () => window.desktop.showOriginalDesktop() },
   { title: '恢复默认首页布局', ico: 'refresh', kw: '卡片 恢复 删除 首页 布局', fn: () => restoreAllCards() },
@@ -1903,7 +1909,7 @@ $('#search-pop').addEventListener('click', (e) => { if (e.target.id === 'search-
 // ---------- 文件夹自定义 ----------
 function addFolderApp(app) {
   materializeFolder();
-  if (folderCurrent().some(a => a.path === app.path)) return toast('已在文件夹中');
+  if (folderCurrent().some(a => a.path === app.path)) return toast(`已在「${zoneTitle('folder')}」中`);
   const current = folderCurrent();
   // 已满时列出当前文件夹应用，选一个替换；取消时不做任何改动
   if (current.length >= 9) {
@@ -1919,7 +1925,7 @@ function addFolderApp(app) {
         },
       })),
       { label: '取消', ico: 'close', fn: () => {} },
-    ], { title: '常用文件夹已满（9 格）', desc: `选择要替换为「${app.name}」的应用` });
+    ], { title: `${zoneTitle('folder')}已满（9 格）`, desc: `选择要替换为「${app.name}」的应用` });
     return;
   }
   detachFromOtherHome(app, 'folder');
@@ -1928,7 +1934,7 @@ function addFolderApp(app) {
   folderList.push(app.path);
   window.desktop.setSetting('folderApps', folderList);
   rebuildDesktop();
-  toast(`已添加「${app.name}」到文件夹`);
+  toast(`已添加「${app.name}」到${zoneTitle('folder')}`);
 }
 
 // ---------- 图标矩阵卡 ----------
@@ -2136,7 +2142,8 @@ function homeLayoutIsDefault() {
   if (l.length !== HOME_DEFAULT_LAYOUT.length) return false;
   return l.every((c, i) => {
     const d = HOME_DEFAULT_LAYOUT[i];
-    return c.id === d.id && c.type === d.type && (c.zone || '') === (d.zone || '');
+    return c.id === d.id && c.type === d.type && (c.zone || '') === (d.zone || '')
+      && (c.title || '') === (d.title || ''); // 改名也算布局已修改，空白菜单要能恢复默认
   });
 }
 function removeHomeCard(id, title) {
@@ -2314,6 +2321,37 @@ $('#set-reset').addEventListener('click', (e) => {
 });
 window.desktop.onSettingsChanged((s) => { applySettings(s); populateSettings(s); });
 addEventListener('wallpaper-ready', refreshThumb); // 壁纸加载/更换后同步缩略图
+addEventListener('wallpaper-ready', () => { renderWallpaperPresets(); }); // 选本地图片/恢复默认后同步内置壁纸选中态
+
+// 内置壁纸缩略图：首次进入设置时载入 5 张随包壁纸，点击即设为当前壁纸
+async function renderWallpaperPresets() {
+  const box = $('#set-wall-presets');
+  if (!box || typeof window.desktop.getWallpaperPresets !== 'function') return;
+  try {
+    const [presets, s] = await Promise.all([window.desktop.getWallpaperPresets(), window.desktop.getSettings()]);
+    box.textContent = '';
+    const label = document.createElement('span');
+    label.className = 'set-presets-label'; label.textContent = '内置壁纸';
+    box.appendChild(label);
+    for (const p of presets) {
+      const b = document.createElement('button');
+      b.className = 'wall-preset' + (s.wallpaper === p.path ? ' active' : '');
+      b.title = p.name; b.dataset.id = p.id;
+      b.setAttribute('aria-label', `使用壁纸：${p.name}`);
+      const img = document.createElement('img');
+      img.src = p.url; img.alt = p.name;
+      b.appendChild(img);
+      b.addEventListener('click', async () => {
+        const ok = await window.desktop.setWallpaperPreset(p.id);
+        if (!ok) return toast('内置壁纸不可用');
+        box.querySelectorAll('.wall-preset').forEach(x => x.classList.toggle('active', x === b));
+        toast(`已切换壁纸：${p.name}`);
+      });
+      box.appendChild(b);
+    }
+  } catch (e) { console.warn('[wallpaper] presets failed', e); }
+}
+renderWallpaperPresets();
 $('#btn-search').addEventListener('click', () => openSearch());
 
 // ---------- 控制中心 ----------

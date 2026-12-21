@@ -716,6 +716,13 @@ body.wall-light #drawer-search { background-image: var(--drawer-search-ico-dark)
 .set-btn-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .set-ctrl { flex: none; display: flex; align-items: center; gap: 8px; min-width: 240px; justify-content: flex-end; }
 #set-thumb { width: 86px; height: 48px; object-fit: cover; border-radius: 8px; border: 1px solid var(--ink-line); background: linear-gradient(140deg, #2b2140, #151024); }
+/* 内置壁纸：设置页一条紧凑缩略图带，不占 .set-row，不改变设置行高契约 */
+.set-presets { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px 0 8px; border-bottom: 1px solid var(--ink-line); }
+.set-presets-label { font-size: var(--fp12); color: var(--ink-2); }
+.wall-preset { width: 60px; height: 36px; padding: 0; border: 2px solid transparent; border-radius: 8px; overflow: hidden; background: none; cursor: pointer; }
+.wall-preset img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.wall-preset.active { border-color: var(--accent); }
+.wall-preset:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent); }
 .set-btn {
   padding: 7px 12px; border-radius: 10px;
   background: var(--panel-fill); border: 1px solid var(--ink-line);

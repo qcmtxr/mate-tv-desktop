@@ -8,7 +8,7 @@
 
 | 平台 | 许可 | 当前版本 | 下载 |
 | --- | --- | --- | --- |
-| Windows 10 / 11 x64 | MIT + No-Claude | [v0.2.1](https://github.com/qcmtxr/mate-tv-desktop/releases/tag/v0.2.1) | [Releases](https://github.com/qcmtxr/mate-tv-desktop/releases/latest) |
+| Windows 10 / 11 x64 | MIT + No-Claude | [v0.2.2](https://github.com/qcmtxr/mate-tv-desktop/releases/tag/v0.2.2) | [Releases](https://github.com/qcmtxr/mate-tv-desktop/releases/latest) |
 
 ## 特性
 
@@ -22,6 +22,7 @@
 - **控制中心**：WLAN SSID、蓝牙 / 护眼 / 深色模式快捷入口，亮度与音量滑杆。
 - **整理桌面**：Dock、文件夹卡、拓展页共用一套整理态，支持同区排序、跨区移动、添加与移除；跨区拖入已满文件夹时与落点项换位。鼠标与遥控器共用同一套 800ms 长按 / 右键语义，菜单精简到每个对象只留高频动作。
 - **系统联动**：从开始菜单快捷方式提取 256×256 原生图标；启动已运行的应用时先还原其窗口；Open-Meteo 天气 + 三路 IP 定位（BigDataCloud → GeoJS → ipapi.is）；系统音量与亮度；托盘常驻、开机自启、可选全屏模式（隐藏任务栏，退出时还原）。
+- **内置壁纸**：5 张随包壁纸（暮色山脊 / 日照金山 / 星河山峦 / 冰川河谷 / 徽州秋色）在「MateTV 设置 → 外观」一键切换，首次启动默认使用第一张；也可选择本地图片或视频。
 - **统一玻璃材质**：所有玻璃面共用一套奶白厚纱令牌（26% 起底、1px 白描边、双层高光、24px 圆角、`blur(28px) saturate(1.2)`），按阅读密度分四级；L2–L4 面板固定墨字令牌，浅色 / 深色壁纸下保持可读。模糊由「毛玻璃效果」开关统一控制。
 
 ## 截图
@@ -48,9 +49,9 @@
 
 | 文件 | 说明 | 大小 |
 | --- | --- | --- |
-| `MateTV-Desktop-0.2.1-setup.exe` | NSIS 安装版，可选安装目录，带开始菜单 / 桌面快捷方式 | 约 131 MB |
-| `MateTV-Desktop-0.2.1-win.zip` | 免安装版，解压即用 | 约 163 MB |
-| `Source code (zip / tar.gz)` | 源码归档，对应 tag `v0.2.1` | — |
+| `MateTV-Desktop-0.2.2-setup.exe` | NSIS 安装版，可选安装目录，带开始菜单 / 桌面快捷方式 | 约 141 MB |
+| `MateTV-Desktop-0.2.2-win.zip` | 免安装版，解压即用 | 约 173 MB |
+| `Source code (zip / tar.gz)` | 源码归档，对应 tag `v0.2.2` | — |
 
 - 当前未配置代码签名，首次运行可能被 SmartScreen 拦截，选「更多信息 → 仍要运行」即可。
 - 配置、壁纸与图标缓存位于 `%APPDATA%/mate-tv-desktop/`（`config.json`、`icon-cache-v3/`），不随仓库分发。

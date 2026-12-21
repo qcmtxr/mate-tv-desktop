@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | HarmonyOS Sans SC 字体（3 个字重 TTF） | `renderer/fonts/*.ttf` | Copyright 2021 Huawei Device Co., Ltd. 依据 **HarmonyOS Sans Fonts License Agreement** 随软件捆绑分发，协议原文见 `renderer/fonts/LICENSE.txt`。该协议允许随软件分发未修改副本、要求保留版权声明与协议，并**禁止单独分发字体**。本项目仅将字体作为界面渲染资源随附，不单独提供字体下载。 |
 | HarmonyOS 图标矢量路径 | `renderer/js/hmos-icons.js` | 由 `tools/extract-hmos-icons.js` 从 HarmonyOS Icons 设计稿提取，版权归华为所有，仅用于本机界面还原演示。如需公开分发或商用，请自行替换为自有或已获授权的图标。 |
+| 内置壁纸（5 张 JPG） | `assets/wallpapers/*.jpg` | 来自「哲风壁纸」公开壁纸资源，由用户提供并允许随本项目使用；仅作为应用内置桌面背景，版权归原作者所有。如需公开商用请自行替换为已获授权素材。 |
 | 桌面布局 / 卡片比例 / 交互语义 | 代码注释与 `README.md` | 参考华为公开支持文档与公开资料，属事实性参考，未包含官方素材文件。 |
 
 ## 不随仓库分发的内容

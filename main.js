@@ -201,10 +201,55 @@ function setSetting(key, val) {
 }
 safeHandle('get-settings', currentSettings);
 safeHandle('set-setting', (_e, key, val) => setSetting(key, val));
-safeHandle('clear-wallpaper', () => {
-  delete config.wallpaper;
+
+// ---------- 内置壁纸：随包分发，首次启动复制到 userData ----------
+const WALLPAPER_PRESETS = [
+  { id: 'ridge-dusk', name: '暮色山脊', file: 'ridge-dusk.jpg' },
+  { id: 'alpine-sunrise', name: '日照金山', file: 'alpine-sunrise.jpg' },
+  { id: 'milky-way', name: '星河山峦', file: 'milky-way.jpg' },
+  { id: 'alpine-river', name: '冰川河谷', file: 'alpine-river.jpg' },
+  { id: 'huizhou-village', name: '徽州秋色', file: 'huizhou-village.jpg' },
+];
+const presetWallpaperDir = () => path.join(app.getPath('userData'), 'wallpapers');
+const presetPath = (p) => path.join(presetWallpaperDir(), p.file);
+function installPresetWallpapers() {
+  const src = path.join(__dirname, 'assets', 'wallpapers');
+  const dst = presetWallpaperDir();
+  try { fs.mkdirSync(dst, { recursive: true }); } catch (e) { console.error('[wallpaper] preset dir failed', e.message); return; }
+  for (const p of WALLPAPER_PRESETS) {
+    const target = path.join(dst, p.file);
+    if (fs.existsSync(target)) continue;
+    try { fs.copyFileSync(path.join(src, p.file), target); }
+    catch (e) { console.warn('[wallpaper] preset copy failed', p.id, e.message); }
+  }
+  // 首次启动用第一张内置壁纸作为桌面默认；自检保留原 SVG 默认，避免影响截图回归
+  if (!process.env.SMOKE_TEST && !config.wallpaper) {
+    const first = presetPath(WALLPAPER_PRESETS[0]);
+    if (fs.existsSync(first)) { config.wallpaper = first; saveConfig(config); }
+  }
+}
+safeHandle('get-wallpaper-presets', () => WALLPAPER_PRESETS.map((p) => {
+  const pth = presetPath(p);
+  if (!fs.existsSync(pth)) return null;
+  const st = fs.statSync(pth);
+  return { id: p.id, name: p.name, path: pth, url: `${WALLPAPER_SCHEME}://wp/?p=${encodeURIComponent(pth)}&v=${st.mtimeMs}` };
+}).filter(Boolean));
+safeHandle('set-wallpaper-preset', (_e, id) => {
+  const p = WALLPAPER_PRESETS.find((x) => x.id === id);
+  if (!p) return false;
+  const pth = presetPath(p);
+  if (!fs.existsSync(pth)) return false;
+  config.wallpaper = pth;
   saveConfig(config);
-  win && win.webContents.send('wallpaper-changed', null);
+  win && win.webContents.send('wallpaper-changed', pth);
+  return true;
+});
+safeHandle('clear-wallpaper', () => {
+  const first = presetPath(WALLPAPER_PRESETS[0]);
+  if (fs.existsSync(first)) config.wallpaper = first;
+  else delete config.wallpaper;
+  saveConfig(config);
+  win && win.webContents.send('wallpaper-changed', config.wallpaper || null);
 });
 safeHandle('show-original-desktop', () => { if (win) win.minimize(); });
 
@@ -370,6 +415,7 @@ if (!gotLock) {
 } else {
   app.on('second-instance', () => { if (win) { win.restore(); win.show(); sendToBottom(); } });
   app.whenReady().then(() => {
+    installPresetWallpapers();
     // 自检强制清透态；SMOKE_KEEP_GLASS=1 保留启动配置（用于验证“启动即毛玻璃”的 GPU 路径）
     if (process.env.SMOKE_TEST && process.env.SMOKE_KEEP_GLASS !== '1') config.glass = false;
     // 壁纸协议：流式响应 + ACAO（渲染层 <img/video crossorigin=anonymous> 画布取样需要）
@@ -377,9 +423,9 @@ if (!gotLock) {
       try {
         const p = new URL(req.url).searchParams.get('p') || '';
         // 只暴露当前配置的壁纸文件，不开放任意路径读取
-        if (!p || path.normalize(p).toLowerCase() !== path.normalize(config.wallpaper || '').toLowerCase()) {
-          return new Response('forbidden', { status: 403 });
-        }
+      if (!p) return new Response('forbidden', { status: 403 });
+      const allowed = new Set([config.wallpaper, ...WALLPAPER_PRESETS.map(presetPath)].filter(Boolean).map((x) => path.normalize(x).toLowerCase()));
+      if (!allowed.has(path.normalize(p).toLowerCase())) return new Response('forbidden', { status: 403 });
         const resp = await net.fetch(pathToFileURL(p).toString());
         const headers = new Headers(resp.headers);
         headers.set('Access-Control-Allow-Origin', '*');

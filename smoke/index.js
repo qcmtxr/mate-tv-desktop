@@ -1148,7 +1148,7 @@ function startSmoke(c) {
         expect('pageRows', structure.pages.length === 3 && structure.pages.every(p => expectCats[p.cat] === p.rows), structure.pages);
         expect('noPageHead', structure.heads === 0, structure.heads);
         expect('controlIdsKept', structure.missingIds.length === 0, structure.missingIds);
-        expect('footSingleLine', structure.footText === 'v0.2.1' && structure.footOverflow === false, structure.footText);
+        expect('footSingleLine', structure.footText === 'v0.2.2' && structure.footOverflow === false, structure.footText);
         expect('resetRenamed', structure.resetLabel === '重置外观设置', structure.resetLabel);
 
         // ② 三页布局：文案单行/无孤字、不溢出、控件列对齐、行高统一
