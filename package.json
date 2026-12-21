@@ -1,10 +1,11 @@
 {
   "name": "mate-tv-desktop",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "MateTV 风格的 Windows 桌面美化程序（壁纸层嵌入 + 卡片式 Launcher）",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
+    "check": "node tools/check-syntax.js",
     "gen-icon": "node scripts/gen-icon.js",
     "dist": "electron-builder --publish never"
   },

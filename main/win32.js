@@ -64,6 +64,20 @@ function createWin32({ screen, getWindow, isFullscreen }) {
   const IsIconic = user32.func('bool __stdcall IsIconic(void *hwnd)');
   const GetWindow = user32.func('void *__stdcall GetWindow(void *hwnd, uint32_t cmd)');
   const GetWindowTextLengthW = user32.func('int __stdcall GetWindowTextLengthW(void *hwnd)');
+  const GetClassNameW = user32.func('int __stdcall GetClassNameW(void *hwnd, void *buf, int n)');
+  // explorer.exe 同时持有桌面 Progman / 任务栏 Shell_TrayWnd / 缩略图辅助窗等壳层窗口：
+  // 这些不是应用窗口，若参与匹配会抢占正常 Folder 窗口（桌面面积最大，必被选中）。
+  // 覆盖 Win10/Win11 主副任务栏与常见 Shell 辅助窗类；另有面积阈值兜底漏网类名。
+  const SHELL_CLASSES = new Set(['progman', 'workerw', 'shell_traywnd', 'shell_sraywnd', 'shell_secondarytraywnd',
+    'thumbnaildevicehelperwnd', 'edgeuiinputtopwndclass', 'dummydwmlistenerwindow',
+    'xamlexplorerhostislandwindow', 'foregroundstaging', 'applicationmanager_desktopshellwindow']);
+  function isShellWindow(hwnd) {
+    try {
+      const b = Buffer.alloc(512);
+      const n = GetClassNameW(hwnd, b, 256);
+      return SHELL_CLASSES.has(b.toString('utf16le', 0, n * 2).toLowerCase());
+    } catch { return false; }
+  }
   const GetWindowThreadProcessId = user32.func('uint32_t __stdcall GetWindowThreadProcessId(void *hwnd, uint32_t *pid)');
   const GetForegroundWindow = user32.func('void *__stdcall GetForegroundWindow()');
   const GetWindowPlacement = user32.func('bool __stdcall GetWindowPlacement(void *hwnd, void *lpwndpl)');
@@ -126,11 +140,13 @@ function createWin32({ screen, getWindow, isFullscreen }) {
         if (GetWindow(hwnd, 4)) return true; // GW_OWNER：跳过弹层/附属窗
         const winExe = processImageOf(hwnd);
         if (!winExe || !wanted.has(canonicalPath(winExe))) return true;
+        if (isShellWindow(hwnd)) return true;
+        const area = normalArea(hwnd);
+        if (area > 0 && area < 10000) return true; // 1×1 辅助窗等：正常应用窗口远大于 100×100
         if (!hit) hit = hwnd;
         // 同进程可能有多个有标题窗口（如 Trae CN 62×62 辅助窗标题也叫 "Trae CN"）：
         // 主窗口 = 正常态面积最大的有标题窗口，遍历全部候选再定，不取第一个
         if (GetWindowTextLengthW(hwnd) > 0) {
-          const area = normalArea(hwnd);
           if (area > bestArea) { bestArea = area; best = hwnd; }
         }
         return true;

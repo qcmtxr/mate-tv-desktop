@@ -45,6 +45,33 @@ function createApps({ app, getWindow, getSmoke, safeHandle, iconScheme }) {
     add('控制面板', findExe('control.exe'));
     return out;
   }
+  // 开始菜单 Programs 混着卸载器 / 帮助文档 / 官网链接 / 安装目录等非应用 .lnk：
+  // 全部应用只保留可启动的程序入口。规则保守，只挡明确的非应用项，避免误伤真应用。
+  const JUNK_NAME = /卸载|uninstall(?:er|ation)?\b|\binstall(?:er|ation)?\b|帮助|官网|官方网站|手册|指南|使用说明|read ?me|release notes|getting started|quick ?start|user (?:manual|guide)|manuals?\b|installation guide|online help|help\b|documentation|module docs|language preferences|语言首选项|激活指导|^(?:activate|deactivate)\b|trial|试用|进入安装目录|最新版本|what'?s new|administrative tools|update service|licen[cs]e manager|bug report tool|platformexperienceshelper/i;
+  const NON_APP_EXTS = new Set(['.chm', '.pdf', '.html', '.htm', '.txt', '.rtf', '.doc', '.docx', '.hlp', '.url']);
+  const RUNNABLE_EXTS = new Set(['.exe', '.com', '.bat', '.cmd', '.msc', '.cpl', '.scr', '.lnk', '.appref-ms', '.ps1', '.vbs', '.js']);
+  function isJunkShortcut(name, p) {
+    if (JUNK_NAME.test(name)) return true;
+    const tgt = (lnkInfo(p) || {}).target || '';
+    if (tgt) {
+      // 纯 URL 快捷方式（http(s)://、steam:// 等）；Windows 盘符路径不算协议
+      if (/^[a-z][a-z0-9+.-]+:/i.test(tgt) && !/^[a-z]:[\\/]/i.test(tgt)) return true;
+      const ext = path.extname(tgt).toLowerCase();
+      if (NON_APP_EXTS.has(ext)) return true;
+      try {
+        const st = fs.statSync(tgt);
+        if (st.isDirectory()) return true;
+        if (st.isFile() && RUNNABLE_EXTS.has(ext)) return false; // 有真实可执行目标 = 应用入口
+      } catch { /* 目标不存在/无权限：继续按数据块兜底判断 */ }
+    }
+    try {
+      // 部分官网/网页交易书签只把 URL 嵌在 .lnk 数据块里（LinkInfo 解不出协议目标）
+      const b = fs.readFileSync(p);
+      const urlRe = /(?:https?:\/\/|steam:\/\/|ftp:\/\/)/i;
+      if (urlRe.test(b.toString('utf16le')) || urlRe.test(b.toString('latin1'))) return true;
+    } catch { /* 读失败留给后续图标/启动环节报错 */ }
+    return false;
+  }
   function scanApps() {
     if (appScan.list && Date.now() - appScan.at < 5 * 60 * 1000) return appScan.list;
     const roots = [
@@ -60,13 +87,16 @@ function createApps({ app, getWindow, getSmoke, safeHandle, iconScheme }) {
         const full = path.join(dir, e.name);
         if (e.isDirectory()) walk(full, depth + 1);
         else if (e.name.toLowerCase().endsWith('.lnk')) {
-          apps.push({ name: e.name.replace(/\.lnk$/i, ''), path: full });
+          // 去掉重复后缀（如 "Keil uVision5.LNK.lnk"）与浏览器/安装器生成的 " (1)" 副本编号
+          const name = e.name.replace(/(\.lnk)+$/i, '').replace(/\s*\(\d+\)$/, '');
+          apps.push({ name, path: full });
         }
       }
     };
     roots.forEach(r => walk(r, 0));
     const seen = new Set();
     const list = apps.filter(a => {
+      if (!a.name || isJunkShortcut(a.name, a.path)) return false;
       const k = a.name.toLowerCase();
       if (seen.has(k)) return false;
       seen.add(k);

@@ -35,8 +35,7 @@ ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ node node_modules/electr
 ## 提交前自检
 
 ```bash
-node --check main.js
-node --input-type=module --check < renderer/js/app.js
+npm run check                         # 全部 JS 语法检查（含主进程模块、冒烟与工具脚本）
 npm run gen-icon                      # 图标资源变更后重新生成多尺寸 ICO
 env -u ELECTRON_RUN_AS_NODE SMOKE_TEST=1 SMOKE_ORGANIZE=1 electron .   # 交互回归
 env -u ELECTRON_RUN_AS_NODE SMOKE_TEST=1 SMOKE_ICONS=1 electron .      # 图标全量提取与截图

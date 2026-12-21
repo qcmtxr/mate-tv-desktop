@@ -133,7 +133,8 @@ function currentSettings(config, autostart) {
 function createConfig(app, env = process.env) {
   // 开发态与打包态共用同一 userData；自检可通过 SMOKE_USERDATA 指定独立目录：
   // 不打扰正在运行的真实实例，也不读写真实配置与图标缓存
-  if (env.SMOKE_TEST && env.SMOKE_USERDATA) app.setPath('userData', env.SMOKE_USERDATA);
+  // SMOKE_USERDATA 始终只用于自检/隔离运行（不依赖 SMOKE_TEST，方便以真实模式复现）
+  if (env.SMOKE_USERDATA) app.setPath('userData', env.SMOKE_USERDATA);
   else app.setPath('userData', path.join(app.getPath('appData'), 'mate-tv-desktop'));
   const configPath = path.join(app.getPath('userData'), 'config.json');
 

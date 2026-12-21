@@ -26,21 +26,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Check main process scripts
-        run: |
-          node --check main.js
-          node --check preload.js
-
-      - name: Check renderer scripts
-        shell: pwsh
-        run: |
-          $names = @('app', 'boot', 'data', 'focus', 'hmos-icons', 'lunar')
-          foreach ($name in $names) {
-            $checkFile = Join-Path $env:TEMP "matetv-$name.mjs"
-            Copy-Item "renderer/js/$name.js" $checkFile -Force
-            node --check $checkFile
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+      - name: Check JavaScript syntax
+        run: npm run check
 
       - name: Build packages
         run: npm run dist

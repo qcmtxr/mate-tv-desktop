@@ -2087,19 +2087,41 @@ function switchPage(i) {
   if (pageIdx !== lastSavedPage) { lastSavedPage = pageIdx; window.desktop.setSetting('lastPage', pageIdx); }
 }
 
-// ---------- 非卡片区域左右滑动切页 ----------
+// ---------- 非卡片区域左右滑动切页（跟手位移 + 过界阻尼 + 松手弹性切入/回弹） ----------
 let drag = null;
+// 过界 160px 后按 .28 阻尼继续位移，松手新页按方向以 48px + 轻缩放弹性入场
+const rubberX = (dx) => { const a = Math.abs(dx), lim = 160; return Math.sign(dx) * (a <= lim ? a : lim + (a - lim) * .28); };
 document.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
   if (organizing || dragSess) return; // 整理态由拖拽引擎接管，不触发切页
   if (e.target.closest('#dock, button, input, select, .mini-btn, .ext-cell, #drawer, #settings')) return;
-  drag = { x: e.clientX, dx: 0, idx: pageIdx };
+  drag = { x: e.clientX, dx: 0, idx: pageIdx, v: 0, ts: performance.now(), moved: false, scene: null, src: e.target, pid: e.pointerId };
 });
-document.addEventListener('pointermove', (e) => { if (drag) drag.dx = e.clientX - drag.x; });
-document.addEventListener('pointerup', () => {
-  if (performance.now() - lastDragTs < 350) { drag = null; return; }
-  if (drag && Math.abs(drag.dx) > 60) switchPage(drag.idx + (drag.dx < 0 ? 1 : -1));
-  drag = null;
+document.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.pid) return;
+  const now = performance.now(), dx = e.clientX - drag.x;
+  drag.v = drag.v * .6 + ((dx - drag.dx) / Math.max(1, now - drag.ts)) * .4; // 轻扫速度（px/ms）
+  drag.dx = dx; drag.ts = now;
+  if (!drag.moved && Math.abs(dx) > 6) { drag.moved = true; drag.scene = $('.scene.active'); drag.scene?.classList.remove('swipe-settle'); }
+  if (drag.moved && drag.scene) drag.scene.style.transform = `translate3d(${rubberX(dx)}px, 0, 0)`;
 });
+function endSwipe(commit) {
+  const d = drag; drag = null;
+  const s = d && d.scene;
+  if (!s) return;
+  if (d.moved && Math.abs(d.dx) > 12) guardClick(d.src); // 横向拖动后松手不触发卡片 click
+  const settle = () => { s.classList.add('swipe-settle'); s.style.transform = ''; setTimeout(() => s.classList.remove('swipe-settle'), 460); };
+  if (!commit || performance.now() - lastDragTs < 350) { settle(); return; } // 取消 / 刚拖完卡片排序
+  if (Math.abs(d.dx) > 60 || Math.abs(d.v) > .35) {
+    s.style.transform = ''; // 旧页立即归位并隐藏，新页由 scene-in 方向滑入
+    switchPage(d.idx + (d.dx < 0 ? 1 : -1));
+    return;
+  }
+  settle();
+}
+document.addEventListener('pointerup', (e) => { if (drag && e.pointerId !== drag.pid) return; endSwipe(true); });
+document.addEventListener('pointercancel', (e) => { if (drag && e.pointerId !== drag.pid) return; endSwipe(false); });
+addEventListener('blur', () => { if (drag) endSwipe(false); }); // 指针移出窗口 / 失焦兜底，避免场景停在半路
 let wheelLock = 0;
 document.addEventListener('wheel', (e) => {
   if (Math.abs(e.deltaX) > 40 && Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
@@ -2125,6 +2147,19 @@ function removeHomeCard(id, title) {
   buildHome();
   toast(`已删除「${title}」，可在设置中恢复默认布局`);
 }
+function renameFolderCard(card, x, y) {
+  const id = card.dataset.cardId;
+  const desc = currentHomeLayout().find(c => c.id === id);
+  if (!desc) return;
+  showPrompt(x, y, desc.title || folderCardTitle(card), (v) => {
+    const name = v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 12);
+    if (!name) return;
+    homeLayout = currentHomeLayout().map(c => (c.id === id ? { ...c, title: name } : { ...c }));
+    window.desktop.setSetting('homeLayout', homeLayout);
+    buildHome();
+    toast('已重命名');
+  });
+}
 function openHomeCardMenu(card, e) {
   if (e.target.closest('.mini-btn')) return; // 图标有自己的菜单
   const type = card.dataset.cardType;
@@ -2139,7 +2174,11 @@ function openHomeCardMenu(card, e) {
     if (musicApps && musicApps.length) items.push({ label: '恢复自动匹配', ico: 'refresh', fn: clearMusicApp });
     items.push({ sep: true });
   } else {
-    items.push({ label: `管理「${title}」应用`, ico: 'add', fn: () => openDrawer(card.dataset.zone === 'video' ? 'video' : 'folder') }, { sep: true });
+    items.push(
+      { label: `管理「${title}」应用`, ico: 'add', fn: () => openDrawer(card.dataset.zone === 'video' ? 'video' : 'folder') },
+      { label: '重命名文件夹', ico: 'more', fn: () => renameFolderCard(card, e.clientX, e.clientY - 60) },
+      { sep: true },
+    );
   }
   items.push({ label: '删除卡片', ico: 'delete', danger: true, fn: () => removeHomeCard(card.dataset.cardId || 'music', title) });
   showMenu(e.clientX, e.clientY, items);

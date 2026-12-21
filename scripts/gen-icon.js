@@ -24,13 +24,20 @@ function sdRoundBox(px, py, halfW, halfH, r) {
 }
 const saturate = (v) => Math.max(0, Math.min(1, v));
 
+// 图标：宣纸底 + 地雷复 ䷗（冬至一阳来复）六爻 —— 极简，只留一卦
 function pixels(S) {
   const px = Buffer.alloc(S * S * 4);
-  // Normalised design constants (fraction of the icon size).
-  const radius = 0.22;
-  const border = Math.max(1.0 / S, 0.075);
-  const half = 0.5 - 1.0 / S; // one transparent pixel of breathing room
-  const aa = 1.0 / S;         // ~1px anti-alias band in normalised units
+  const radius = 0.225;
+  const half = 0.5 - 0.8 / S;
+  const aa = 1.0 / S;
+  const mix = (a, b, t) => a + (b - a) * t;
+  const hash = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
+  // 复卦六爻（下标 0 = 初爻最下）：初九一阳，其上五阴
+  // 线条按小尺寸可读性加粗：16px 下每爻约 1px 粗、间距约 1.6px，不会糊成一片白
+  const YIN = [0, 1, 1, 1, 1, 1];
+  const BAR_HW = 0.24, BAR_HH = 0.031, GAP = 0.036;
+  const SEG_HW = (BAR_HW - GAP) / 2;
+  const PITCH = 0.098, CY0 = 0.245;
 
   for (let y = 0; y < S; y++) {
     for (let x = 0; x < S; x++) {
@@ -41,14 +48,35 @@ function pixels(S) {
       const cover = saturate(0.5 - sd / aa);
       if (cover <= 0) continue;
 
-      // Purple rim on the outside, dark glass inside.
-      const rim = saturate((sd + border) / aa) * cover;
-      const bg = [24, 22, 38];
-      const edge = [168, 120, 255];
-      const mix = (a, b, t) => a + (b - a) * t;
-      px[i] = Math.round(mix(bg[0], edge[0], rim));
-      px[i + 1] = Math.round(mix(bg[1], edge[1], rim));
-      px[i + 2] = Math.round(mix(bg[2], edge[2], rim));
+      // 宣纸底：暖米色，比纯白略深，白底查看器里也能看出图标轮廓
+      const t = saturate((nx + ny + 1) * 0.5);
+      let R = mix(243, 230, t), G = mix(233, 215, t), B = mix(212, 188, t);
+      const grain = (hash(nx * 120 + 1.7, ny * 120 + 4.3) - 0.5) * 4;
+      R += grain; G += grain; B += grain;
+
+      // 复卦六爻：初九一阳朱砂，其上五阴墨色
+      for (let l = 0; l < 6; l++) {
+        const cy = CY0 - l * PITCH;
+        if (!YIN[l]) {
+          const d = sdRoundBox(nx, ny - cy, BAR_HW, BAR_HH, BAR_HH * 0.9);
+          const m = saturate(0.5 - d / aa);
+          if (m > 0) { R = mix(R, 194, m); G = mix(G, 56, m); B = mix(B, 42, m); }
+        } else {
+          for (const sgn of [-1, 1]) {
+            const d = sdRoundBox(nx - sgn * (GAP + SEG_HW), ny - cy, SEG_HW, BAR_HH, BAR_HH * 0.9);
+            const m = saturate(0.5 - d / aa) * 0.92;
+            if (m > 0) { R = mix(R, 38, m); G = mix(G, 35, m); B = mix(B, 33, m); }
+          }
+        }
+      }
+
+      // 纸边压暗：浅色图标在白色背景上也有清晰边界
+      const edge = saturate(1 - Math.abs(sd + 0.012) / 0.016) * 0.14;
+      if (edge > 0) { R = mix(R, 110, edge); G = mix(G, 88, edge); B = mix(B, 60, edge); }
+
+      px[i] = Math.round(saturate(R / 255) * 255);
+      px[i + 1] = Math.round(saturate(G / 255) * 255);
+      px[i + 2] = Math.round(saturate(B / 255) * 255);
       px[i + 3] = Math.round(cover * 255);
     }
   }

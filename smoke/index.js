@@ -7,6 +7,20 @@ const { writeWallpapers } = require('./wallpapers');
 
 let ctx = null;                // main.js 注入的运行时上下文
 let iconsReadyPending = false;
+let smokeFailed = false;       // 任一聚合 checks.all === false 即置位
+
+// 聚合 checks 统一登记；失败时由 quitSmoke 在正常收尾后带非零码退出。
+function recordSmokeChecks(checks) {
+  if (checks && checks.all === false) smokeFailed = true;
+}
+
+// 统一退出入口：失败时仍走 app.quit() 触发 main.js 的 before-quit 收尾（还原任务栏、flush 配置、杀子进程），
+// 收尾完成后在钩子里 app.exit(1)。Electron 下 process.exitCode 不生效（实测 app.quit() 恒为 0）。
+function quitSmoke(app, forceFail = false) {
+  if (!smokeFailed && !forceFail) return app.quit();
+  app.once('before-quit', () => app.exit(1));
+  return app.quit();
+}
 
 // 冒烟截图落盘目录：源码运行写仓库根（便于文档引用）；打包(asar)运行 appRoot 只读，改写 userData
 function shotPath(c, name) {
@@ -508,12 +522,14 @@ function startSmoke(c) {
           s3: { folder: s3.folder.paths.length, video: s3.video.paths.length, swapped: s3.folder.paths.includes(swapV) && s3.video.paths.includes(swapT) },
           s4: { folder: s4.folder.paths.length, video: s4.video.paths.length, add: s4.folder.add },
         }));
-        console.log('[smoke] folderdrag-checks', JSON.stringify({ ...checks, all: failed.length === 0, failed }));
+        const result = { ...checks, all: failed.length === 0, failed };
+        console.log('[smoke] folderdrag-checks', JSON.stringify(result));
+        recordSmokeChecks(result);
         console.log('[smoke] folderdrag done');
-      } catch (e) { console.error('[smoke] folderdrag failed', e); }
+      } catch (e) { console.error('[smoke] folderdrag failed', e); smokeFailed = true; }
       Object.assign(config, { videoApps: orig.videoApps, folderApps: orig.folderApps });
       saveConfig(config);
-      app.quit();
+      quitSmoke(app);
     }, 3500);
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_SMTC) {
     // 真实 SMTC 端到端回归（需外部媒体正在播放，如 Edge）：状态推送 → 卡片渲染 → 切歌/暂停命令
@@ -603,10 +619,12 @@ function startSmoke(c) {
           noLyrics: st0.hasLyrics === false,
         };
         const failed = Object.keys(checks).filter(k => !checks[k]);
-        console.log('[smoke] no-timeline-checks', JSON.stringify({ ...checks, all: failed.length === 0, failed }));
+        const result = { ...checks, all: failed.length === 0, failed };
+        console.log('[smoke] no-timeline-checks', JSON.stringify(result));
+        recordSmokeChecks(result);
         console.log('[smoke] no-timeline done');
-        app.quit();
-      } catch (e) { console.error('[smoke] no-timeline failed', e); app.quit(); }
+        quitSmoke(app);
+      } catch (e) { console.error('[smoke] no-timeline failed', e); quitSmoke(app, true); }
     }, 9000);
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_MEDIA && process.env.SMOKE_LYRICS) {
     // 音乐卡 v4 常驻歌词回归（SMOKE_LYRICS mock 歌词，不联网）：
@@ -733,10 +751,12 @@ function startSmoke(c) {
         checks.settingOn = stOn.hasLyrics === true && stOn.lyricsShown === true;
         const keys = Object.keys(checks);
         const failedKeys = keys.filter(k => !checks[k]);
-        console.log('[smoke] lyrics-checks', JSON.stringify({ plainMode, ...checks, all: failedKeys.length === 0, failed: failedKeys }));
+        const result = { plainMode, ...checks, all: failedKeys.length === 0, failed: failedKeys };
+        console.log('[smoke] lyrics-checks', JSON.stringify(result));
+        recordSmokeChecks(result);
         console.log('[smoke] lyrics done');
-        app.quit();
-      } catch (e) { console.error('[smoke] lyrics failed', e); app.quit(); }
+        quitSmoke(app);
+      } catch (e) { console.error('[smoke] lyrics failed', e); quitSmoke(app, true); }
     }, 9000);
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_MEDIA) {
     // 音乐卡 v3 播放态回归（MEDIA_MOCK 假数据）：封面/中性封面 / 进度条与时间增量 / 暂停 / 下一首
@@ -858,9 +878,11 @@ function startSmoke(c) {
           togglePaused: baseOk(stToggled) && stToggled.dotMode === 'paused'
             && stToggled.tag === '已暂停' && stToggled.playMode === 'play',
         };
-        console.log('[smoke] media-checks', JSON.stringify({ ...checks, all: Object.values(checks).every(Boolean) }));
-        console.log('[smoke] media done'); app.quit();
-      } catch (e) { console.error('[smoke] media failed', e); app.quit(); }
+        const result = { ...checks, all: Object.values(checks).every(Boolean) };
+        console.log('[smoke] media-checks', JSON.stringify(result));
+        recordSmokeChecks(result);
+        console.log('[smoke] media done'); quitSmoke(app);
+      } catch (e) { console.error('[smoke] media failed', e); quitSmoke(app, true); }
     }, 9000);
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_MUSIC) {
     // 音乐卡回归：长按菜单入口 → 更换音乐应用抽屉（单选）→ 卡片与配置同步（结束后还原配置）
@@ -1005,10 +1027,12 @@ function startSmoke(c) {
         };
         const failed = Object.keys(checks).filter(k => !checks[k]);
         console.log('[smoke] layout-state', JSON.stringify({ s0, c0: c0 && c0.map(c => c.id), s1, c1: c1 && c1.map(c => c.id), s2, c2: c2 && c2.map(c => c.id), menuItems: menu.items.length }));
-        console.log('[smoke] layout-checks', JSON.stringify({ ...checks, all: failed.length === 0, failed }));
+        const result = { ...checks, all: failed.length === 0, failed };
+        console.log('[smoke] layout-checks', JSON.stringify(result));
+        recordSmokeChecks(result);
         console.log('[smoke] layout done');
-        app.quit();
-      } catch (e) { console.error('[smoke] layout failed', e); app.quit(); }
+        quitSmoke(app);
+      } catch (e) { console.error('[smoke] layout failed', e); quitSmoke(app, true); }
     }, 2600);
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_SETTINGS) {
     // 设置面板信息架构与交互回归：三分类重排 / 文案无孤字 / 行高统一 / 焦点环 / 整行开关 / 重置与恢复布局职责独立
@@ -1124,7 +1148,7 @@ function startSmoke(c) {
         expect('pageRows', structure.pages.length === 3 && structure.pages.every(p => expectCats[p.cat] === p.rows), structure.pages);
         expect('noPageHead', structure.heads === 0, structure.heads);
         expect('controlIdsKept', structure.missingIds.length === 0, structure.missingIds);
-        expect('footSingleLine', structure.footText === 'v0.2.0' && structure.footOverflow === false, structure.footText);
+        expect('footSingleLine', structure.footText === 'v0.2.1' && structure.footOverflow === false, structure.footText);
         expect('resetRenamed', structure.resetLabel === '重置外观设置', structure.resetLabel);
 
         // ② 三页布局：文案单行/无孤字、不溢出、控件列对齐、行高统一
@@ -1284,9 +1308,10 @@ function startSmoke(c) {
           failed,
         };
         console.log('[smoke-settings] checks', JSON.stringify(checks));
+        recordSmokeChecks(checks);
         console.log('[smoke-settings] done');
-        app.quit();
-      } catch (e) { console.error('[smoke-settings] failed', e); app.quit(); }
+        quitSmoke(app);
+      } catch (e) { console.error('[smoke-settings] failed', e); quitSmoke(app, true); }
     }, 3200);
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_PANELS) {
     // 弹层截图回归：控制中心 → 桌面设置 → 全局搜索（空/结果）→ 全部应用抽屉 → 右键菜单
@@ -1343,10 +1368,23 @@ function startSmoke(c) {
     const cap = async (name) => { try { const img = await win.webContents.capturePage(); fs.writeFileSync(smokeShotPath(name), img.toPNG()); } catch (e) { console.error('[smoke] capture failed', e); } };
     const state = async (tag) => {
       const j = JSON.parse(await js(`(async () => {
-        const pv = (s) => { const e = document.querySelector(s); if (!e) return null; const c = getComputedStyle(e); return { filter: c.backdropFilter, bg: c.backgroundColor, bw: c.borderTopWidth, bc: c.borderTopColor, r: c.borderTopLeftRadius, sh: c.boxShadow }; };
+        const pv = (s) => {
+          const e = document.querySelector(s); if (!e) return null; const c = getComputedStyle(e);
+          const before = getComputedStyle(e, '::before');
+          const filter = s === '#hero' ? (before.backdropFilter !== 'none' ? before.backdropFilter : before.filter) : c.backdropFilter;
+          return { filter, bg: c.backgroundColor, bw: c.borderTopWidth, bc: c.borderTopColor, r: c.borderTopLeftRadius, sh: c.boxShadow };
+        };
         const cfg = await window.desktop.getSettings();
         const out = { cfgGlass: cfg.glass, bodyCls: document.body.className };
         for (const [k, s] of Object.entries(${JSON.stringify(GLASS_SEL)})) out[k] = pv(s);
+        const hero = document.querySelector('#hero');
+        const heroCs = getComputedStyle(hero);
+        const heroBefore = getComputedStyle(hero, '::before');
+        out.heroLayer = {
+          elFilter: heroCs.backdropFilter, beforeBackdrop: heroBefore.backdropFilter,
+          beforeFilter: heroBefore.filter, isolation: heroCs.isolation,
+          bgImage: document.body.classList.contains('hero-bg-image'),
+        };
         return JSON.stringify(out);
       })()`));
       console.log(`[smoke-glass] ${tag}`, JSON.stringify(j));
@@ -1367,11 +1405,29 @@ function startSmoke(c) {
       const tick = () => { if (++n < 60) requestAnimationFrame(tick); else { const ms = performance.now() - t0; res(JSON.stringify({ frames: n, ms: Math.round(ms), fps: Math.round(n / (ms / 1000)) })); } };
       requestAnimationFrame(tick);
     })`));
+    // 入场关键帧回归：玻璃面（场景 / 卡片 / 弹层面板 / 整理条）入场只能动 transform，不能动 opacity——
+    // 祖先或自身 opacity < 1 在 Chromium 里会成为 backdrop root，backdrop-filter 取不到背后的壁纸，
+    // 左右滑动 / 弹层入场整段动画玻璃都没有模糊，动画结束才突然补上。
+    const ENTRY_KF = ['scene-in', 'card-in', 'dialog-up', 'dialog-pop', 'pop-top', 'menu-in', 'ob-in'];
+    const entryKeyframes = async () => JSON.parse(await js(`(() => {
+      const want = ${JSON.stringify(ENTRY_KF)};
+      const out = {};
+      for (const ss of document.styleSheets) {
+        let rules; try { rules = ss.cssRules; } catch { continue; }
+        const walk = (list) => { for (const r of list) {
+          if (r.type === CSSRule.KEYFRAMES_RULE && want.includes(r.name)) out[r.name] = [...r.cssRules].map(k => k.style.cssText).join(';');
+          else if (r.cssRules) walk(r.cssRules);
+        } };
+        walk(rules);
+      }
+      return JSON.stringify(out);
+    })()`));
     setTimeout(async () => {
       try {
         const s0 = await state('clear');
         const c0 = await probeCtx();
         const f0 = await fps();
+        const kf = await entryKeyframes();
         await cap('preview-glass-clear.png');
         await js("window.desktop.setSetting('glass', true); true");
         await wait(650);
@@ -1393,13 +1449,20 @@ function startSmoke(c) {
           // 分级递增：L1 < L2 < L3 < L4（不再要求所有面同一透明度）
           tierOrder: ['music', 'control', 'settings', 'mini'].every((k, i, arr) => i === 0 || glassAlpha(s1[arr[i - 1]].bg) < glassAlpha(s1[k].bg)),
           fpsClearOk: f0.fps >= 50, fpsBlurOk: f1.fps >= 50,
+          entryAnimTransformOnly: ENTRY_KF.every((n) => kf[n] && /transform/.test(kf[n]) && !/opacity/.test(kf[n])),
           ctxClear: !!c0 && c0.filter === 'none' && glassAlpha(c0.bg) === glassAlpha(GLASS_TIER.L4),
           ctxBlur: !!c1 && c1.filter === 'blur(28px) saturate(1.2)' && glassAlpha(c1.bg) === glassAlpha(GLASS_TIER.L4),
+          heroPseudoBlur: !!s1.heroLayer && s1.heroLayer.elFilter === 'none' && s1.heroLayer.isolation === 'isolate'
+            && (s1.heroLayer.beforeBackdrop === 'blur(28px) saturate(1.2)' || s1.heroLayer.beforeFilter === 'blur(28px) saturate(1.2)'),
+          heroWallpaperBlur: !!s1.heroLayer && s1.heroLayer.bgImage === true
+            && s1.heroLayer.beforeBackdrop === 'none' && s1.heroLayer.beforeFilter === 'blur(28px) saturate(1.2)',
         };
         console.log('[smoke-glass] fps', JSON.stringify({ clear: f0, blur: f1 }));
-        console.log('[smoke-glass] checks', JSON.stringify({ ...checks, all: Object.values(checks).every(Boolean), missing: Object.keys(GLASS_SEL).filter(k => !s1[k]) }));
-        app.quit();
-      } catch (e) { console.error('[smoke] glass failed', e); app.quit(); }
+        const result = { ...checks, all: Object.values(checks).every(Boolean), missing: Object.keys(GLASS_SEL).filter(k => !s1[k]) };
+        console.log('[smoke-glass] checks', JSON.stringify(result));
+        recordSmokeChecks(result);
+        quitSmoke(app);
+      } catch (e) { console.error('[smoke] glass failed', e); quitSmoke(app, true); }
     }, 2600);
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_GLASS_CANDIDATES) {
     // 第二轮候选对比：同一真实壁纸 × A/B/C × 清透/磨砂；只注入临时变量，不改生产材质。
@@ -1448,7 +1511,12 @@ function startSmoke(c) {
     const before = JSON.stringify({ wallpaper: config.wallpaper, glass: config.glass });
     const state = async (label) => {
       const j = JSON.parse(await js(`(() => {
-        const pv = (s) => { const e = document.querySelector(s); if (!e) return null; const c = getComputedStyle(e); return { filter: c.backdropFilter, bg: c.backgroundColor, bw: c.borderTopWidth, bc: c.borderTopColor, r: c.borderTopLeftRadius, sh: c.boxShadow, color: c.color }; };
+        const pv = (s) => {
+          const e = document.querySelector(s); if (!e) return null; const c = getComputedStyle(e);
+          const before = getComputedStyle(e, '::before');
+          const filter = s === '#hero' ? (before.backdropFilter !== 'none' ? before.backdropFilter : before.filter) : c.backdropFilter;
+          return { filter, bg: c.backgroundColor, bw: c.borderTopWidth, bc: c.borderTopColor, r: c.borderTopLeftRadius, sh: c.boxShadow, color: c.color };
+        };
         const out = { bodyCls: document.body.className };
         for (const [k, s] of Object.entries(${JSON.stringify(GLASS_SEL)})) out[k] = pv(s);
         out.ink = { hero: pv('#hero').color, clock: pv('#clock').color, obTitle: pv('.ob-title').color, mcName: pv('.mc-name').color, sceneAdd: pv('#scene-add').color, status: pv('.status-btn').color };
@@ -1521,15 +1589,17 @@ function startSmoke(c) {
           radii: Object.values(results).every(r => r.radii),
           blurToggle: Object.values(results).every(r => r.blurOn && r.noBlurClear),
         };
-        console.log('[smoke-glasswall] checks', JSON.stringify({ ...checks, all: Object.values(checks).every(Boolean) }));
+        const result = { ...checks, all: Object.values(checks).every(Boolean) };
+        console.log('[smoke-glasswall] checks', JSON.stringify(result));
+        recordSmokeChecks(result);
         // 还原测试前的壁纸与毛玻璃开关
         const b = JSON.parse(before);
         config.wallpaper = b.wallpaper; saveConfig(config);
         await js("window.desktop.setSetting('glass', " + JSON.stringify(!!b.glass) + "); true");
         win.webContents.send('wallpaper-changed', b.wallpaper || '');
         await wait(400);
-        app.quit();
-      } catch (e) { console.error('[smoke] glasswall failed', e); app.quit(); }
+        quitSmoke(app);
+      } catch (e) { console.error('[smoke] glasswall failed', e); quitSmoke(app, true); }
     }, 2600);
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_EXT) {
     // 拓展页自适应高度回归：空态（3 行）→ 14 个应用（2 行 308）→ 24 个（3 行 414）→ 26 个（封顶 420 且内部滚动）
@@ -1599,10 +1669,12 @@ function startSmoke(c) {
           centered: Math.abs(s0.centerDy) <= 1 && Math.abs(s14.centerDy) <= 1 && Math.abs(s24.centerDy) <= 1,
         };
         console.log('[smoke-ext] added', JSON.stringify({ a1, a2, a3 }));
-        console.log('[smoke-ext] checks', JSON.stringify({ ...checks, all: Object.values(checks).every(Boolean) }));
+        const result = { ...checks, all: Object.values(checks).every(Boolean) };
+        console.log('[smoke-ext] checks', JSON.stringify(result));
+        recordSmokeChecks(result);
         console.log('[smoke-ext] done');
-        app.quit();
-      } catch (e) { console.error('[smoke] ext failed', e); app.quit(); }
+        quitSmoke(app);
+      } catch (e) { console.error('[smoke] ext failed', e); quitSmoke(app, true); }
     }, 2600);
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_INDICATOR) {
     // 首页文件夹 3×3 + 页码指示条回归：影视/常用网格规格、"+" 的圆钮材质、与 Dock 的间距及全屏切换时的同步升降
@@ -1698,10 +1770,12 @@ function startSmoke(c) {
         };
         console.log('[smoke] indicator-state', JSON.stringify({ g0, gOff, gOn, gapOn: gap(gOn), gapOff: gap(gOff), headHome, headExt, headBack }));
         const failed = Object.keys(checks).filter(k => !checks[k]);
-        console.log('[smoke] indicator-checks', JSON.stringify({ ...checks, all: failed.length === 0, failed }));
+        const result = { ...checks, all: failed.length === 0, failed };
+        console.log('[smoke] indicator-checks', JSON.stringify(result));
+        recordSmokeChecks(result);
         console.log('[smoke] indicator done');
-        app.quit();
-      } catch (e) { console.error('[smoke] indicator failed', e); app.quit(); }
+        quitSmoke(app);
+      } catch (e) { console.error('[smoke] indicator failed', e); quitSmoke(app, true); }
     }, 2600);
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_ICONS) {
     // 只跑图标全量提取 + 截图（由 extractIcons 回调收尾）
@@ -1747,14 +1821,17 @@ function startSmoke(c) {
           shellCalls: calls.map(c => c.fn + ':' + String(c.arg).slice(0, 48)),
           blocked: blocked.map(w => w.slice(0, 72)),
         }));
-        console.log('[smoke-sec] launch-checks', JSON.stringify({
+        const launchChecks = {
           illegalRejected: launchRes.drivePath === false && launchRes.https === false && launchRes.fileUri === false && launchRes.custom === false && launchRes.notString === false,
           illegalNoShell: !calls.some(c => /smoke-marker|example\.com|calc\.exe|evilcmd/.test(String(c.arg))),
           drivePathTreatedAsPath: blocked.some(w => w.includes('blocked path not in app scan')),
           schemeRejected: blocked.some(w => w.includes('blocked uri scheme: https:')),
           scannedPathAllowed: !!sample && launchRes.scanned !== false && calls.some(c => c.fn === 'openPath' && c.arg === samplePath),
           msSettingsAllowed: launchRes.msSettings !== false && calls.some(c => c.fn === 'openExternal' && c.arg === 'ms-settings:bluetooth'),
-        }));
+        };
+        const launchResult = { ...launchChecks, all: Object.values(launchChecks).every(Boolean) };
+        console.log('[smoke-sec] launch-checks', JSON.stringify(launchResult));
+        recordSmokeChecks(launchResult);
         // ② window.open 不得产生新窗口
         const openRes = JSON.parse(await js(`(() => {
           let opened = false;
@@ -1762,7 +1839,10 @@ function startSmoke(c) {
           return JSON.stringify({ opened });
         })()`));
         const winCount = BrowserWindow.getAllWindows().length;
-        console.log('[smoke-sec] window', JSON.stringify(Object.assign({}, openRes, { winCount })));
+        const windowChecks = { noNewWindow: openRes.opened === false, singleWindow: winCount === 1 };
+        const windowResult = { ...openRes, winCount, ...windowChecks, all: Object.values(windowChecks).every(Boolean) };
+        console.log('[smoke-sec] window', JSON.stringify(windowResult));
+        recordSmokeChecks(windowResult);
         // ③ 非法 settings / pages / 使用记录 / 音量亮度：必须被忽略
         const cfgRes = JSON.parse(await js(`(async () => {
           const d = window.desktop;
@@ -1787,7 +1867,7 @@ function startSmoke(c) {
         await wait(400);
         const after = readCfg();
         const usageKeys = Object.keys(after.usage || {});
-        console.log('[smoke-sec] config', JSON.stringify({
+        const configChecks = {
           pagesUnchanged: JSON.stringify(before.pages) === JSON.stringify(after.pages),
           fullscreenUnchanged: before.fullscreen === after.fullscreen,
           dockUnchanged: JSON.stringify(before.dockApps) === JSON.stringify(after.dockApps),
@@ -1798,7 +1878,14 @@ function startSmoke(c) {
           lyricsBadEmpty: cfgRes.lyricsBad === true,
           lyricsLongEmpty: cfgRes.lyricsLong === true,
           layoutInvalidIgnored: cfgRes.layoutInvalidIgnored === true,
-        }));
+        };
+        const configResult = {
+          ...configChecks,
+          noSchemeUsage: !configChecks.schemeUsage,
+          all: Object.entries(configChecks).every(([k, v]) => k === 'schemeUsage' ? !v : v === true),
+        };
+        console.log('[smoke-sec] config', JSON.stringify(configResult));
+        recordSmokeChecks(configResult);
         // ④ preload API 面完整 + 退订后不再回调
         const apiRes = JSON.parse(await js(`(async () => {
           const d = window.desktop;
@@ -1818,13 +1905,22 @@ function startSmoke(c) {
           await new Promise(r => setTimeout(r, 400));
           return JSON.stringify({ missing, noUnsub, fired, afterUnsub: hits, droppedNotif, notifDom });
         })()`));
-        console.log('[smoke-sec] preload', JSON.stringify(apiRes));
+        const preloadChecks = {
+          apiComplete: apiRes.missing.length === 0,
+          unsubFunctions: apiRes.noUnsub.length === 0,
+          broadcastFired: apiRes.fired === 1,
+          unsubscribeStops: apiRes.afterUnsub === 1,
+          notificationsRemoved: apiRes.droppedNotif.length === 0 && apiRes.notifDom.length === 0,
+        };
+        const preloadResult = { ...apiRes, checks: preloadChecks, all: Object.values(preloadChecks).every(Boolean) };
+        console.log('[smoke-sec] preload', JSON.stringify(preloadResult));
+        recordSmokeChecks(preloadResult);
         shell.openPath = realOpenPath;
         shell.openExternal = realOpenExternal;
         console.warn = realWarn;
         console.log('[smoke] security done');
-        app.quit();
-      } catch (e) { console.error('[smoke] security failed', e); app.quit(); }
+        quitSmoke(app);
+      } catch (e) { console.error('[smoke] security failed', e); quitSmoke(app, true); }
     }, 9000);
   } else if (process.env.SMOKE_TEST) {
     const pagesBefore = JSON.stringify(config.pages || []);

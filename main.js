@@ -169,8 +169,10 @@ function setSetting(key, val) {
   // 参数校验：按 key 分组白名单，非法值直接忽略（不落盘、不广播、不改托盘）
   if (SETTING_BOOL.has(key)) {
     if (typeof val !== 'boolean') return currentSettings();
-    if (key === 'autostart') { app.setLoginItemSettings({ openAtLogin: val }); return currentSettings(); }
-    if (key === 'fullscreen') { config.fullscreen = val; delete config.hideTaskbar; saveConfig(config); applyFullscreen(); }
+    // 自启只写登录项（不落盘 config）：必须继续走下方统一收尾，
+    // 否则设置面板收不到 settings-changed、托盘勾选也不刷新
+    if (key === 'autostart') app.setLoginItemSettings({ openAtLogin: val });
+    else if (key === 'fullscreen') { config.fullscreen = val; delete config.hideTaskbar; saveConfig(config); applyFullscreen(); }
     else { config[key] = val; saveConfig(config); }
   } else if (SETTING_INT.has(key)) {
     const n = clampInt(val, 0, 1024);
@@ -368,7 +370,8 @@ if (!gotLock) {
 } else {
   app.on('second-instance', () => { if (win) { win.restore(); win.show(); sendToBottom(); } });
   app.whenReady().then(() => {
-    if (process.env.SMOKE_TEST) config.glass = false; // 自检强制清透态
+    // 自检强制清透态；SMOKE_KEEP_GLASS=1 保留启动配置（用于验证“启动即毛玻璃”的 GPU 路径）
+    if (process.env.SMOKE_TEST && process.env.SMOKE_KEEP_GLASS !== '1') config.glass = false;
     // 壁纸协议：流式响应 + ACAO（渲染层 <img/video crossorigin=anonymous> 画布取样需要）
     protocol.handle(WALLPAPER_SCHEME, async (req) => {
       try {

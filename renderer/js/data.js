@@ -199,17 +199,32 @@ function accentOf(r, g, b) {
   return `rgb(${Math.round((rr + m) * 255)}, ${Math.round((gg + m) * 255)}, ${Math.round((bb + m) * 255)})`;
 }
 
+// 天气卡高斯模糊底：静态/默认壁纸直接复制同一壁纸（按舞台坐标裁切），避免 backdrop-filter 的 GPU 局部重绘亮带；
+// 视频壁纸无法用 CSS 背景播放，移除标记后由样式回退到 backdrop-filter。
+function syncHeroBlur(data) {
+  const root = document.documentElement;
+  if (data && data.isVideo) {
+    document.body.classList.remove('hero-bg-image');
+    root.style.removeProperty('--hero-wallpaper-image');
+    return;
+  }
+  const src = data ? data.url : 'data:image/svg+xml;utf8,' + encodeURIComponent(DEFAULT_WALLPAPER);
+  document.body.classList.add('hero-bg-image');
+  root.style.setProperty('--hero-wallpaper-image', `url("${src}")`);
+}
+
 // 壁纸平均亮度 → body.wall-light（通透玻璃上的文字自适应）；同时提取环境主色
 function sampleLuma(container) {
-  const finish = (src) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous'; // matetv-wallpaper:// 响应带 ACAO:*，保证 getImageData 不被污染
-    img.onload = () => {
+  const finish = (source) => {
+    const analyze = () => {
+      const width = source.videoWidth || source.naturalWidth;
+      const height = source.videoHeight || source.naturalHeight;
+      if (!width || !height) return;
       try {
         const c = document.createElement('canvas');
         c.width = 32; c.height = 18;
         const g = c.getContext('2d');
-        g.drawImage(img, 0, img.naturalHeight * 0.4, img.naturalWidth, img.naturalHeight * 0.6, 0, 0, 32, 18);
+        g.drawImage(source, 0, height * 0.4, width, height * 0.6, 0, 0, 32, 18);
         const px = g.getImageData(0, 0, 32, 18).data;
         let sum = 0, br = 0, bg = 0, bb = 0, bestSat = -1;
         for (let i = 0; i < px.length; i += 4) {
@@ -225,7 +240,7 @@ function sampleLuma(container) {
           const ct = document.createElement('canvas');
           ct.width = 16; ct.height = 8;
           const gt = ct.getContext('2d');
-          gt.drawImage(img, 0, 0, img.naturalWidth * 0.45, img.naturalHeight * 0.32, 0, 0, 16, 8);
+          gt.drawImage(source, 0, 0, width * 0.45, height * 0.32, 0, 0, 16, 8);
           const tp = gt.getImageData(0, 0, 16, 8).data;
           let ts = 0;
           for (let j = 0; j < tp.length; j += 4) ts += 0.2126 * tp[j] + 0.7152 * tp[j + 1] + 0.0722 * tp[j + 2];
@@ -236,17 +251,26 @@ function sampleLuma(container) {
         document.documentElement.style.setProperty('--wall-accent', accentOf(br, bg, bb) || 'rgb(150, 132, 196)');
       } catch (e) { /* 跨域等失败保持暗色默认 */ }
     };
-    img.src = src;
+    // 视频帧必须由 <video> 直接取样；把 mp4/webm URL 交给 Image 永远不会触发 onload。
+    if (source.tagName === 'VIDEO') {
+      if (source.readyState >= 2) analyze();
+      else source.addEventListener('loadeddata', analyze, { once: true });
+    } else if (source.complete && source.naturalWidth) analyze();
+    else source.addEventListener('load', analyze, { once: true });
   };
   const vid = container.matches?.('video') ? container : container.querySelector('video');
   const img = container.matches?.('img') ? container : container.querySelector('img');
   const svg = container.matches?.('svg') ? container : container.querySelector('svg');
-  if (vid) vid.addEventListener('loadeddata', () => finish(vid.currentSrc || vid.src), { once: true });
-  else if (img) finish(img.src);
-  else if (svg) finish('data:image/svg+xml;utf8,' + encodeURIComponent(svg.outerHTML));
+  if (vid || img) finish(vid || img);
+  else if (svg) {
+    const image = new Image();
+    finish(image);
+    image.src = 'data:image/svg+xml;utf8,' + encodeURIComponent(svg.outerHTML);
+  }
 }
 
 function applyWallpaper(container, data) {
+  syncHeroBlur(data);
   // 交叉淡入：旧壁纸先留在底层，新壁纸淡入完成后再移除，避免换壁纸闪黑
   for (const old of [...container.children]) setTimeout(() => old.remove(), 900);
   container.classList.toggle('wallpaper-default', !data);

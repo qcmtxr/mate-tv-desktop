@@ -8,10 +8,9 @@ const { clampInt } = require('./config');
 function createSystem({ getWindow, safeHandle, appRoot }) {
   const scriptPath = path.join(appRoot, 'scripts', 'sysinfo.ps1').replace('app.asar', 'app.asar.unpacked');
 
-  // 一个常驻 PowerShell 通道（scripts/sysinfo.ps1）替代历次 spawn：
-  // 冷启动一次（含 Add-Type 编译 COM 声明），此后每条查询/设置只需 stdin 写一行，毫秒级返回；
-  // 音量/亮度本质是 COM/WMI，koffi 无法调 vtable，这是不引入子进程风暴的最稳替代。
-  const sys = (() => {
+  // 常驻 PowerShell 通道（scripts/sysinfo.ps1）替代历次 spawn。网络/蓝牙与控制查询分走两条通道：
+  // 前者的慢查询不能把音量/亮度读取和设置堵在同一 stdin/stdout 队列尾部。
+  function createSysChannel() {
     let proc = null, buf = '', queue = [];
     const start = () => {
       proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -66,7 +65,9 @@ function createSystem({ getWindow, safeHandle, appRoot }) {
       },
       kill() { try { proc && proc.kill(); } catch { /* 已退出 */ } },
     };
-  })();
+  }
+  const sys = createSysChannel();
+  const controlSys = createSysChannel();
 
   // 实时网络状态：走常驻 sysinfo 通道的 net 命令（Get-NetConnectionProfile 免权限），
   // 不再每 30 秒 spawn 一次 PowerShell；30s 内复用结果 + 合并并发请求
@@ -102,8 +103,8 @@ function createSystem({ getWindow, safeHandle, appRoot }) {
       const [net, bt, vol, bri] = await Promise.all([
         networkInfo(),
         sys.request('bt', 15000),
-        sys.request('vol'),
-        sys.request('bri'),
+        controlSys.request('vol'),
+        controlSys.request('bri'),
       ]);
       quickCache = {
         net,
@@ -124,22 +125,21 @@ function createSystem({ getWindow, safeHandle, appRoot }) {
     return quickPending;
   }
   safeHandle('get-quick-state', () => {
-    // 首次启动尚未采集时返回占位值，不在这里触发采集（首次采集已延后，见 bindWindow）；
-    // 有过缓存且已过期时才顺带刷新（面板打开时拿到的就是新值）
-    if (!quickCache) return { net: { connected: false, unknown: true }, bt: false, volume: null, brightness: null };
-    return (Date.now() - quickCacheTs < 15000) ? quickCache : computeQuick();
+    // 旧值立即返回，刷新在后台进行并推送；打开面板不再等待 net/bt 慢查询。
+    if (!quickCache || Date.now() - quickCacheTs >= 15000) computeQuick();
+    return quickCache || { net: { connected: false, unknown: true }, bt: false, volume: null, brightness: null };
   });
   safeHandle('set-volume', (_e, v) => {
     const val = clampInt(v, 0, 100);
     if (val === null) return false; // 非数值：拒绝，避免 NaN|0 落到 0 把音量打成静音
     if (quickCache) quickCache.volume = val; // 立即回写，避免面板轮询拿旧值把滑杆弹回去
-    return sys.request('vol! ' + val, 4000);
+    return controlSys.request('vol! ' + val, 4000);
   });
   safeHandle('set-brightness', (_e, v) => {
     const val = clampInt(v, 0, 100);
     if (val === null) return false;
     if (quickCache) quickCache.brightness = val;
-    return sys.request('bri! ' + val, 4000);
+    return controlSys.request('bri! ' + val, 4000);
   });
 
   // 首次采集延后（避免登录瞬间窗口绘制、图标缓存与 PowerShell 启动抢 CPU）；
@@ -159,7 +159,7 @@ function createSystem({ getWindow, safeHandle, appRoot }) {
     win.on('show', () => { if (quickCache) computeQuick(); }); // 启动时的首次 show 不触发；之后从最小化恢复才刷新
   }
 
-  function kill() { sys.kill(); }
+  function kill() { sys.kill(); controlSys.kill(); }
   return { bindWindow, kill, networkInfo, computeQuick };
 }
 
