@@ -66,6 +66,15 @@ function createWin32({ screen, getWindow, isFullscreen }) {
   const GetWindowTextLengthW = user32.func('int __stdcall GetWindowTextLengthW(void *hwnd)');
   const GetWindowThreadProcessId = user32.func('uint32_t __stdcall GetWindowThreadProcessId(void *hwnd, uint32_t *pid)');
   const GetForegroundWindow = user32.func('void *__stdcall GetForegroundWindow()');
+  const GetWindowPlacement = user32.func('bool __stdcall GetWindowPlacement(void *hwnd, void *lpwndpl)');
+  // 窗口「正常态」面积：最小化窗口 GetWindowRect 只有 159×32 的图标位，
+  // 必须读 WINDOWPLACEMENT.rcNormalPosition（偏移 28）才是还原后的真实尺寸
+  function normalArea(hwnd) {
+    const b = Buffer.alloc(44);
+    b.writeUInt32LE(44, 0);
+    try { if (!GetWindowPlacement(hwnd, b)) return 0; } catch { return 0; }
+    return Math.max(0, b.readInt32LE(36) - b.readInt32LE(28)) * Math.max(0, b.readInt32LE(40) - b.readInt32LE(32));
+  }
   const SetForegroundWindow = user32.func('bool __stdcall SetForegroundWindow(void *hwnd)');
   const BringWindowToTop = user32.func('bool __stdcall BringWindowToTop(void *hwnd)');
   const SetFocus = user32.func('void *__stdcall SetFocus(void *hwnd)');
@@ -110,7 +119,7 @@ function createWin32({ screen, getWindow, isFullscreen }) {
   function activateRunningWindow(targetPath) {
     if (!targetPath || !/\.exe$/i.test(targetPath)) return false;
     const wanted = new Set([canonicalPath(targetPath)]);
-    let hit = null, hitTitled = null;
+    let hit = null, best = null, bestArea = 0;
     try {
       EnumWindows((hwnd) => {
         if (!hwnd || !IsWindowVisible(hwnd)) return true;
@@ -118,12 +127,16 @@ function createWin32({ screen, getWindow, isFullscreen }) {
         const winExe = processImageOf(hwnd);
         if (!winExe || !wanted.has(canonicalPath(winExe))) return true;
         if (!hit) hit = hwnd;
-        // 优先有标题的主窗口；无标题窗口保留兜底，不直接跳过（有些主窗口标题为空）
-        if (GetWindowTextLengthW(hwnd) > 0) { hitTitled = hwnd; return false; }
+        // 同进程可能有多个有标题窗口（如 Trae CN 62×62 辅助窗标题也叫 "Trae CN"）：
+        // 主窗口 = 正常态面积最大的有标题窗口，遍历全部候选再定，不取第一个
+        if (GetWindowTextLengthW(hwnd) > 0) {
+          const area = normalArea(hwnd);
+          if (area > bestArea) { bestArea = area; best = hwnd; }
+        }
         return true;
       }, 0);
     } catch { return false; }
-    hit = hitTitled || hit;
+    hit = best || hit;
     if (!hit) return false;
     try {
       const fg0 = GetForegroundWindow();

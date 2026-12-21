@@ -289,7 +289,10 @@ safeHandle('launch-app', async (_e, appPath, name) => {
   // 已运行的浏览器被最小化时，shell.openPath(快捷方式) 可能再开一个新窗口/实例：
   // 先按快捷方式目标 exe 找到同进程的可见窗口，还原并置前；找不到才正常启动。
   const launchTarget = apps.launchTargetOf(appPath);
-  if (launchTarget && activateRunningWindow(launchTarget)) return '';
+  const activated = launchTarget && activateRunningWindow(launchTarget);
+  // 唤醒/启动后补一次置底，避免还原竞态下桌面盖住应用
+  setTimeout(sendToBottom, 500);
+  if (activated) return '';
   return shell.openPath(appPath);
 });
 

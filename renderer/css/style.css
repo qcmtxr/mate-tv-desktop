@@ -412,14 +412,15 @@ body.wall-light #ext-clock, body.wall-top-light #ext-clock { color: var(--ink); 
 .mc-skip:active { transform: scale(.94); }
 .mc-play {
   width: 42px; height: 42px; border-radius: 50%;
-  background: rgba(255, 255, 255, .82); color: #151722;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .7);
+  /* 播放/暂停键回 L1 轻玻璃：与全局统一材质同参（26% 奶白底 + 白描边 + 双层 inset 高光），仅保留正圆轮廓与白图标 */
+  background: var(--glass-bg); border: var(--glass-border);
+  color: #fff; box-shadow: var(--glass-shadow);
 }
 .mc-play svg { width: 19px; height: 19px; }
-.mc-play:hover, .mc-play.tv-focus { transform: scale(1.08); background: rgba(255, 255, 255, .96); }
+.mc-play:hover, .mc-play.tv-focus { transform: scale(1.08); background: rgba(250, 250, 248, .42); }
 .mc-play:active { transform: scale(.94); }
 .mc-play:disabled { opacity: .45; cursor: default; }
-.mc-play:disabled:hover, .mc-play:disabled:active { transform: none; background: rgba(255, 255, 255, .82); }
+.mc-play:disabled:hover, .mc-play:disabled:active { transform: none; background: var(--glass-bg); }
 
 /* launcher 态：唱片 + 应用名/音乐库 + 整行「打开应用 / 打开音乐库」胶囊 */
 .home-music:not(.is-active) .mc-name { font-size: 24px; line-height: 32px; }
@@ -446,8 +447,8 @@ body.wall-light .home-music .mc-bar { background: rgba(28, 29, 36, .2); box-shad
 body.wall-light .home-music .mc-bar i { background: linear-gradient(90deg, #30323f, #15161d); }
 body.wall-light .home-music.is-active .mc-skip { background: rgba(28, 29, 36, .12); border-color: rgba(28, 29, 36, .2); color: var(--ink); box-shadow: none; }
 body.wall-light .home-music.is-active .mc-skip:hover, body.wall-light .home-music.is-active .mc-skip.tv-focus { background: rgba(28, 29, 36, .24); }
-body.wall-light .home-music.is-active .mc-play { background: #1c1d24; color: #fff; box-shadow: 0 6px 16px rgba(0, 0, 0, .22); }
-body.wall-light .home-music.is-active .mc-play:hover, body.wall-light .home-music.is-active .mc-play.tv-focus { background: #101116; }
+body.wall-light .home-music.is-active .mc-play { color: var(--ink); }
+body.wall-light .home-music.is-active .mc-play:hover, body.wall-light .home-music.is-active .mc-play.tv-focus { background: rgba(250, 250, 248, .5); }
 body.wall-light .home-music:not(.is-active) .mc-play[data-mode="open"] {
   background: rgba(28, 29, 36, .52); border-color: rgba(255, 255, 255, .26); color: #fff;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12);
@@ -1068,6 +1069,7 @@ body.glass-blur .home-wide, body.glass-blur .home-square, body.glass-blur .home-
 body.glass-blur .dock-group, body.glass-blur #hero, body.glass-blur #ext-panel,
 body.glass-blur .status-btn, body.glass-blur .avatar, body.glass-blur #ext-clock, body.glass-blur #scene-add,
 body.glass-blur #organize-bar,
+body.glass-blur .home-music.is-active .mc-play,
 body.glass-blur #drawer-panel, body.glass-blur #settings-panel, body.glass-blur #search-panel,
 body.glass-blur #control-pop, body.glass-blur #ctx-menu, body.glass-blur #mini-prompt {
   backdrop-filter: var(--glass-blur);
