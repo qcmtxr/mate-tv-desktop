@@ -21,6 +21,7 @@ static std::mutex qMu;
 static std::condition_variable qCv;
 static std::deque<Job> qControl;
 static std::deque<Job> qNet;
+static std::deque<Job> qBri;
 static std::atomic<bool> gStopping{false};
 
 static void runJob(const Job& j) {
@@ -35,9 +36,10 @@ static void runJob(const Job& j) {
   outLine("#" + j.id + " " + r);
 }
 
-static void worker(bool net) {
+// kind: 0=vol/setting, 1=net/bt, 2=bri（WMI 亮度查询串行时会拖慢音量，单独分线程）
+static void worker(int kind) {
   CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-  std::deque<Job>& q = net ? qNet : qControl;
+  std::deque<Job>& q = kind == 1 ? qNet : kind == 2 ? qBri : qControl;
   for (;;) {
     Job j;
     {
@@ -57,8 +59,9 @@ int main() {
   _setmode(_fileno(stdin), _O_BINARY);
   _setmode(_fileno(stdout), _O_BINARY);
   startMediaThread();
-  std::thread wc(worker, false);
-  std::thread wn(worker, true);
+  std::thread wc(worker, 0);
+  std::thread wn(worker, 1);
+  std::thread wb(worker, 2);
   std::string line;
   while (std::getline(std::cin, line)) {
     if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -78,9 +81,10 @@ int main() {
         j.arg = rest.substr(sp2 + 1);
       }
       bool isNet = (j.cmd == "net" || j.cmd == "bt");
+      bool isBri = (j.cmd == "bri" || j.cmd == "bri!");
       {
         std::lock_guard<std::mutex> lk(qMu);
-        (isNet ? qNet : qControl).push_back(j);
+        (isNet ? qNet : isBri ? qBri : qControl).push_back(j);
       }
       qCv.notify_all();
       continue;
@@ -94,5 +98,6 @@ int main() {
   stopMediaThread();
   if (wc.joinable()) wc.join();
   if (wn.joinable()) wn.join();
+  if (wb.joinable()) wb.join();
   return 0;
 }

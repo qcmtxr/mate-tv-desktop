@@ -100,10 +100,14 @@ function safeHandle(channel, handler) {
 
 
 // 多尺寸 ICO：高 DPI 下系统可选 16/24/32/48/256 原生帧，不再把 32px 位图放大
+let cachedAppIcon = null;
 function appIcon() {
-  const ico = path.join(__dirname, 'assets', 'tray.ico');
-  const png = path.join(__dirname, 'assets', 'tray.png');
-  return nativeImage.createFromPath(fs.existsSync(ico) ? ico : png);
+  if (!cachedAppIcon) {
+    const ico = path.join(__dirname, 'assets', 'tray.ico');
+    const png = path.join(__dirname, 'assets', 'tray.png');
+    cachedAppIcon = nativeImage.createFromPath(fs.existsSync(ico) ? ico : png);
+  }
+  return cachedAppIcon;
 }
 
 function createWindow() {
@@ -339,7 +343,9 @@ safeHandle('launch-app', async (_e, appPath, name) => {
   return shell.openPath(appPath);
 });
 
-safeHandle('open-music', () => { require('child_process').exec('explorer.exe shell:My Music'); });
+safeHandle('open-music', () => {
+  require('child_process').spawn('explorer.exe', ['shell:My Music'], { detached: true, stdio: 'ignore' }).unref();
+});
 safeHandle('get-device-info', () => ({ hostname: require('os').hostname(), username: require('os').userInfo().username }));
 // 版本号由主进程给出：设置页页脚不再靠手写常量，避免与 package.json 漂移
 safeHandle('get-version', () => app.getVersion());

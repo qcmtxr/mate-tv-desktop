@@ -85,22 +85,32 @@ function createSystem({ getWindow, safeHandle, helper }) {
 
   // 首次采集延后（避免登录瞬间窗口绘制、图标缓存与助手冷启动抢 CPU）；
   // 最小化到任务栏时没人看面板：跳过周期采集；聚焦 30s 一轮，失焦/最小化降为 3min 一轮。
+  let pollTimer = null;
   function bindWindow(win) {
     setTimeout(() => computeQuick(), 4000);
     const POLL_ACTIVE = 30000, POLL_IDLE = 3 * 60 * 1000;
-    let pollTimer = setInterval(pollTick, POLL_IDLE);
-    function pollTick() {
-      if (!win || win.isDestroyed()) return;
-      const visible = !win.isMinimized() && win.isFocused();
-      computeQuick();
-      clearInterval(pollTimer);
-      pollTimer = setInterval(pollTick, visible ? POLL_ACTIVE : POLL_IDLE);
+    function schedule(delay) {
+      pollTimer = setTimeout(() => {
+        pollTimer = null;
+        if (!win || win.isDestroyed()) return;
+        const visible = !win.isMinimized() && win.isFocused();
+        computeQuick();
+        schedule(visible ? POLL_ACTIVE : POLL_IDLE);
+      }, delay);
     }
-    win.on('focus', () => { clearInterval(pollTimer); pollTimer = setInterval(pollTick, POLL_ACTIVE); });
+    function reschedule(delay) {
+      if (pollTimer) clearTimeout(pollTimer);
+      schedule(delay);
+    }
+    schedule(POLL_IDLE);
+    win.on('focus', () => reschedule(POLL_ACTIVE));
     win.on('show', () => { if (quickCache) computeQuick(); }); // 启动时的首次 show 不触发；之后从最小化恢复才刷新
   }
 
-  function kill() { sys.kill(); controlSys.kill(); }
+  function kill() {
+    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+    sys.kill(); controlSys.kill();
+  }
   return { bindWindow, kill, networkInfo, computeQuick };
 }
 

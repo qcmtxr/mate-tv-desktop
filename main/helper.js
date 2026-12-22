@@ -40,6 +40,7 @@ function createHelper({ appRoot }) {
       try { msg = JSON.parse(line); } catch { return; }
       if (!msg || typeof msg !== 'object') return;
       sawValidLine = true;
+      failStreak = 0;
       if (msg.type === 'progress') { emit('progress', msg); return; }
       if (msg.unsupported) emit('unsupported', msg);
       emit('state', msg);

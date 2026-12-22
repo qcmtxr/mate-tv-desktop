@@ -384,7 +384,7 @@ body.wall-light #ext-clock, body.wall-top-light #ext-clock { color: var(--ink); 
   position: absolute; top: 0; left: 0; width: 30%; transition: none;
   animation: mc-indet 2.2s ease-in-out infinite;
 }
-@keyframes mc-indet { 0% { left: -32%; } 100% { left: 102%; } }
+@keyframes mc-indet { 0% { transform: translateX(-107%); } 100% { transform: translateX(340%); } }
 .mc-time {
   flex: none; width: 34px; font-size: 11.5px; line-height: 16px; font-weight: 500; letter-spacing: .01em;
   color: rgba(255, 255, 255, .84); font-variant-numeric: tabular-nums; white-space: nowrap;

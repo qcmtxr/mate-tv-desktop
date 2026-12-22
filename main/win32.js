@@ -123,12 +123,18 @@ function createWin32({ screen, getWindow, isFullscreen }) {
 
   // targetPath 为快捷方式解析出的目标 exe。按完整进程映像路径匹配可见顶层窗口（防止误唤醒同名 exe）；
   // 找到后还原并实际置前，只有前台窗口确实切到目标才返回 true，否则回退 shell.openPath。
+  const canonicalMemo = new Map();
   function canonicalPath(p) {
     const raw = String(p || '').trim();
     if (!raw) return '';
+    const hit = canonicalMemo.get(raw);
+    if (hit !== undefined) return hit;
     let out = raw;
     try { out = fs.realpathSync.native(raw); } catch { /* 文件不存在时仍按规范化路径比较 */ }
-    return path.win32.normalize(out).replace(/\\+$/, '').toLowerCase();
+    const key = path.win32.normalize(out).replace(/\\+$/, '').toLowerCase();
+    if (canonicalMemo.size > 2048) canonicalMemo.clear();
+    canonicalMemo.set(raw, key);
+    return key;
   }
   function activateRunningWindow(targetPath) {
     if (!targetPath || !/\.exe$/i.test(targetPath)) return false;
@@ -138,9 +144,9 @@ function createWin32({ screen, getWindow, isFullscreen }) {
       EnumWindows((hwnd) => {
         if (!hwnd || !IsWindowVisible(hwnd)) return true;
         if (GetWindow(hwnd, 4)) return true; // GW_OWNER：跳过弹层/附属窗
+        if (isShellWindow(hwnd)) return true; // 先排掉 shell/桌面窗口，避免无谓的 OpenProcess + realpath I/O
         const winExe = processImageOf(hwnd);
         if (!winExe || !wanted.has(canonicalPath(winExe))) return true;
-        if (isShellWindow(hwnd)) return true;
         const area = normalArea(hwnd);
         if (area > 0 && area < 10000) return true; // 1×1 辅助窗等：正常应用窗口远大于 100×100
         if (!hit) hit = hwnd;

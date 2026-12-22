@@ -199,6 +199,19 @@ function createApps({ app, getWindow, getSmoke, safeHandle, iconScheme }) {
   const SYS_ALIASES = new Set(['fileexplorer', 'explorer', 'settings', 'calculator', 'notepad', 'paint', 'mspaint', 'terminal', 'commandprompt', 'taskmanager', 'controlpanel']);
   function scanApps() {
     if (appScan.list && Date.now() - appScan.at < 5 * 60 * 1000) return appScan.list;
+    // TTL 过期后返回常驻旧列表并后台刷新：避免点图标时同步扫描 247 个 .lnk + 287 个注册表项阻塞主进程
+    if (appScan.list) {
+      if (!appScan.refreshing) {
+        appScan.refreshing = true;
+        setImmediate(() => {
+          try { doScanApps(); } finally { appScan.refreshing = false; }
+        });
+      }
+      return appScan.list;
+    }
+    return doScanApps();
+  }
+  function doScanApps() {
     const roots = [
       path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
       path.join(process.env.ProgramData || 'C:\\ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
@@ -310,7 +323,14 @@ function createApps({ app, getWindow, getSmoke, safeHandle, iconScheme }) {
   // （StringData 的 ICON_LOCATION，声明式纯净图标资源，无快捷方式小箭头）+ LinkTargetIDList
   // 原始 PIDL（IDList-only 快捷方式兜底用）。StringData 字符数有规范（cc 含结尾 null）与老
   // 安装器（cc 不含 null 且不写结束符）两种写法，按「cc-1 位置是否为 u16 0」自适应区分。
+  const lnkInfoMemo = new Map();
   function lnkInfo(p) {
+    if (lnkInfoMemo.has(p)) return lnkInfoMemo.get(p);
+    const info = parseLnkInfo(p);
+    lnkInfoMemo.set(p, info);
+    return info;
+  }
+  function parseLnkInfo(p) {
     try {
       const b = fs.readFileSync(p);
       if (b.length < 0x4c || b.readUInt32LE(0) !== 0x4c) return null;
@@ -392,7 +412,7 @@ function createApps({ app, getWindow, getSmoke, safeHandle, iconScheme }) {
     };
     return Buffer.concat([
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-      chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0)),
+      chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw, { level: 6 })), chunk('IEND', Buffer.alloc(0)),
     ]);
   }
 
@@ -435,9 +455,9 @@ function createApps({ app, getWindow, getSmoke, safeHandle, iconScheme }) {
     } finally { DestroyIcon(hicon); }
   }
 
-  // 资源文件第 index 帧（负数=资源 ID）→ PNG；256/48/32 逐级降级
+  // 资源文件第 index 帧（负数=资源 ID）→ PNG；96/48/32 逐级降级（渲染层最大 62px，96px 覆盖高 DPI）
   function iconPngFor(file, index = 0) {
-    for (const size of [256, 48, 32]) {
+    for (const size of [96, 48, 32]) {
       const phBuf = Buffer.alloc(8), pidBuf = Buffer.alloc(4);
       const hicon = PrivateExtractIconsW(file, index, size, size, phBuf, pidBuf, 1, 0) > 0 ? koffi.decode(phBuf, 0, 'void *') : null;
       if (!hicon || !Number(hicon)) continue;
@@ -516,9 +536,18 @@ function createApps({ app, getWindow, getSmoke, safeHandle, iconScheme }) {
   async function extractIcons(apps) {
     const crypto = require('crypto');
     // 提取算法版本：改图标链路（lnkInfo/关联解析/尺寸策略等）时 +1，目录与 hash 同时变化，旧缓存整体失效
-    const ICON_CACHE_VER = 3;
-    const outDir = path.join(app.getPath('userData'), `icon-cache-v${ICON_CACHE_VER}`);
+    const ICON_CACHE_VER = 4;
+    const userData = app.getPath('userData');
+    const outDir = path.join(userData, `icon-cache-v${ICON_CACHE_VER}`);
     fs.mkdirSync(outDir, { recursive: true });
+    // 清理旧版本图标缓存，只删本应用 userData 下严格匹配 icon-cache-vN 且非当前版本的目录
+    try {
+      for (const name of fs.readdirSync(userData)) {
+        if (!/^icon-cache-v\d+$/.test(name) || name === `icon-cache-v${ICON_CACHE_VER}`) continue;
+        const target = path.join(userData, name);
+        if (fs.statSync(target).isDirectory()) fs.rmSync(target, { recursive: true, force: true });
+      }
+    } catch { /* 旧缓存清理失败不影响启动 */ }
     const idOf = (p) => crypto.createHash('md5').update(`${ICON_CACHE_VER}|${p}`).digest('hex').slice(0, 12);
     iconCache = { dir: outDir, idOf, allowed: new Set(apps.map((a) => a.path.toLowerCase())) };
     const iconUrl = (p) => `${iconScheme}://icon/?p=${encodeURIComponent(p)}`;

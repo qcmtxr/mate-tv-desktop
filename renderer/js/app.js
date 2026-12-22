@@ -1575,7 +1575,19 @@ function buildDockRecent() {
   rec.title = rec.children.length ? '最近 30 分钟打开的应用（最多 3 个）' : '';
   $('#dock-sep').hidden = !rec.children.length;
 }
-setInterval(() => { buildDockRecent(); }, 30 * 1000);
+// 历史区只在项过期时需要定时刷新；数据变化已由 onUsageChanged 覆盖，不再每 30s 全量重建 DOM
+let dockRecentTimer = null;
+function scheduleDockRecent() {
+  if (dockRecentTimer) { clearTimeout(dockRecentTimer); dockRecentTimer = null; }
+  let next = Infinity;
+  for (const a of dockHistoryApps()) if (a.ts) next = Math.min(next, a.ts + HISTORY_WINDOW_MS);
+  if (!Number.isFinite(next)) return;
+  dockRecentTimer = setTimeout(() => {
+    dockRecentTimer = null;
+    buildDockRecent();
+    scheduleDockRecent();
+  }, Math.max(1000, next - Date.now() + 500));
+}
 function buildDock() {
   const freq = $('#dock-freq');
   syncZone(freq, dockFreqApps(), (app) => dockButton(app, 'freq'));
@@ -1593,6 +1605,7 @@ function buildDock() {
   }
   if (freq.lastElementChild !== all) freq.appendChild(all);
   buildDockRecent();
+  scheduleDockRecent();
 }
 function addDockApp(app) {
   materializeDock();
