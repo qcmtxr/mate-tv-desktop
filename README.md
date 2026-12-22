@@ -8,7 +8,7 @@
 
 | 平台 | 许可 | 当前版本 | 下载 |
 | --- | --- | --- | --- |
-| Windows 10 / 11 x64 | MIT + No-Claude | [v0.2.4](https://github.com/qcmtxr/mate-tv-desktop/releases/tag/v0.2.4) | [Releases](https://github.com/qcmtxr/mate-tv-desktop/releases/latest) |
+| Windows 10 / 11 x64 | MIT + No-Claude | [v0.2.5](https://github.com/qcmtxr/mate-tv-desktop/releases/tag/v0.2.5) | [Releases](https://github.com/qcmtxr/mate-tv-desktop/releases/latest) |
 
 ## 特性
 
@@ -49,9 +49,9 @@
 
 | 文件 | 说明 | 大小 |
 | --- | --- | --- |
-| `MateTV-Desktop-0.2.4-setup.exe` | NSIS 安装版，可选安装目录，带开始菜单 / 桌面快捷方式 | 约 141 MB |
-| `MateTV-Desktop-0.2.4-win.zip` | 免安装版，解压即用 | 约 173 MB |
-| `Source code (zip / tar.gz)` | 源码归档，对应 tag `v0.2.4` | — |
+| `MateTV-Desktop-0.2.5-setup.exe` | NSIS 安装版，可选安装目录，带开始菜单 / 桌面快捷方式 | 约 141 MB |
+| `MateTV-Desktop-0.2.5-win.zip` | 免安装版，解压即用 | 约 173 MB |
+| `Source code (zip / tar.gz)` | 源码归档，对应 tag `v0.2.5` | — |
 
 - 当前未配置代码签名，首次运行可能被 SmartScreen 拦截，选「更多信息 → 仍要运行」即可。
 - 配置、壁纸与图标缓存位于 `%APPDATA%/mate-tv-desktop/`（`config.json`、`wallpapers/`、`icon-cache-v3/`），不随仓库分发。
