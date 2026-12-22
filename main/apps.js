@@ -1,5 +1,5 @@
 'use strict';
-// 应用扫描与图标模块：开始菜单 .lnk 扫描、LNK 解析、koffi 直调 Win32 提取图标、iconMap 与缓存。
+// 应用扫描与图标模块：开始菜单 .lnk + 注册表卸载表补漏、LNK 解析、koffi 直调 Win32 提取图标、iconMap 与缓存。
 // 图标协议（matetv-icon://）与 launch-app 参数校验仍由 main.js 组合根负责；这里只提供文件定位与 pngEncode。
 const fs = require('fs');
 const path = require('path');
@@ -46,32 +46,157 @@ function createApps({ app, getWindow, getSmoke, safeHandle, iconScheme }) {
     return out;
   }
   // 开始菜单 Programs 混着卸载器 / 帮助文档 / 官网链接 / 安装目录等非应用 .lnk：
-  // 全部应用只保留可启动的程序入口。规则保守，只挡明确的非应用项，避免误伤真应用。
-  const JUNK_NAME = /卸载|uninstall(?:er|ation)?\b|\binstall(?:er|ation)?\b|帮助|官网|官方网站|手册|指南|使用说明|read ?me|release notes|getting started|quick ?start|user (?:manual|guide)|manuals?\b|installation guide|online help|help\b|documentation|module docs|language preferences|语言首选项|激活指导|^(?:activate|deactivate)\b|trial|试用|进入安装目录|最新版本|what'?s new|administrative tools|update service|licen[cs]e manager|bug report tool|platformexperienceshelper/i;
+  // 判断顺序以「解析出的目标」为准，只有目标不可判定（IDList-only / 缺失）时才退到名称与数据块规则，
+  // 避免"BCUninstaller"这类真应用名、或内嵌官网 URL 元数据把正常应用误杀。
+  // 卸载 / 安装词条要求两侧非字母数字，避免误杀 BCUninstaller 这类名称里含 uninstaller 的真应用
+  const JUNK_NAME = /卸载|(?<![a-z0-9])(?:uninstall|uninstaller|install|installer|installation)(?![a-z0-9])|帮助|官网|官方网站|手册|指南|使用说明|read ?me|release notes|getting started|quick ?start|user (?:manual|guide)|manuals?\b|installation guide|online help|help\b|documentation|module docs|language preferences|语言首选项|激活指导|^(?:activate|deactivate)\b|trial|试用|进入安装目录|最新版本|what'?s new|administrative tools|update service|licen[cs]e manager|bug report tool|platformexperienceshelper/i;
   const NON_APP_EXTS = new Set(['.chm', '.pdf', '.html', '.htm', '.txt', '.rtf', '.doc', '.docx', '.hlp', '.url']);
   const RUNNABLE_EXTS = new Set(['.exe', '.com', '.bat', '.cmd', '.msc', '.cpl', '.scr', '.lnk', '.appref-ms', '.ps1', '.vbs', '.js']);
+  const UNINSTALL_TARGET = /(?:^|[\\/])(?:unins\d*|uninstall|uninstaller)(?:\.exe)?$/i;
+  const URL_RE = /(?:https?:\/\/|steam:\/\/|ftp:\/\/)/i;
+  function resolveLnkTarget(p) {
+    const info = lnkInfo(p);
+    if (!info || !info.target) return '';
+    return info.target;
+  }
   function isJunkShortcut(name, p) {
+    let tgt = resolveLnkTarget(p);
+    if (!tgt) { // IDList-only 快捷方式：用 shell 解析原始 PIDL
+      const info = lnkInfo(p);
+      if (info && info.pidl && info.pidl.length > 6) {
+        const out = Buffer.alloc(2084);
+        try { if (SHGetPathFromIDListW(info.pidl, out)) tgt = readW(out) || ''; } catch { /* 解析失败按名称兜底 */ }
+      }
+    }
     if (JUNK_NAME.test(name)) return true;
-    const tgt = (lnkInfo(p) || {}).target || '';
+    let runnable = false;
     if (tgt) {
-      // 纯 URL 快捷方式（http(s)://、steam:// 等）；Windows 盘符路径不算协议
-      if (/^[a-z][a-z0-9+.-]+:/i.test(tgt) && !/^[a-z]:[\\/]/i.test(tgt)) return true;
       const ext = path.extname(tgt).toLowerCase();
+      // Windows 盘符路径不算协议；http(s)://、steam:// 等是网页/平台链接
+      if (/^[a-z][a-z0-9+.-]+:/i.test(tgt) && !/^[a-z]:[\\/]/i.test(tgt)) return true;
       if (NON_APP_EXTS.has(ext)) return true;
       try {
         const st = fs.statSync(tgt);
         if (st.isDirectory()) return true;
-        if (st.isFile() && RUNNABLE_EXTS.has(ext)) return false; // 有真实可执行目标 = 应用入口
-      } catch { /* 目标不存在/无权限：继续按数据块兜底判断 */ }
+        if (st.isFile() && RUNNABLE_EXTS.has(ext)) {
+          if (UNINSTALL_TARGET.test(tgt)) return true; // 名称本地化但目标就是卸载器
+          runnable = true;
+        }
+      } catch { /* 目标不存在/无权限：继续按数据块兜底 */ }
     }
-    try {
-      // 部分官网/网页交易书签只把 URL 嵌在 .lnk 数据块里（LinkInfo 解不出协议目标）
-      const b = fs.readFileSync(p);
-      const urlRe = /(?:https?:\/\/|steam:\/\/|ftp:\/\/)/i;
-      if (urlRe.test(b.toString('utf16le')) || urlRe.test(b.toString('latin1'))) return true;
-    } catch { /* 读失败留给后续图标/启动环节报错 */ }
+    // 只有目标不是已确认的可执行文件时，才用 .lnk 数据块里的 URL 判网页书签；
+    // 真应用的元数据里常带官网/帮助 URL，不能因此误杀
+    if (!runnable) {
+      try {
+        const b = fs.readFileSync(p);
+        if (URL_RE.test(b.toString('utf16le')) || URL_RE.test(b.toString('latin1'))) return true;
+      } catch { /* 读失败留给后续图标/启动环节报错 */ }
+    }
     return false;
   }
+  // 注册表的「添加 / 删除程序」是第二个应用来源：许多绿色版 / 开发工具 / 游戏只写卸载表，
+  // 不在开始菜单建快捷方式。与 .lnk 过滤同样坚持「目标优先」：先确认 DisplayIcon 指向真实
+  // 可启动的文件，再用 REG_JUNK_HARD 排除驱动、运行库、补丁这类明确非应用的类别。
+  // uninstall/installer/help/patch/manual/library 等词可能是真应用名的一部分或全部
+  // （BCUninstaller、HelpNDoc、Patch My PC），不再按名称硬杀；真正的卸载器 / 安装器目标由
+  // REG_BAD_EXE 拦截，没有可执行图标的条目在目标解析阶段直接跳过。
+  const REG_JUNK_HARD = new RegExp([
+    '驱动', 'driver package', 'redistributable',
+    '(?<![a-z0-9])runtime(?![a-z0-9])',
+    '\\.net\\b',
+    '(?<![a-z0-9])sdk(?![a-z0-9])',
+    'kb\\d{5,}', 'service pack', 'hotfix', 'prerequisite',
+    'setup support', 'support files', 'native client', 'odbc driver',
+    'update service', 'licen[cs]e manager', 'installation center',
+    '升级', '补丁', '运行库', '组件',
+    'visual c\\+\\+', 'visual basic for applications', 'teigha',
+    'add to path', 'bootstrap', '语言包', 'language pack',
+    '\\bcrt\\b', 'directx', 'anticheat', 'security update',
+    '^microsoft office\\b', '\\.msms\\b',
+  ].join('|'), 'i');
+  // setup 允许带任意前后缀（如 OneDriveSetup.exe、sdksetup.exe）：卸载表里的这类图标
+  // 往往是在线安装 / 自更新引导程序而非主程序入口
+  const REG_BAD_EXE = /(?:^|[\\/])(?:unins[\w-]*|uninstall[\w-]*|[\w-]*setup[\w-]*|msiexec|dpinst|installer|instmsi[\w-]*|officeclicktorun)\.exe$/i;
+  const REG_BAD_PATH = /[\\/](?:package cache|windows[\\/]installer)[\\/]/i;
+  // DisplayIcon 是图标资源位置，不一定是启动命令：只有可执行文件才能作为点击启动目标
+  const REG_LAUNCH_EXTS = new Set(['.exe', '.com', '.bat', '.cmd', '.msc', '.scr']);
+  function registryApps() {
+    const roots = [
+      [0x80000002, 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall'],
+      [0x80000002, 'SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall'],
+      [0x80000001, 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall'],
+    ];
+    const out = [];
+    const regStr = (root, sub, value) => {
+      try {
+        const buf = Buffer.alloc(2084);
+        const n = Buffer.alloc(4); n.writeUInt32LE(2084);
+        // flags=6：RRF_RT_REG_SZ(2) | RRF_RT_REG_EXPAND_SZ(4)，兼容可展开字符串值
+        if (RegGetValueW(root, sub, value, 6, null, buf, n) !== 0) return '';
+        return readW(buf) || '';
+      } catch { return ''; }
+    };
+    // 解析 DisplayIcon 为可启动目标：去掉首尾引号与 ",索引"（索引允许负数），展开 %VAR%。
+    // .ico 本身不能启动：仅当同名 .exe 真实存在时以该 exe 为启动路径、原 ico 为图标源；
+    // .dll 等非可执行资源（如图标资源 dll）返回 null，图标来源不等于应用入口。
+    const resolveRegTarget = (raw) => {
+      let icon = (raw || '').trim().replace(/^"|"$/g, '');
+      if (!icon) return null;
+      const ci = icon.lastIndexOf(',');
+      if (ci > 0 && /^-?\d+$/.test(icon.slice(ci + 1).trim())) {
+        icon = icon.slice(0, ci).replace(/^"|"$/g, '').trim();
+      }
+      icon = expandIconPath(icon) || icon;
+      if (!/^[a-z]:[\\/]/i.test(icon)) return null;
+      const ext = path.extname(icon).toLowerCase();
+      let exe = icon, iconSrc = null;
+      if (ext === '.ico') { exe = icon.slice(0, -4) + '.exe'; iconSrc = icon; }
+      else if (!REG_LAUNCH_EXTS.has(ext)) return null;
+      if (REG_BAD_EXE.test(exe) || REG_BAD_PATH.test(exe)) return null;
+      try { if (!fs.statSync(exe).isFile()) return null; } catch { return null; }
+      return { path: exe, icon: iconSrc };
+    };
+    for (const [root, base] of roots) {
+      let h = Buffer.alloc(8);
+      if (RegOpenKeyExW(root, base, 0, 0x20019, h) !== 0) continue;
+      const handle = h.readBigUInt64LE ? Number(h.readBigUInt64LE(0)) : h.readUInt32LE(0);
+      try {
+        const nameBuf = Buffer.alloc(512);
+        for (let i = 0; i < 600; i++) {
+          const len = Buffer.alloc(4); len.writeUInt32LE(256);
+          if (RegEnumKeyExW(handle, i, nameBuf, len, null, null, null, null) !== 0) break;
+          const key = nameBuf.toString('utf16le', 0, len.readUInt32LE(0) * 2);
+          if (!key) continue;
+          const sub = base + '\\' + key;
+          const display = regStr(root, sub, 'DisplayName').trim();
+          if (!display || display.length > 60) continue;
+          const target = resolveRegTarget(regStr(root, sub, 'DisplayIcon'));
+          if (!target) continue;
+          if (REG_JUNK_HARD.test(display)) continue;
+          // 展示名去掉尾部带点版本 / 架构后缀（"BCUninstaller 6.3.0.0" → "BCUninstaller"）；
+          // fullName 保留原始名称供去重，避免并排多版本被归一化合并
+          const name = display.replace(/\s+\d+(?:\.\d+)+.*$/, '').trim() || display;
+          out.push(target.icon
+            ? { name, fullName: display, path: target.path, icon: target.icon }
+            : { name, fullName: display, path: target.path });
+        }
+      } finally { try { RegCloseKey(handle); } catch { /* ignore */ } }
+    }
+    return out;
+  }
+  // 归一化只做大小写与分隔符收敛，必须保留数字：版本号是不同安装实例的身份信息，
+  // 删掉全部数字会把 "Visual Studio 2019/2022"、"Python 3.11/3.12"、"uVision4/5" 误判为重复
+  const normName = (s) => s.toLowerCase().replace(/[\s._\-—·()（）]/g, '');
+  // 仅用于注册表条目与开始菜单 / 系统应用的跨来源匹配：剥掉尾部括号架构与带可选 v 前缀的
+  // 点分版本（"WizTree v4.25"→"WizTree"、"Python 3.11.9 (64-bit)"→"Python"）。
+  // 不能用于注册表条目之间的互相判重，否则并排多版本会再次被合并。
+  const baseAppName = (s) => String(s)
+    .replace(/\s*[(（][^)）]*[)）]\s*$/g, '')
+    .replace(/[\s._-]+v?\d+(?:\.\d+)+(?:[\s._-].*)?$/i, '')
+    .replace(/[\s._-]+v\d+$/i, '')
+    .trim();
+  // Windows 在中文系统上也会附带英文版系统工具快捷方式，与 systemApps() 的中文项重复
+  const SYS_ALIASES = new Set(['fileexplorer', 'explorer', 'settings', 'calculator', 'notepad', 'paint', 'mspaint', 'terminal', 'commandprompt', 'taskmanager', 'controlpanel']);
   function scanApps() {
     if (appScan.list && Date.now() - appScan.at < 5 * 60 * 1000) return appScan.list;
     const roots = [
@@ -94,22 +219,39 @@ function createApps({ app, getWindow, getSmoke, safeHandle, iconScheme }) {
       }
     };
     roots.forEach(r => walk(r, 0));
-    const seen = new Set();
+    // 系统应用优先占位：放在列表最前，抽屉里打开就能看到，不用滚过几百个开始菜单项或靠搜索
+    const sysList = systemApps();
+    const seen = new Set(), seenNorm = new Set(), seenExe = new Set();
+    for (const s of sysList) {
+      seen.add(s.name.toLowerCase()); seenNorm.add(normName(s.name));
+      seenExe.add(s.path.toLowerCase());
+    }
     const list = apps.filter(a => {
       if (!a.name || isJunkShortcut(a.name, a.path)) return false;
-      const k = a.name.toLowerCase();
-      if (seen.has(k)) return false;
-      seen.add(k);
+      const k = a.name.toLowerCase(), nk = normName(a.name);
+      if (seen.has(k) || seenNorm.has(nk) || SYS_ALIASES.has(nk)) return false;
+      const t = resolveLnkTarget(a.path);
+      // 多个快捷方式可共用同一个 exe（cmd.exe / powershell.exe 带不同参数），
+      // 不能按目标 exe 去重；系统英文别名已由 SYS_ALIASES 处理，注册表补充才用 seenExe 去重
+      if (t) seenExe.add(t.toLowerCase());
+      seen.add(k); seenNorm.add(nk);
       return true;
     });
-    // 合并系统应用：同名（开始菜单已有快捷方式）或同路径不重复，扫描到的快捷方式优先；
-    // 放在列表最前，抽屉里打开就能看到，不用滚过几百个开始菜单项或靠搜索
-    const sysList = [];
-    for (const s of systemApps()) {
-      const k = s.name.toLowerCase(), pk = s.path.toLowerCase();
-      if (seen.has(k) || list.some(a => a.path.toLowerCase() === pk)) continue;
-      seen.add(k);
-      sysList.push(s);
+    // 注册表补充：完整名称（含版本数字）作为注册表条目之间的去重身份，避免并排多版本
+    // 互相合并；去版本的 baseAppName 只与「扫描开始菜单后固化的」menuNames/menuNorm 做
+    // 跨来源版本容忍匹配，不参与注册表条目之间的判重。同目标 exe 仍直接判重。
+    const menuNames = new Set(seen), menuNorm = new Set(seenNorm);
+    for (const r of registryApps()) {
+      const fullDisplay = r.fullName || r.name;
+      const fullK = fullDisplay.toLowerCase();
+      const nkFull = normName(fullDisplay);
+      const baseDisplay = baseAppName(fullDisplay);
+      const nkBase = normName(baseDisplay);
+      const pk = r.path.toLowerCase();
+      if (seen.has(fullK) || seenNorm.has(nkFull) || seenExe.has(pk)) continue;
+      if (menuNames.has(baseDisplay.toLowerCase()) || menuNorm.has(nkBase)) continue;
+      seen.add(fullK); seenNorm.add(nkFull); seenExe.add(pk);
+      list.push(r);
     }
     const merged = [...sysList, ...list];
     appScan = { at: Date.now(), list: merged };
@@ -145,6 +287,9 @@ function createApps({ app, getWindow, getSmoke, safeHandle, iconScheme }) {
   const ExpandEnvironmentStringsW = kernel32.func('uint32_t __stdcall ExpandEnvironmentStringsW(const wchar_t *lpSrc, void *lpDst, uint32_t nSize)');
   const advapi32 = koffi.load('advapi32.dll');
   const RegGetValueW = advapi32.func('long __stdcall RegGetValueW(uintptr_t hkey, const wchar_t *lpSubKey, const wchar_t *lpValue, uint32_t dwFlags, void *pdwType, void *pvData, void *pcbData)');
+  const RegOpenKeyExW = advapi32.func('long __stdcall RegOpenKeyExW(uintptr_t hkey, const wchar_t *lpSubKey, uint32_t ulOptions, uint32_t samDesired, void *phkResult)');
+  const RegEnumKeyExW = advapi32.func('long __stdcall RegEnumKeyExW(uintptr_t hkey, uint32_t dwIndex, void *lpName, void *lpcchName, void *lpReserved, void *lpClass, void *lpcchClass, void *lpftLastWriteTime)');
+  const RegCloseKey = advapi32.func('long __stdcall RegCloseKey(uintptr_t hkey)');
   const MultiByteToWideChar = kernel32.func('int __stdcall MultiByteToWideChar(uint32_t CodePage, uint32_t dwFlags, void *lpMultiByteStr, int cbMultiByte, void *lpWideCharStr, int cchWideChar)');
   koffi.struct('ICONINFO', { fIcon: 'int32', xHotspot: 'uint32', yHotspot: 'uint32', hbmMask: 'void *', hbmColor: 'void *' });
   koffi.struct('SHFILEINFOW', { hIcon: 'void *', iIcon: 'int32', dwAttributes: 'uint32', szDisplayName: 'uint16[260]', szTypeName: 'uint16[80]' });
