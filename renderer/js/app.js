@@ -199,6 +199,11 @@ function fireMenu(el, e) {
 // ---------- 整理模式（TV 编辑页面） ----------
 function enterOrganize(quiet = false) {
   if (organizing) return;
+  // 进入整理态时丢弃进行中的切页手势：否则松手后还会翻页，场景也可能停在半路
+  if (drag) {
+    const s = drag.scene; drag = null;
+    if (s) { s.classList.add('swipe-settle'); s.style.transform = ''; setTimeout(() => s.classList.remove('swipe-settle'), 460); }
+  }
   organizing = true;
   document.body.classList.add('organizing');
   $('#organize-bar').hidden = false;
@@ -476,7 +481,9 @@ addEventListener('blur', () => { if (dragSess) finishDrag(); cancelPress(); }); 
 // 整理态下短按图标 = 选中（弹菜单，不启动应用）；点空白 = 完成整理
 document.addEventListener('click', (e) => {
   if (clickGuard) {
-    if (performance.now() < clickGuard.until && (e.target === clickGuard.el || clickGuard.el?.contains(e.target))) {
+    // 长按 / 横滑后的 click 可能落在按下节点的公共祖先上（浏览器按最近共同祖先派发），
+    // 所以除了「同元素 / 后代」还要拦「祖先」，否则会误启动应用
+    if (performance.now() < clickGuard.until && (e.target === clickGuard.el || clickGuard.el?.contains(e.target) || e.target?.contains?.(clickGuard.el))) {
       e.preventDefault(); e.stopPropagation(); clickGuard = null; return;
     }
     clickGuard = null;
@@ -519,11 +526,19 @@ $('#ob-done').addEventListener('click', () => exitOrganize());
 
 // ---------- 壁纸与时钟 ----------
 loadWallpaper($('#wallpaper'));
+// 时钟每秒 tick，但只有分钟/日期真的变了才写 DOM（否则每秒 4 次同值写入 = 无谓重绘）
+const clockText = {};
+const setClockText = (sel, text) => {
+  if (clockText[sel] === text) return;
+  clockText[sel] = text;
+  const el = $(sel);
+  if (el) el.textContent = text;
+};
 startClock(({ hh, mm, date, week, lunar }) => {
-  $('#clock').textContent = `${hh}:${mm}`;
-  $('#ext-clock').textContent = `${hh}:${mm}`; // 拓展页右上角小玻璃时钟
-  $('#dl-date').textContent = `${date}${week}`;
-  $('#dl-lunar').textContent = lunar;
+  setClockText('#clock', `${hh}:${mm}`);
+  setClockText('#ext-clock', `${hh}:${mm}`); // 拓展页右上角小玻璃时钟
+  setClockText('#dl-date', `${date}${week}`);
+  setClockText('#dl-lunar', lunar);
 });
 
 // ---------- 天气（日期线内） ----------
@@ -860,13 +875,22 @@ function sendMediaCommand(cmd) {
     }, 1300);
   }
 }
+// 音乐卡是单例节点：缓存引用。卡片被删除时节点只是移出 DOM（仍可复用），
+// 若每次都用 $('#home-music') 重新查询，节点移出后就永远取不回来，「恢复首页布局」会失效。
+let musicCardEl = null;
+function musicCard() {
+  if (!musicCardEl) musicCardEl = $('#home-music');
+  return musicCardEl;
+}
 // 音乐卡唯一渲染入口（宽卡 v5，无遮罩）：只做节点内容与状态类增量更新；进度另有 updateMusicProgress() 轻量路径
 function renderMusicCard() {
+  const card = musicCard();
+  // 卡片已从布局移除（用户删除了音乐卡）：跳过渲染，避免对已脱离 DOM 的节点取属性抛错
+  if (!card || !card.isConnected) return;
   const musicApp = currentMusicApp();
   const active = mediaActive();
   const playing = active && media.status === 'playing';
   const paused = active && media.status === 'paused';
-  const card = $('#home-music');
   const coverImg = $('#music-cover');
   const neutral = $('#music-neutral');
   const record = $('#music-record');
@@ -1346,7 +1370,7 @@ function buildHomeLayoutDom() {
   const row = $('#home-row');
   if (!row) return [];
   const layout = currentHomeLayout();
-  const music = $('#home-music');
+  const music = musicCard(); // 单例节点：即使当前不在 DOM 中也能按布局重新挂回
   const tpl = $('#tpl-card-folder');
   const existing = new Map([...row.querySelectorAll('.home-folder')].map(el => [el.dataset.cardId, el]));
   const keep = new Set();
@@ -2116,6 +2140,7 @@ const rubberX = (dx) => { const a = Math.abs(dx), lim = 160; return Math.sign(dx
 document.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
   if (organizing || dragSess) return; // 整理态由拖拽引擎接管，不触发切页
+  if (anyPanelOpen()) return; // 弹层是模态：打开时不响应切页手势
   if (e.target.closest('#dock, button, input, select, .mini-btn, .ext-cell, #drawer, #settings')) return;
   drag = { x: e.clientX, dx: 0, idx: pageIdx, v: 0, ts: performance.now(), moved: false, scene: null, src: e.target, pid: e.pointerId };
 });
@@ -2146,6 +2171,7 @@ document.addEventListener('pointercancel', (e) => { if (drag && e.pointerId !== 
 addEventListener('blur', () => { if (drag) endSwipe(false); }); // 指针移出窗口 / 失焦兜底，避免场景停在半路
 let wheelLock = 0;
 document.addEventListener('wheel', (e) => {
+  if (anyPanelOpen()) return; // 弹层打开时不切页
   if (Math.abs(e.deltaX) > 40 && Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
     const now = Date.now();
     if (now - wheelLock > 600) { wheelLock = now; switchPage(pageIdx + (e.deltaX > 0 ? 1 : -1)); }
@@ -2472,8 +2498,10 @@ document.addEventListener('keydown', (e) => {
       return;
     }
   }
-  if (e.key === 'PageDown') { e.preventDefault(); switchPage(pageIdx + 1); return; }
-  if (e.key === 'PageUp') { e.preventDefault(); switchPage(pageIdx - 1); return; }
+  if (e.key === 'PageDown' || e.key === 'PageUp') {
+    if (anyPanelOpen()) return; // 弹层是模态：打开时不切页
+    e.preventDefault(); switchPage(pageIdx + (e.key === 'PageDown' ? 1 : -1)); return;
+  }
   if (e.key === 'Home' && !anyPanelOpen() && tag !== 'INPUT' && tag !== 'TEXTAREA') {
     e.preventDefault(); switchPage(0); return;
   }
@@ -2510,8 +2538,15 @@ document.addEventListener('keyup', (e) => {
   const st = await window.desktop.getSettings();
   applySettings(st);
   populateSettings(st);
+  // 页脚版本号以主进程为准（HTML 里只是兜底初值），避免与 package.json 漂移
+  window.desktop.getVersion?.().then((v) => {
+    const foot = $('#settings-foot');
+    if (v && foot) foot.textContent = 'v' + v;
+  }).catch(() => {});
   startWeatherCycle(); // 卡片可见才启动天气刷新循环（已删除则不联网）
-  buildDock(); buildDrawer(); buildHome(); // 先用占位图标出首屏，不等图标提取
+  // 先用占位图标出首屏，不等图标提取；首屏构建异常不得中断后续的翻页与图标兜底
+  try { buildDock(); buildDrawer(); buildHome(); }
+  catch (e) { console.error('[home] initial build failed:', e); }
   switchPage(Math.min(cfg.lastPage || 0, pages().length - 1));
   // 图标兜底：主进程的 get-icons 会等到提取结束才返回，因此不依赖一次性的 icons-ready 广播是
   // 否被错过（缓存命中时它可能早于页面注册监听）；syncZoneIcons 只替换图标本体，重复调用无副作用

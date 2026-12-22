@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { writeWallpapers } = require('./wallpapers');
+const pkgVersion = require('../package.json').version; // 页脚版本号断言以 package.json 为准
 
 let ctx = null;                // main.js 注入的运行时上下文
 let iconsReadyPending = false;
@@ -476,6 +477,16 @@ function startSmoke(c) {
       const checks = {};
       try {
         await wait(500);
+        // 自备夹具（场景前置条件）：常用 9 项 + 影视 1 项。写配置后整页重载，让渲染层按新配置装配；
+        // 结束时由下方 orig 还原。缺应用时直接判失败，不让后续断言在空夹具上空转。
+        const scanned = JSON.parse(await js('window.desktop.getApps().then(a => JSON.stringify(a.map(x => x.path)))'))
+          .filter(p => /\.lnk$/i.test(p));
+        if (scanned.length < 10) throw new Error('folderdrag fixture needs >= 10 scanned .lnk apps, got ' + scanned.length);
+        config.folderApps = scanned.slice(0, 9);
+        config.videoApps = scanned.slice(9, 10);
+        saveConfig(config);
+        await new Promise((resolve) => { win.webContents.once('did-finish-load', resolve); win.webContents.reload(); });
+        await wait(1200);
         await js("document.querySelector('#wallpaper').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:300,clientY:600})); true");
         await wait(250);
         await js("(() => { const b=[...document.querySelectorAll('#ctx-menu .menu-item')].find(e=>e.textContent.includes('整理桌面')); if(b) b.click(); return !!b; })()");
@@ -992,6 +1003,11 @@ function startSmoke(c) {
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const cfgPath = path.join(app.getPath('userData'), 'config.json');
     const readLayout = () => { try { return JSON.parse(fs.readFileSync(cfgPath, 'utf8')).homeLayout || null; } catch { return null; } };
+    // 渲染层空引用（卡片被移出 DOM 后仍取属性）曾让「删除音乐卡」不可恢复：这里把这类报错纳入断言
+    const nullTypeErrors = [];
+    win.webContents.on('console-message', (_e, level, message) => {
+      if (level >= 3 && /TypeError|Cannot read properties of null/.test(message)) nullTypeErrors.push(String(message).slice(0, 160));
+    });
     const snap = async () => JSON.parse(await js(`(() => {
       const q = (s) => document.querySelector(s), row = q('#home-row');
       const video = q('#home-video'), folder = q('#home-folder');
@@ -1019,14 +1035,30 @@ function startSmoke(c) {
         await js("(() => { document.querySelector('#set-restore-cards').click(); return true; })()");
         await wait(700);
         const s2 = await snap(), c2 = readLayout();
+        // 回归：删除「音乐卡」→ 恢复默认布局必须把卡片找回来（单例节点曾因移出 DOM 后无法取回而失效）
+        await js("(() => { const el = document.querySelector('#home-music'); if (!el) return 'no-card'; el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: innerWidth / 2, clientY: innerHeight / 2 })); return 'menu'; })()");
+        await wait(350);
+        const musicMenu = JSON.parse(await js("JSON.stringify({ items: [...document.querySelectorAll('#ctx-menu .menu-item')].map(e => e.textContent), open: !!document.querySelector('#ctx-menu') })"));
+        await js("(() => { const b = [...document.querySelectorAll('#ctx-menu .menu-item')].find(e => e.textContent.includes('删除卡片')); if (b) b.click(); return !!b; })()");
+        await wait(700);
+        const s3 = await snap(), c3 = readLayout();
+        await js("(() => { document.querySelector('#set-restore-cards').click(); return true; })()");
+        await wait(700);
+        const s4 = await snap(), c4 = readLayout();
+        const dotsAfter = await js("document.querySelectorAll('#scene-bar .scene-dot').length");
         const checks = {
           initial: s0.order === 'home-music,home-video,home-folder' && s0.cols === 4 && s0.videoCols === 3 && s0.musicW === 570 && s0.heads === 0 && Array.isArray(c0) && c0.length === 3,
           menuRemoved: menu.open && menu.items.some(t => t.includes('删除卡片')),
           removed: s1.order === 'home-music,home-video' && s1.cols === 3 && Array.isArray(c1) && c1.length === 2,
           restored: s2.order === 'home-music,home-video,home-folder' && s2.cols === 4 && s2.videoCols === 3 && Array.isArray(c2) && c2.length === 3,
+          musicMenuRemoved: musicMenu.open && musicMenu.items.some(t => t.includes('删除卡片')),
+          musicRemoved: s3.order === 'home-video,home-folder' && s3.musicW === 0 && Array.isArray(c3) && c3.length === 2,
+          musicRestored: s4.order === 'home-music,home-video,home-folder' && s4.musicW === 570 && s4.cols === 4 && Array.isArray(c4) && c4.length === 3,
+          pageBarAlive: dotsAfter >= 1,
+          noNullTypeErrors: nullTypeErrors.length === 0,
         };
         const failed = Object.keys(checks).filter(k => !checks[k]);
-        console.log('[smoke] layout-state', JSON.stringify({ s0, c0: c0 && c0.map(c => c.id), s1, c1: c1 && c1.map(c => c.id), s2, c2: c2 && c2.map(c => c.id), menuItems: menu.items.length }));
+        console.log('[smoke] layout-state', JSON.stringify({ s0, c0: c0 && c0.map(c => c.id), s1, c1: c1 && c1.map(c => c.id), s2, c2: c2 && c2.map(c => c.id), s3, c3: c3 && c3.map(c => c.id), s4, c4: c4 && c4.map(c => c.id), menuItems: menu.items.length, dotsAfter, nullTypeErrors }));
         const result = { ...checks, all: failed.length === 0, failed };
         console.log('[smoke] layout-checks', JSON.stringify(result));
         recordSmokeChecks(result);
@@ -1148,7 +1180,7 @@ function startSmoke(c) {
         expect('pageRows', structure.pages.length === 3 && structure.pages.every(p => expectCats[p.cat] === p.rows), structure.pages);
         expect('noPageHead', structure.heads === 0, structure.heads);
         expect('controlIdsKept', structure.missingIds.length === 0, structure.missingIds);
-        expect('footSingleLine', structure.footText === 'v0.2.2' && structure.footOverflow === false, structure.footText);
+        expect('footSingleLine', structure.footText === 'v' + pkgVersion && structure.footOverflow === false, structure.footText);
         expect('resetRenamed', structure.resetLabel === '重置外观设置', structure.resetLabel);
 
         // ② 三页布局：文案单行/无孤字、不溢出、控件列对齐、行高统一
@@ -1680,6 +1712,7 @@ function startSmoke(c) {
     // 首页文件夹 3×3 + 页码指示条回归：影视/常用网格规格、"+" 的圆钮材质、与 Dock 的间距及全屏切换时的同步升降
     const js = (c) => win.webContents.executeJavaScript(c);
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const pagesBefore = JSON.stringify(config.pages || []); // 场景会临时补两个拓展页，结束时还原
     const geom = async () => JSON.parse(await js(`(() => {
       const box = (el) => { const b = el.getBoundingClientRect(); return { top: +b.top.toFixed(2), bottom: +b.bottom.toFixed(2), width: +b.width.toFixed(2), height: +b.height.toFixed(2) }; };
       const pill = document.querySelector('#scene-pill'), add = document.querySelector('#scene-add'), dock = document.querySelector('#dock'), bar = document.querySelector('#scene-bar');
@@ -1705,6 +1738,10 @@ function startSmoke(c) {
     })()`));
     setTimeout(async () => {
       try {
+        // 页码点需要 ≥3 个页面才能核对「所有点等高」：先补两个空拓展页，结束时还原
+        for (let i = 0; i < 2; i++) { await js("document.querySelector('#scene-add').click(); true"); await wait(400); }
+        await js("document.querySelectorAll('#scene-bar .scene-dot')[0].click(); true");
+        await wait(450);
         const g0 = await geom();
         // 首页左上时间卡片 / 拓展页右上小玻璃时钟
         const head = async () => JSON.parse(await js(`(() => {
@@ -1740,6 +1777,8 @@ function startSmoke(c) {
         await wait(900);
         const gOn = await geom();
         const gap = (g) => +(g.dock.top - g.bar.bottom).toFixed(2);
+        // 环境无法真正显隐任务栏时 --tb 不变，Dock 自然不动：此时该项无可验证，不计失败（记录在 state 里）
+        const tbChanged = gOff.tb !== gOn.tb;
         const checks = {
           videoGrid3x3: !!g0.videoGrid && g0.videoGrid.cols === 3 && g0.videoGrid.rows === 3,
           folderGrid3x3: !!g0.folderGrid && g0.folderGrid.cols === 3 && g0.folderGrid.rows === 3,
@@ -1765,14 +1804,16 @@ function startSmoke(c) {
             && headExt.extCount === ''
             && headExt.extEmpty === true && headExt.extAddBtn === true && headExt.extZone === 'ext',
           backToHomeTime: headBack.pageExt === false && headBack.heroShown === true && headBack.extShown === false,
-          fullscreenOffMovesDock: gOn.dock.top - gOff.dock.top > 1,
+          fullscreenOffMovesDock: tbChanged ? gOn.dock.top - gOff.dock.top > 1 : true,
           indicatorFollowsDock: Math.abs((gOn.dock.top - gOff.dock.top) - (gOn.bar.top - gOff.bar.top)) < 1 && Math.abs(gap(gOn) - gap(gOff)) < 1,
         };
-        console.log('[smoke] indicator-state', JSON.stringify({ g0, gOff, gOn, gapOn: gap(gOn), gapOff: gap(gOff), headHome, headExt, headBack }));
+        console.log('[smoke] indicator-state', JSON.stringify({ g0, gOff, gOn, gapOn: gap(gOn), gapOff: gap(gOff), tbOff: gOff.tb, tbOn: gOn.tb, tbChanged, headHome, headExt, headBack }));
         const failed = Object.keys(checks).filter(k => !checks[k]);
         const result = { ...checks, all: failed.length === 0, failed };
         console.log('[smoke] indicator-checks', JSON.stringify(result));
         recordSmokeChecks(result);
+        try { config.pages = JSON.parse(pagesBefore); saveConfig(config); }
+        catch (e) { console.error('[smoke] indicator restore failed', e && e.message); } // 还原失败必须可见，不能被静默吞掉
         console.log('[smoke] indicator done');
         quitSmoke(app);
       } catch (e) { console.error('[smoke] indicator failed', e); quitSmoke(app, true); }
@@ -2002,10 +2043,11 @@ function startSmoke(c) {
         // ④ preload API 面完整 + 退订后不再回调
         const apiRes = JSON.parse(await js(`(async () => {
           const d = window.desktop;
-          const expect = ${JSON.stringify(["getConfig","getApps","getIcons","launchApp","openPictures","openVideos","openMusic","getDeviceInfo","getNetworkInfo","getQuickState","onQuickState","setVolume","setBrightness","recordUsage","getUsage","removeUsage","onUsageChanged","onOpenSettings","getDisplayInfo","onDisplayChanged","onGlassChanged","getSettings","setSetting","clearWallpaper","onSettingsChanged","showOriginalDesktop","setPages","copyText","editAction","pickWallpaper","getWallpaperData","onWallpaperChanged","onIconsReady","getMediaState","onMediaState","mediaCommand","getLyrics"])};
+          const expect = ${JSON.stringify(["getConfig","getApps","getIcons","launchApp","openMusic","getDeviceInfo","getQuickState","onQuickState","setVolume","setBrightness","recordUsage","getUsage","removeUsage","onUsageChanged","onOpenSettings","getDisplayInfo","onDisplayChanged","getSettings","setSetting","clearWallpaper","onSettingsChanged","showOriginalDesktop","setPages","editAction","getVersion","pickWallpaper","getWallpaperData","getWallpaperPresets","setWallpaperPreset","onWallpaperChanged","onIconsReady","getMediaState","onMediaState","onMediaProgress","mediaCommand","getLyrics"])};
           const droppedNotif = ["pushNotification","getNotifications","clearNotifications","markNotificationsRead","onNotificationsChanged"].filter(k => k in d);
           const notifDom = ["#btn-notif","#notif-pop","#notif-badge"].filter(s => document.querySelector(s));
           const missing = expect.filter(k => typeof d[k] !== 'function');
+          const extra = Object.keys(d).filter(k => !expect.includes(k)); // 契约外多暴露的 API：不允许
           const onKeys = expect.filter(k => k.startsWith('on'));
           const noUnsub = onKeys.filter(k => { try { return typeof d[k](() => {}) !== 'function'; } catch (e) { return true; } });
           let hits = 0;
@@ -2016,10 +2058,11 @@ function startSmoke(c) {
           off();
           await d.setSetting('glow', true);
           await new Promise(r => setTimeout(r, 400));
-          return JSON.stringify({ missing, noUnsub, fired, afterUnsub: hits, droppedNotif, notifDom });
+          return JSON.stringify({ missing, extra, noUnsub, fired, afterUnsub: hits, droppedNotif, notifDom });
         })()`));
         const preloadChecks = {
           apiComplete: apiRes.missing.length === 0,
+          noExtraApis: apiRes.extra.length === 0,
           unsubFunctions: apiRes.noUnsub.length === 0,
           broadcastFired: apiRes.fired === 1,
           unsubscribeStops: apiRes.afterUnsub === 1,
@@ -2035,6 +2078,33 @@ function startSmoke(c) {
         quitSmoke(app);
       } catch (e) { console.error('[smoke] security failed', e); quitSmoke(app, true); }
     }, 9000);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_WINDOW_CLOSE) {
+    // 关窗回归：桌面层是常驻窗口，Alt+F4 / win.close() 必须收敛为最小化而不是销毁窗口
+    // （销毁会让进程变成僵尸：托盘与快捷键失效、任务栏仍隐藏、PowerShell 常驻）；真正退出仍须能退出。
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    setTimeout(async () => {
+      const checks = {};
+      try {
+        await wait(600);
+        checks.beforeVisible = win.isVisible() && !win.isDestroyed();
+        win.close(); // 等价于系统关窗（Alt+F4 / 任务栏关闭）
+        await wait(500);
+        checks.closeKeepsWindow = !win.isDestroyed();
+        checks.closeMinimizes = win.isMinimized();
+        win.restore(); win.show(); // 托盘「显示 MateTV 桌面」/ 快捷键同路径
+        await wait(500);
+        checks.restorable = !win.isDestroyed() && win.isVisible() && !win.isMinimized();
+        checks.rendererAlive = (await js('!!document.querySelector("#home-row")')) === true;
+        const result = { ...checks, all: Object.values(checks).every(Boolean) };
+        console.log('[smoke] window-close-checks', JSON.stringify(result));
+        recordSmokeChecks(result);
+        if (!result.all) { quitSmoke(app, true); return; }
+        // 真正退出必须不被 close 拦截：能退出即进程结束；4s 内没退出说明被拦住，判失败
+        app.quit();
+        setTimeout(() => { console.error('[smoke] window-close: app.quit() was blocked'); app.exit(3); }, 4000);
+      } catch (e) { console.error('[smoke] window-close failed', e); quitSmoke(app, true); }
+    }, 2600);
   } else if (process.env.SMOKE_TEST) {
     const pagesBefore = JSON.stringify(config.pages || []);
     const click = (fx, fy) => {

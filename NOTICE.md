@@ -7,7 +7,7 @@
 | 资产 | 位置 | 授权与说明 |
 | --- | --- | --- |
 | HarmonyOS Sans SC 字体（3 个字重 TTF） | `renderer/fonts/*.ttf` | Copyright 2021 Huawei Device Co., Ltd. 依据 **HarmonyOS Sans Fonts License Agreement** 随软件捆绑分发，协议原文见 `renderer/fonts/LICENSE.txt`。该协议允许随软件分发未修改副本、要求保留版权声明与协议，并**禁止单独分发字体**。本项目仅将字体作为界面渲染资源随附，不单独提供字体下载。 |
-| HarmonyOS 图标矢量路径 | `renderer/js/hmos-icons.js` | 由 `tools/extract-hmos-icons.js` 从 HarmonyOS Icons 设计稿提取，版权归华为所有，仅用于本机界面还原演示。如需公开分发或商用，请自行替换为自有或已获授权的图标。 |
+| HarmonyOS 图标矢量路径 | `renderer/js/hmos-icons.js` | 由 `tools/extract-hmos-icons.js` 从 HarmonyOS Icons 设计稿提取，版权归华为所有。**本仓库与 Releases 公开分发该文件**（应用内用于界面图标渲染），未获华为授权，公开分发存在权利风险。如需合规分发或商用，请自行替换为自有或已获授权的图标。 |
 | 内置壁纸（5 张 JPG） | `assets/wallpapers/*.jpg` | 来自「哲风壁纸」公开壁纸资源，由用户提供并允许随本项目使用；仅作为应用内置桌面背景，版权归原作者所有。如需公开商用请自行替换为已获授权素材。 |
 | 桌面布局 / 卡片比例 / 交互语义 | 代码注释与 `README.md` | 参考华为公开支持文档与公开资料，属事实性参考，未包含官方素材文件。 |
 
@@ -21,7 +21,7 @@
 
 - 繁简转换映射（`main/t2s.js`）：取自 **OpenCC** 的 `TSCharacters.txt` 与 `TSPhrases.txt`（Apache License 2.0，https://github.com/BYVoid/OpenCC ），在构建时整理为内嵌映射表；仅用于将歌词统一显示为简体中文，不含 OpenCC 程序代码。
 
-## 外部网络服务（仅运行时按需请求，主进程发起）
+## 外部网络服务（仅运行时按需请求）
 
 | 服务 | 用途 | 发送的数据 | 触发条件 |
 | --- | --- | --- | --- |
@@ -32,7 +32,7 @@
 | LRCLIB（lrclib.net） | 歌词匹配（主源） | 歌名、歌手、专辑、时长 | 播放态且设置中「在线歌词匹配」开启 |
 | 网易云音乐公开歌词接口（music.163.com） | 歌词匹配（LRCLIB 无结果时兜底） | 歌名、歌手（搜索词）与曲目 ID | 同上 |
 
-以上请求均由主进程发出，不携带账号、设备标识或使用记录；关闭「在线歌词匹配」后不发起任何歌词请求。各服务的可用性与数据政策由对应运营方控制，本项目不对其作任何担保。
+以上请求均不携带账号、设备标识或使用记录。其中**歌词两类由主进程发出；天气与 IP 定位四类由渲染进程（沙箱内的 Chromium）直接发出**，域名受 `renderer/index.html` 的 CSP `connect-src` 白名单限定。关闭「在线歌词匹配」后不发起任何歌词请求；删除「时间天气」卡片后不发起天气与定位请求。各服务的可用性与数据政策由对应运营方控制，本项目不对其作任何担保。
 
 ## 开源依赖
 

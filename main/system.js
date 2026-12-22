@@ -6,16 +6,18 @@ const { spawn } = require('child_process');
 const { clampInt } = require('./config');
 
 function createSystem({ getWindow, safeHandle, appRoot }) {
-  const scriptPath = path.join(appRoot, 'scripts', 'sysinfo.ps1').replace('app.asar', 'app.asar.unpacked');
+  const scriptPath = path.join(appRoot, 'scripts', 'sysinfo.ps1').replace(/([\\/])app\.asar([\\/])/, '$1app.asar.unpacked$2');
 
   // 常驻 PowerShell 通道（scripts/sysinfo.ps1）替代历次 spawn。网络/蓝牙与控制查询分走两条通道：
   // 前者的慢查询不能把音量/亮度读取和设置堵在同一 stdin/stdout 队列尾部。
   function createSysChannel() {
     let proc = null, buf = '', queue = [];
     const start = () => {
-      proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-      proc.stdout.setEncoding('utf8');
-      proc.stdout.on('data', (d) => {
+      const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      proc = p;
+      p.stdout.setEncoding('utf8');
+      p.stdout.on('data', (d) => {
+        if (proc !== p) return; // 旧进程迟到输出：超时解绑后不得再兑现给新队列
         buf += d;
         let i;
         while ((i = buf.indexOf('\n')) >= 0) {
@@ -26,14 +28,15 @@ function createSystem({ getWindow, safeHandle, appRoot }) {
           if (next) next.arm(); // 下一条等到真正轮到它才开始计时
         }
       });
-      proc.stderr.resume(); // 防止警告堆积撑爆管道
+      p.stderr.resume(); // 防止警告堆积撑爆管道
       const drop = () => {
+        if (proc !== p) return; // 旧进程退出：不要清掉新进程的状态
         const q = queue; queue = []; buf = ''; proc = null;
         q.forEach((j) => { clearTimeout(j.timer); j.resolve(null); });
       };
-      proc.on('exit', drop);
-      proc.on('error', drop);
-      return proc;
+      p.on('exit', drop);
+      p.on('error', drop);
+      return p;
     };
     return {
       request(cmd, timeout = 8000) {
@@ -47,8 +50,13 @@ function createSystem({ getWindow, safeHandle, appRoot }) {
             job.timer = setTimeout(() => {
               const i = queue.indexOf(job);
               if (i >= 0) queue.splice(i, 1);
+              resolve(null);
+              // 超时即视为该通道失效：立刻解绑并清队，避免迟到输出兑现给后续请求；下次请求自动重启
+              if (proc === p) {
+                const q = queue; queue = []; buf = ''; proc = null;
+                q.forEach((j) => { clearTimeout(j.timer); j.resolve(null); });
+              }
               try { p.kill(); } catch { /* 已退出 */ }
-              resolve(null); // 超时杀掉进程，下次请求自动重启，避免流错位
             }, timeout);
           };
           queue.push(job);
@@ -93,8 +101,6 @@ function createSystem({ getWindow, safeHandle, appRoot }) {
     })();
     return netPending;
   }
-  safeHandle('get-network-info', networkInfo);
-
   // ---------- 控制中心：快捷状态 / 音量 / 亮度 ----------
   let quickCache = null, quickCacheTs = 0, quickPending = null;
   function computeQuick() {

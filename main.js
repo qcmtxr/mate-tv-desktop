@@ -61,6 +61,8 @@ function getSmoke() {
 // ---------- 窗口 ----------
 let win = null;
 let tray = null;
+// 真正退出中（app.quit / 托盘「退出」）：此时允许窗口真正关闭；其余时候关窗一律收敛为最小化
+let quitting = false;
 // Win32 置底/铺屏/任务栏/显示信息（详见 main/win32.js；窗口创建仍在本文件）
 const win32 = createWin32({ screen, getWindow: () => win, isFullscreen: fullscreenOn });
 const { sendToBottom, fillScreen, displayInfo, setTaskbarHidden, resizeAll, applyFullscreen, activateRunningWindow } = win32;
@@ -148,6 +150,13 @@ function createWindow() {
     win.webContents.reload();
   });
   win.webContents.on('did-finish-load', () => { unresponsiveReloads = 0; });
+  // 桌面层是常驻窗口：Alt+F4 / 任务栏关闭不能销毁窗口（否则进程变成僵尸：托盘失效、任务栏仍隐藏、
+  // PowerShell 常驻），统一收敛为最小化；真正退出走托盘「退出」或 app.quit()（before-quit 置位 quitting）
+  win.on('close', (e) => {
+    if (quitting) return;
+    e.preventDefault();
+    if (!win.isMinimized()) win.minimize();
+  });
   win.on('closed', () => { win = null; });
 }
 
@@ -157,14 +166,6 @@ safeHandle('get-display-info', displayInfo);
 function currentSettings() {
   return buildSettings(config, app.getLoginItemSettings().openAtLogin);
 }
-function recordRecent(appPath, name) {
-  if (!isStr(name) || !name) return;
-  const recent = (config.recent || []).filter(r => r.path !== appPath);
-  recent.unshift({ path: appPath, name: stripCtrl(name).slice(0, MAX_NAME_LEN) });
-  config.recent = recent.slice(0, 4);
-  saveConfig(config);
-}
-
 function setSetting(key, val) {
   // 参数校验：按 key 分组白名单，非法值直接忽略（不落盘、不广播、不改托盘）
   if (SETTING_BOOL.has(key)) {
@@ -253,16 +254,12 @@ safeHandle('clear-wallpaper', () => {
 });
 safeHandle('show-original-desktop', () => { if (win) win.minimize(); });
 
-// ---------- 拓展页持久化 / 剪贴板 ----------
+// ---------- 拓展页持久化 ----------
 safeHandle('set-pages', (_e, pages) => {
   const list = sanitizePages(pages);
   if (list === null) return; // 非法结构：整体忽略，不覆盖已有拓展页
   config.pages = list;
   saveConfig(config);
-});
-safeHandle('copy-text', (_e, t) => {
-  if (!isStr(t)) return;
-  require('electron').clipboard.writeText(t.slice(0, 10000));
 });
 // 输入框右键编辑菜单（剪切 / 复制 / 粘贴 / 全选）：走 webContents 原生编辑命令，焦点元素由渲染层先还原
 safeHandle('edit-action', (e, action) => {
@@ -322,7 +319,6 @@ safeHandle('launch-app', async (_e, appPath, name) => {
         console.warn('[ipc] blocked uri scheme: ' + scheme[1]);
         return false;
       }
-      recordRecent(appPath, name);
       return shell.openExternal(appPath);
     }
   }
@@ -332,7 +328,6 @@ safeHandle('launch-app', async (_e, appPath, name) => {
     console.warn('[ipc] blocked path not in app scan: ' + appPath.slice(0, 120));
     return false;
   }
-  recordRecent(appPath, name);
   // 已运行的浏览器被最小化时，shell.openPath(快捷方式) 可能再开一个新窗口/实例：
   // 先按快捷方式目标 exe 找到同进程的可见窗口，还原并置前；找不到才正常启动。
   const launchTarget = apps.launchTargetOf(appPath);
@@ -343,10 +338,10 @@ safeHandle('launch-app', async (_e, appPath, name) => {
   return shell.openPath(appPath);
 });
 
-safeHandle('open-pictures', () => { require('child_process').exec('explorer.exe shell:My Pictures'); });
-safeHandle('open-videos', () => { require('child_process').exec('explorer.exe shell:My Video'); });
 safeHandle('open-music', () => { require('child_process').exec('explorer.exe shell:My Music'); });
 safeHandle('get-device-info', () => ({ hostname: require('os').hostname(), username: require('os').userInfo().username }));
+// 版本号由主进程给出：设置页页脚不再靠手写常量，避免与 package.json 漂移
+safeHandle('get-version', () => app.getVersion());
 
 // ---------- 系统通道与快捷状态（详见 main/system.js） ----------
 const system = createSystem({ getWindow: () => win, safeHandle, appRoot: __dirname });
@@ -369,6 +364,8 @@ if ((!config.usage || !Object.keys(config.usage).length) && config.recent?.lengt
   for (const r of config.recent) if (!isScheme(r.path) && !config.usage[r.path]) config.usage[r.path] = { name: r.name, count: 1, ts: 0 };
   saveConfig(config);
 }
+// 旧 recent 字段迁移完即丢弃：使用历史现在只由 record-usage 维护，不再双写
+if (config.recent) { delete config.recent; saveConfig(config); }
 safeHandle('record-usage', (_e, u) => {
   if (!u || typeof u !== 'object') return;
   const p = u.path, n = u.name;
@@ -476,6 +473,7 @@ if (!gotLock) {
   });
   app.on('window-all-closed', () => { /* 常驻托盘 */ });
   app.on('before-quit', () => {
+    quitting = true;
     system.kill();
     media.kill();
     if (fullscreenOn()) setTaskbarHidden(false); // 退出必须把任务栏还回去

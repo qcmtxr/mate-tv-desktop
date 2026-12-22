@@ -194,7 +194,10 @@ export function anyPanelOpen() {
 export function savePageFocus(idx) {
   const a = document.activeElement;
   if (!a || a === document.body || topPanel()) return;
-  const path = a.dataset?.path;
+  // 拓展页的 data-path 在 .ext-cell 容器上、可聚焦的是其内部 .ext-app 按钮：
+  // 取最近的带 data-path 的祖先作为记忆键，否则重建后元素失联、焦点恢复失效
+  const holder = a.dataset?.path ? a : a.closest?.('[data-path]');
+  const path = holder ? holder.dataset.path : undefined;
   pageMemory.set(idx, path ? { path } : { el: a });
 }
 
@@ -205,7 +208,9 @@ export function restorePageFocus(idx) {
   let el = null;
   if (m.path) {
     const esc = (window.CSS && CSS.escape) ? CSS.escape(m.path) : m.path;
-    el = q(`.scene.active [data-path="${esc}"]`) || q(`#dock [data-path="${esc}"]`);
+    const hit = q(`.scene.active [data-path="${esc}"]`) || q(`#dock [data-path="${esc}"]`);
+    // 命中容器（如 .ext-cell）时取其内部可聚焦控件；本身就是可聚焦元素则直接用
+    el = hit ? (hit.matches(LEAF) ? hit : hit.querySelector(LEAF)) : null;
   } else {
     el = m.el;
   }

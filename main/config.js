@@ -5,10 +5,10 @@ const path = require('path');
 const fs = require('fs');
 
 const MAX_PATH_LEN = 1024, MAX_NAME_LEN = 256, MAX_PAGES = 24, MAX_PAGE_APPS = 64;
-const SETTING_BOOL = new Set(['fullscreen', 'glass', 'glow', 'aiAgent', 'autostart', 'lyrics', 'showTimeWeather']);
-const SETTING_INT = new Set(['lastPage', 'defaultScene']);
+const SETTING_BOOL = new Set(['fullscreen', 'glass', 'glow', 'autostart', 'lyrics', 'showTimeWeather']);
+const SETTING_INT = new Set(['lastPage']);
 const SETTING_LIST = new Set(['removedCards', 'dockApps', 'folderApps', 'videoApps', 'musicApps']);
-const SETTING_DEFAULTS = { glass: false, glow: true, defaultScene: 'home', fullscreen: true, lyrics: true, showTimeWeather: true };
+const SETTING_DEFAULTS = { glass: false, glow: true, fullscreen: true, lyrics: true, showTimeWeather: true };
 
 const isStr = (v) => typeof v === 'string';
 const clampInt = (v, lo, hi) => (typeof v === 'number' && Number.isFinite(v)) ? Math.max(lo, Math.min(hi, Math.round(v))) : null;
@@ -112,11 +112,9 @@ function currentSettings(config, autostart) {
   return {
     glass: config.glass === true,
     glow: config.glow !== false,
-    defaultScene: config.defaultScene || SETTING_DEFAULTS.defaultScene,
     autostart: !!autostart,
     fullscreen: fullscreenOn(config),
     wallpaper: config.wallpaper || null,
-    aiAgent: config.aiAgent || null,
     pages: config.pages || [],
     homeLayout: Array.isArray(config.homeLayout) ? config.homeLayout : homeDefaultLayout(),
     removedCards: config.removedCards || [],

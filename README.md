@@ -117,7 +117,7 @@ npm run dist
 
 ## 隐私与网络请求
 
-所有网络请求均由主进程按需发起，不带账号、设备标识或使用记录；关闭「在线歌词匹配」后不再发起任何歌词请求。
+所有网络请求都按需发起，不带账号、设备标识或使用记录。**歌词请求由主进程发起；天气与 IP 定位由渲染进程（沙箱内的 Chromium）直接发起**，域名由 `renderer/index.html` 的 CSP `connect-src` 白名单限定。关闭「在线歌词匹配」后不再发起任何歌词请求；删除「时间天气」卡片后不再发起天气与定位请求。
 
 | 服务 | 用途 | 发送数据 | 触发条件 |
 | --- | --- | --- | --- |
@@ -125,6 +125,8 @@ npm run dist
 | BigDataCloud → GeoJS → ipapi.is | IP 反查城市 | 请求方出口 IP（服务端自然获取） | 天气定位，依次回退 |
 | LRCLIB | 歌词匹配（主源） | 歌名、歌手、专辑、时长 | 播放态且开启在线歌词匹配 |
 | 网易云音乐公开接口 | 歌词匹配（兜底） | 歌名、歌手（搜索词）、曲目 ID | 同上 |
+
+上表前两行（天气、IP 定位）在渲染进程发起，后两行（歌词）在主进程发起；除此之外应用不访问任何外部网络。
 
 应用图标从本机开始菜单快捷方式运行时提取，缓存于 `%APPDATA%/mate-tv-desktop/icon-cache-v3/`，不随仓库分发。
 
@@ -135,11 +137,11 @@ main.js  preload.js          主进程组合根 / contextBridge 安全桥
 main/                        主进程模块（apps / config / lyrics / media / system / t2s / win32）
 renderer/                    index.html、css/、js/（app / boot / data / focus / hmos-icons / lunar）、fonts/
 scripts/                     运行时与构建脚本（gen-icon.js、smtc.ps1、sysinfo.ps1）
-tools/                       一次性素材加工脚本（需自备设计资产，不参与运行与打包）
+tools/                       一次性素材加工脚本（需自备设计资产）+ check-syntax.js（npm run check 语法门禁，CI 使用）；均不参与运行与打包
 smoke/                       冒烟自检台（仅 SMOKE_TEST=1 时加载，不进打包）
 assets/  build/              托盘 / 应用图标（多尺寸 ICO + PNG）
 docs/                        截图、版本基线、开发记录与发布说明
-.github/workflows/build.yml  Windows CI（语法检查 + 打包产物上传）
+.github/workflows/build.yml  Windows CI（语法检查 + 非阻塞冒烟门禁 + 打包产物上传）
 ```
 
 开发过程稿、日志、dist 与本地用户数据不入库，见 `.gitignore`。

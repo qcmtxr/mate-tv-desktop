@@ -6,7 +6,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 function createMedia({ getWindow, safeHandle, appRoot, pngEncode }) {
-  const scriptPath = path.join(appRoot, 'scripts', 'smtc.ps1').replace('app.asar', 'app.asar.unpacked');
+  const scriptPath = path.join(appRoot, 'scripts', 'smtc.ps1').replace(/([\\/])app\.asar([\\/])/, '$1app.asar.unpacked$2');
   // SMOKE_MEDIA：用可控假数据验证播放态 UI、进度增量更新与命令链路，不启动真实子进程。
   const MEDIA_MOCK = (process.env.SMOKE_TEST && process.env.SMOKE_MEDIA) ? (() => {
     const px = Buffer.alloc(24 * 24 * 4);
@@ -59,6 +59,7 @@ function createMedia({ getWindow, safeHandle, appRoot, pngEncode }) {
   };
   const smtc = (() => {
     let proc = null, buf = '', stopped = false, restartTimer = null, apiUnsupported = false;
+    let failStreak = 0; // 连续启动失败次数：收到首条状态行清零；≥3 次不再重启，避免每 4s 冷启 PowerShell
     const sendState = (s) => mediaSend('media-state', s);
     const sendProgress = (p) => mediaSend('media-progress', p);
     const reset = () => {
@@ -86,6 +87,7 @@ function createMedia({ getWindow, safeHandle, appRoot, pngEncode }) {
           if (!line || line[0] !== '{') continue;
           let s;
           try { s = JSON.parse(line); } catch { continue; }
+          failStreak = 0; // 收到有效状态行：本轮工作进程是活的
           // 进度消息：只更新 pos/dur，绝不携带/重发封面
           if (s && s.type === 'progress') {
             mediaProgress = { pos: Math.max(0, Number(s.pos) || 0), dur: Math.max(0, Number(s.dur) || 0) };
@@ -127,7 +129,13 @@ function createMedia({ getWindow, safeHandle, appRoot, pngEncode }) {
         if (!exited) { exited = true; if (errTail.trim() && !stopped) console.error('[smtc] worker stderr:', errTail.trim()); }
         proc = null; buf = '';
         reset();
-        if (!stopped && !apiUnsupported) restartTimer = setTimeout(start, 4000); // 子进程异常退出：延迟重启
+        if (stopped || apiUnsupported) return;
+        failStreak += 1;
+        if (failStreak >= 3) {
+          console.error('[smtc] worker failed 3 times in a row; giving up restart (music card stays in launcher state)');
+          return;
+        }
+        restartTimer = setTimeout(start, 4000); // 子进程异常退出：延迟重启
       };
       p.on('exit', drop);
       p.on('error', (e) => { errTail += ' spawn-error: ' + e.message; drop(); });

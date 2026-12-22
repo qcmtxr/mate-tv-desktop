@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -47,3 +51,39 @@ jobs:
           path: dist/MateTV-Desktop-*-setup.exe
           if-no-files-found: error
           retention-days: 7
+
+  # 冒烟门禁：带断言的场景失败即非零退出。先作非阻塞信号（依赖 runner 的桌面会话与分辨率），
+  # 稳定后再改成阻塞；每个场景用独立 userData，不读写真实 %APPDATA%。
+  smoke:
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run gated smoke scenarios
+        shell: pwsh
+        run: |
+          Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+          $env:SMOKE_TEST = '1'
+          $env:SMOKE_NO_MEDIA = '1'
+          $env:SMOKE_USERDATA = Join-Path $env:RUNNER_TEMP 'matetv-smoke'
+          New-Item -ItemType Directory -Force -Path $env:SMOKE_USERDATA | Out-Null
+          $failed = @()
+          foreach ($s in 'SMOKE_SECURITY', 'SMOKE_SETTINGS', 'SMOKE_WEATHER', 'SMOKE_LAYOUT', 'SMOKE_WINDOW_CLOSE') {
+            Set-Item -Path "Env:$s" -Value '1'
+            & .\node_modules\electron\dist\electron.exe .
+            if ($LASTEXITCODE -ne 0) { $failed += "$s=$LASTEXITCODE" }
+            Remove-Item "Env:$s" -ErrorAction SilentlyContinue
+          }
+          if ($failed.Count) { Write-Output "SMOKE_FAILED: $($failed -join ', ')"; exit 1 }
+          Write-Output 'SMOKE_OK'

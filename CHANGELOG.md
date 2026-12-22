@@ -2,6 +2,28 @@
 
 本项目遵循语义化版本。0.1.x 及更早版本的逐次变更见仓库 Git Tags 与 GitHub Releases；以下从 0.2.0 起在此维护。
 
+## [Unreleased]
+
+### 修复
+
+- **删除「音乐卡」后可恢复且不再抛错**：音乐卡是单例节点，删除时只是移出 DOM，此前每次都用 `$('#home-music')` 重新查询，节点移出后永远取不回——「恢复首页布局」失效、`renderMusicCard()` 对空节点取 `classList` 抛 `TypeError`，重启后启动链路中断（页码指示条为空、无法切页 / 新建拓展页）。改为缓存节点引用 + 渲染前 `isConnected` 守卫 + 首屏构建异常不再中断翻页与图标兜底。`SMOKE_LAYOUT` 新增「删除→恢复音乐卡」与「无空引用报错」断言。
+- **Alt+F4 / 任务栏关闭不再产生僵尸进程**：桌面层是常驻窗口，此前关窗会销毁窗口但进程常驻（托盘与快捷键失效、任务栏可能保持隐藏、PowerShell 常驻）。改为非退出时拦截 `close` 并收敛为最小化，`before-quit` 置位后才允许真正关闭。新增 `SMOKE_WINDOW_CLOSE` 回归（关窗→最小化→可恢复→`app.quit()` 仍能退出）。
+- **sysinfo 通道超时竞态**：stdout 回调与 `drop` 增加进程代际校验，超时立即解绑并清队，避免迟到输出兑现给后续请求（此前可能出现亮度读到音量值）。
+- **SMTC 工作进程不再无界重启**：连续 3 次启动失败后停止重启（此前每 4s 冷启 PowerShell 并刷 stderr）；脚本路径只替换 `app.asar` 目录段。
+- **设置页版本号不再硬编码**：页脚改由主进程 `get-version` 提供，`SMOKE_SETTINGS` 断言改为比对 `package.json`（此前页脚与断言都锁在 v0.2.2，与实际 0.2.4 不一致）。
+
+### 变更
+
+- **移除渲染层从不调用的 IPC 通道**：`open-pictures`、`open-videos`、`get-network-info`、`copy-text` 与无发送方的 `glass-changed` 订阅；`SMOKE_SECURITY` 的 preload 契约新增「不得暴露契约外 API」检查。
+- **拓展页焦点记忆恢复**：焦点记忆键改取最近的 `data-path` 祖先（拓展页的 `data-path` 在 `.ext-cell` 上、可聚焦的是内部 `.ext-app`），切页往返后焦点不再丢失。
+- **时钟不再每秒写 DOM**：仅在分钟 / 日期 / 农历真的变化时写入，农历按日缓存（此前每秒 4 次同值写入）。
+- **手势边界收紧**：长按 / 横滑后的 `click` 若落在按下节点的祖先上也会被抑制（此前可能误启动应用）；进入整理态时丢弃进行中的切页手势；弹层（抽屉 / 设置 / 搜索 / 控制中心 / 小面板）打开时不再响应切页手势、滚轮与 `PageUp` / `PageDown`。
+- **清理遗留字段**：停止双写 `config.recent`（迁移完成后即删除），移除无读取方的 `aiAgent` / `defaultScene`。
+- **可访问性**：5 个设置开关补 `aria-label`；音乐卡与文件夹卡容器由 `role="button"` 改为 `role="group"`（内部含子按钮与进度条）。
+- **冒烟场景自足化**：`SMOKE_INDICATOR` 开始先补两个空拓展页（页码点需要 ≥3 页才能核对）、环境无法显隐任务栏（`--tb` 不变）时不再误判；`SMOKE_FOLDERDRAG` 自备「常用 9 项 + 影视 1 项」夹具（写配置后整页重载）。两者此前在干净 profile 上必然失败，结束时均还原配置。
+- **CI**：新增非阻塞 `smoke` job（`SECURITY` / `SETTINGS` / `WEATHER` / `LAYOUT` / `WINDOW_CLOSE`，独立 `SMOKE_USERDATA`）与并发取消。
+- 文档：README / NOTICE 更正「所有网络请求均由主进程发起」的表述（天气与 IP 定位实际在渲染进程发起）；NOTICE 如实标注 HarmonyOS 图标矢量已随仓库与 Releases 公开分发及权利风险；`tools/` 描述补上 `check-syntax.js`；CONTRIBUTING 的自检命令改为 PowerShell 写法。
+
 ## [0.2.4] - 2026-12-22
 
 ### 修复

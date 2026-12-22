@@ -15,12 +15,15 @@ docs/dev/
 /服务卡片设计资源-SKETCH/
 preview*.png
 crop-*.png
+preview*.miora
+.screenshots/
 *.bak
 *.tmp
 
 # 运行时用户数据 / 图标缓存（绝不提交）
 /userData/
 /userData-smoke-*/
+userData-smoke-*.txt
 /config.json
 icon-cache*/
 

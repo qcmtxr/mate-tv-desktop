@@ -28,22 +28,32 @@ ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ node node_modules/electr
 | `renderer/css/style.css` | 设计令牌、卡片 / Dock / 菜单 / 整理模式样式 |
 | `renderer/js/*.js` | 数据层、UI 组装、TV 交互内核、拖拽排序 |
 | `scripts/` | 运行时或构建期脚本（`gen-icon.js`、`sysinfo.ps1`） |
-| `tools/` | 一次性素材加工脚本，需自备设计资产，不参与运行与打包 |
+| `tools/` | 一次性素材加工脚本（需自备设计资产）+ `check-syntax.js`（`npm run check` 语法门禁，CI 使用）；均不参与运行与打包 |
 | `assets/`、`build/` | 托盘 / 应用图标资源 |
 | `docs/` | 截图、开发记录 |
 
 ## 提交前自检
 
-```bash
+```powershell
 npm run check                         # 全部 JS 语法检查（含主进程模块、冒烟与工具脚本）
 npm run gen-icon                      # 图标资源变更后重新生成多尺寸 ICO
-env -u ELECTRON_RUN_AS_NODE SMOKE_TEST=1 SMOKE_ORGANIZE=1 electron .   # 交互回归
-env -u ELECTRON_RUN_AS_NODE SMOKE_TEST=1 SMOKE_ICONS=1 electron .      # 图标全量提取与截图
-npm run dist                         # Windows 免安装目录版（dist/win-unpacked）
+npm run dist                          # dist/win-unpacked + MateTV-Desktop-<版本>-win.zip + -setup.exe
+```
+
+冒烟自检（PowerShell；本项目只支持 Windows，Linux/macOS 的 `env VAR=1` 写法无效）：
+
+```powershell
+Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue   # 必须清除，否则 Electron 当成 Node 直接退出
+$env:SMOKE_TEST = '1'; $env:SMOKE_NO_MEDIA = '1'
+$env:SMOKE_USERDATA = "$PWD\userData-smoke-local"                     # 隔离配置目录（已被 .gitignore 忽略）
+$env:SMOKE_LAYOUT = '1';  .\node_modules\electron\dist\electron.exe .  # 有断言、失败非零退出
+$env:SMOKE_WINDOW_CLOSE = '1'; .\node_modules\electron\dist\electron.exe .  # 关窗收敛为最小化
+$env:SMOKE_ICONS = '1'; .\node_modules\electron\dist\electron.exe .  # 图标全量提取与截图（无断言）
 ```
 
 > 本机环境若设置了 `ELECTRON_RUN_AS_NODE=1`，运行 Electron 前必须清除，否则不会启动 GUI。
-> 冒烟结束会自动退出并还原测试前的布局配置。
+> 冒烟结束会自动退出并还原测试前的布局配置；带断言的场景失败时以非零退出码结束，可直接用于 CI。
+> 建议始终带 `SMOKE_USERDATA` 指向仓库内独立目录（已被 `.gitignore` 忽略），避免读写真实 `%APPDATA%` 配置。
 
 改动交互时请同步更新 `README.md` 的交互矩阵；改动视觉请附一张 `docs/screenshots/` 下的截图。
 

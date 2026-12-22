@@ -2,17 +2,21 @@
 import { lunarDate } from './lunar.js';
 
 // ---------- 时钟 ----------
+let lunarKey = '', lunarText = '';
 export function startClock(onTick) {
   const tick = () => {
     const now = new Date();
     const week = ['日', '一', '二', '三', '四', '五', '六'][now.getDay()];
+    // 农历只在跨日时重算（每秒算一次是纯浪费）
+    const key = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+    if (key !== lunarKey) { lunarKey = key; lunarText = lunarDate(now); }
     onTick({
       hh: String(now.getHours()).padStart(2, '0'),
       mm: String(now.getMinutes()).padStart(2, '0'),
       ss: String(now.getSeconds()).padStart(2, '0'),
       date: `${now.getMonth() + 1}月${now.getDate()}日`,
       week: `周${week}`,
-      lunar: lunarDate(now),
+      lunar: lunarText,
       raw: now,
     });
   };
