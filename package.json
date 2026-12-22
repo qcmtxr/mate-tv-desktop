@@ -4,9 +4,12 @@
   "description": "MateTV 风格的 Windows 桌面美化程序（壁纸层嵌入 + 卡片式 Launcher）",
   "main": "main.js",
   "scripts": {
+    "prestart": "node scripts/build-helper.js --optional",
     "start": "electron .",
     "check": "node tools/check-syntax.js",
+    "build-helper": "node scripts/build-helper.js",
     "gen-icon": "node scripts/gen-icon.js",
+    "predist": "node scripts/build-helper.js --force",
     "dist": "electron-builder --publish never"
   },
   "build": {

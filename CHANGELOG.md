@@ -6,6 +6,13 @@
 
 ### 修复
 
+- **SMTC 封面恢复加载**：原生助手此前把 `RandomAccessStreamReference` 直接当成 `IRandomAccessStream`，查询接口失败导致封面始终为空；现先 `OpenReadAsync` 取得流，并修正 `IDataReader` vtable 顺序，改用 `ReadBuffer + IBufferByteAccess` 读取字节。真实网易云会话已验证 2084 字节 JPEG 封面正常进入音乐卡。
+- **媒体冒烟不再被本机播放器污染**：`MEDIA_MOCK` 下完全停止订阅真实 SMTC；此前系统通道拉起助手后，真实会话会覆盖假数据，导致 `SMOKE_MEDIA` 的播放态断言失败。
+
+### 变更
+
+- **系统与媒体链路切换为原生助手**：新增 `native/helper/` C++ 助手与 `main/helper.js` 客户端，单一 `matetv-helper.exe` 取代 `smtc.ps1` 和两个 `sysinfo.ps1` PowerShell 常驻进程；SMTC 状态 / 封面 / 进度 / 控制、音量 / 亮度 / 蓝牙 / 网络统一走带请求 id、独立超时和崩溃重启的行协议。旧 PowerShell 文件与 `MATETV_LEGACY_PS` 回退开关已删除；`prestart` / `predist` 自动构建，CI 的打包与冒烟任务均先构建助手。实测助手工作集约 21.2 MB、私有内存约 4.1 MB，旧三个 PowerShell 进程基线约为 298 MB / 213 MB。
+
 - **删除「音乐卡」后可恢复且不再抛错**：音乐卡是单例节点，删除时只是移出 DOM，此前每次都用 `$('#home-music')` 重新查询，节点移出后永远取不回——「恢复首页布局」失效、`renderMusicCard()` 对空节点取 `classList` 抛 `TypeError`，重启后启动链路中断（页码指示条为空、无法切页 / 新建拓展页）。改为缓存节点引用 + 渲染前 `isConnected` 守卫 + 首屏构建异常不再中断翻页与图标兜底。`SMOKE_LAYOUT` 新增「删除→恢复音乐卡」与「无空引用报错」断言。
 - **Alt+F4 / 任务栏关闭不再产生僵尸进程**：桌面层是常驻窗口，此前关窗会销毁窗口但进程常驻（托盘与快捷键失效、任务栏可能保持隐藏、PowerShell 常驻）。改为非退出时拦截 `close` 并收敛为最小化，`before-quit` 置位后才允许真正关闭。新增 `SMOKE_WINDOW_CLOSE` 回归（关窗→最小化→可恢复→`app.quit()` 仍能退出）。
 - **sysinfo 通道超时竞态**：stdout 回调与 `drop` 增加进程代际校验，超时立即解绑并清队，避免迟到输出兑现给后续请求（此前可能出现亮度读到音量值）。

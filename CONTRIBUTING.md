@@ -2,7 +2,7 @@
 
 ## 开发环境
 
-- Windows 10 / 11（x64）——主进程依赖 Win32 API 与 PowerShell，暂不支持其他平台
+- Windows 10 / 11（x64）——主进程依赖 Win32 API 与原生助手，暂不支持其他平台
 - Node.js 18+、npm
 - 建议开启 Windows 显示缩放 100%~150% 各测一遍（舞台使用 `zoom` 等比缩放）
 
@@ -27,7 +27,8 @@ ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ node node_modules/electr
 | `renderer/index.html` | DOM 骨架、SVG 图标遮罩定义 |
 | `renderer/css/style.css` | 设计令牌、卡片 / Dock / 菜单 / 整理模式样式 |
 | `renderer/js/*.js` | 数据层、UI 组装、TV 交互内核、拖拽排序 |
-| `scripts/` | 运行时或构建期脚本（`gen-icon.js`、`sysinfo.ps1`） |
+| `scripts/` | 运行时或构建期脚本（`gen-icon.js`、`build-helper.js`、`matetv-helper.exe`） |
+| `native/helper/` | 原生助手源码（系统信息与 SMTC 通道；`npm run build-helper` 构建） |
 | `tools/` | 一次性素材加工脚本（需自备设计资产）+ `check-syntax.js`（`npm run check` 语法门禁，CI 使用）；均不参与运行与打包 |
 | `assets/`、`build/` | 托盘 / 应用图标资源 |
 | `docs/` | 截图、开发记录 |

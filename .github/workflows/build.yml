@@ -30,6 +30,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Build native helper
+        run: npm run build-helper -- --force
+
       - name: Check JavaScript syntax
         run: npm run check
 
@@ -69,6 +72,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Build native helper
+        run: npm run build-helper -- --force
 
       - name: Run gated smoke scenarios
         shell: pwsh

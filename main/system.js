@@ -1,84 +1,19 @@
 'use strict';
-// 主进程系统通道：sysinfo.ps1 常驻 PowerShell、网络信息、控制中心快捷状态、音量/亮度与采集节拍。
-// 与媒体 SMTC 通道分开；仅接收注入的 getWindow/safeHandle/appRoot，不直接依赖 Electron。
-const path = require('path');
-const { spawn } = require('child_process');
+// 主进程系统通道：原生助手（matetv-helper.exe）、网络信息、控制中心快捷状态、音量/亮度与采集节拍。
+// 与媒体 SMTC 通道共享同一助手进程；仅接收注入的 getWindow/safeHandle/helper，不直接依赖 Electron。
 const { clampInt } = require('./config');
 
-function createSystem({ getWindow, safeHandle, appRoot }) {
-  const scriptPath = path.join(appRoot, 'scripts', 'sysinfo.ps1').replace(/([\\/])app\.asar([\\/])/, '$1app.asar.unpacked$2');
+function createSystem({ getWindow, safeHandle, helper }) {
+  // 助手请求层已负责慢查询排队、单请求超时、崩溃后延迟重启。
+  const sys = {
+    request(cmd, timeout = 8000) {
+      return helper ? helper.request(cmd, timeout) : Promise.resolve(null);
+    },
+    kill() {}, // 助手生命周期由 main.js 统一管理
+  };
+  const controlSys = sys;
 
-  // 常驻 PowerShell 通道（scripts/sysinfo.ps1）替代历次 spawn。网络/蓝牙与控制查询分走两条通道：
-  // 前者的慢查询不能把音量/亮度读取和设置堵在同一 stdin/stdout 队列尾部。
-  function createSysChannel() {
-    let proc = null, buf = '', queue = [];
-    const start = () => {
-      const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-      proc = p;
-      p.stdout.setEncoding('utf8');
-      p.stdout.on('data', (d) => {
-        if (proc !== p) return; // 旧进程迟到输出：超时解绑后不得再兑现给新队列
-        buf += d;
-        let i;
-        while ((i = buf.indexOf('\n')) >= 0) {
-          const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-          const job = queue.shift();
-          if (job) { clearTimeout(job.timer); job.resolve(line); }
-          const next = queue[0];
-          if (next) next.arm(); // 下一条等到真正轮到它才开始计时
-        }
-      });
-      p.stderr.resume(); // 防止警告堆积撑爆管道
-      const drop = () => {
-        if (proc !== p) return; // 旧进程退出：不要清掉新进程的状态
-        const q = queue; queue = []; buf = ''; proc = null;
-        q.forEach((j) => { clearTimeout(j.timer); j.resolve(null); });
-      };
-      p.on('exit', drop);
-      p.on('error', drop);
-      return p;
-    };
-    return {
-      request(cmd, timeout = 8000) {
-        return new Promise((resolve) => {
-          const p = proc || start();
-          const job = { resolve, timer: null };
-          // 超时只在轮到队首时才开始计时：排队等待不消耗 timeout，
-          // 否则慢查询（net/bt 各 ~6-8s）会把后面 vol/bri 的 8s 定时器耗光并误杀整个进程
-          job.arm = () => {
-            if (job.timer) return;
-            job.timer = setTimeout(() => {
-              const i = queue.indexOf(job);
-              if (i >= 0) queue.splice(i, 1);
-              resolve(null);
-              // 超时即视为该通道失效：立刻解绑并清队，避免迟到输出兑现给后续请求；下次请求自动重启
-              if (proc === p) {
-                const q = queue; queue = []; buf = ''; proc = null;
-                q.forEach((j) => { clearTimeout(j.timer); j.resolve(null); });
-              }
-              try { p.kill(); } catch { /* 已退出 */ }
-            }, timeout);
-          };
-          queue.push(job);
-          if (queue.length === 1) job.arm(); // 只有队首开始计时
-          try { p.stdin.write(cmd + '\n'); } catch {
-            const i = queue.indexOf(job);
-            if (i >= 0) queue.splice(i, 1);
-            clearTimeout(job.timer);
-            resolve(null);
-            const next = queue[0];
-            if (next) next.arm();
-          }
-        });
-      },
-      kill() { try { proc && proc.kill(); } catch { /* 已退出 */ } },
-    };
-  }
-  const sys = createSysChannel();
-  const controlSys = createSysChannel();
-
-  // 实时网络状态：走常驻 sysinfo 通道的 net 命令（Get-NetConnectionProfile 免权限），
-  // 不再每 30 秒 spawn 一次 PowerShell；30s 内复用结果 + 合并并发请求
+  // 实时网络状态：走助手 net 命令（Get-NetConnectionProfile 免权限）；30s 内复用结果 + 合并并发请求
   let netCache = null, netCacheTs = 0, netPending = null;
   function networkInfo() {
     if (netCache && Date.now() - netCacheTs < 30000) return Promise.resolve(netCache);
@@ -115,7 +50,7 @@ function createSystem({ getWindow, safeHandle, appRoot }) {
       quickCache = {
         net,
         bt: bt != null && +bt > 0,
-        // 注意 \d：PowerShell 输出的是数字，之前写成 /^d+$/ 永远匹配失败
+        // 注意 \d：助手输出的是数字，之前写成 /^d+$/ 永远匹配失败
         volume: vol != null && /^\d+$/.test(vol) ? +vol : null,
         brightness: bri != null && /^\d+$/.test(bri) ? +bri : null,
       };
@@ -148,7 +83,7 @@ function createSystem({ getWindow, safeHandle, appRoot }) {
     return controlSys.request('bri! ' + val, 4000);
   });
 
-  // 首次采集延后（避免登录瞬间窗口绘制、图标缓存与 PowerShell 启动抢 CPU）；
+  // 首次采集延后（避免登录瞬间窗口绘制、图标缓存与助手冷启动抢 CPU）；
   // 最小化到任务栏时没人看面板：跳过周期采集；聚焦 30s 一轮，失焦/最小化降为 3min 一轮。
   function bindWindow(win) {
     setTimeout(() => computeQuick(), 4000);

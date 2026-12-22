@@ -146,7 +146,7 @@ npm run dist
 main.js  preload.js          主进程组合根 / contextBridge 安全桥
 main/                        主进程模块（apps / config / lyrics / media / system / t2s / win32）
 renderer/                    index.html、css/、js/（app / boot / data / focus / hmos-icons / lunar）、fonts/
-scripts/                     运行时与构建脚本（gen-icon.js、smtc.ps1、sysinfo.ps1）
+scripts/                     运行时与构建脚本（gen-icon.js、build-helper.js、matetv-helper.exe）
 tools/                       一次性素材加工脚本（需自备设计资产）+ check-syntax.js（npm run check 语法门禁，CI 使用）；均不参与运行与打包
 smoke/                       冒烟自检台（仅 SMOKE_TEST=1 时加载，不进打包）
 assets/  build/              托盘 / 应用图标（多尺寸 ICO + PNG）、5 张内置壁纸

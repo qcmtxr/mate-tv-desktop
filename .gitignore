@@ -1,4 +1,6 @@
 # 依赖与构建产物
+/scripts/matetv-helper.exe
+/scripts/matetv-helper.exe.tmp.exe
 node_modules/
 dist/
 dist-pack/

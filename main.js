@@ -16,6 +16,7 @@ const { createMedia } = require('./main/media');
 const { createApps } = require('./main/apps');
 const { createSystem } = require('./main/system');
 const { createLyrics } = require('./main/lyrics');
+const { createHelper } = require('./main/helper');
 
 // 壁纸经自定义协议流式加载（注册必须在 app ready 之前）
 protocol.registerSchemesAsPrivileged([
@@ -344,10 +345,11 @@ safeHandle('get-device-info', () => ({ hostname: require('os').hostname(), usern
 safeHandle('get-version', () => app.getVersion());
 
 // ---------- 系统通道与快捷状态（详见 main/system.js） ----------
-const system = createSystem({ getWindow: () => win, safeHandle, appRoot: __dirname });
+const helper = createHelper({ appRoot: __dirname });
+const system = createSystem({ getWindow: () => win, safeHandle, helper });
 
 // ---------- 音乐卡：Windows SMTC 媒体会话（详见 main/media.js） ----------
-const media = createMedia({ getWindow: () => win, safeHandle, appRoot: __dirname, pngEncode: apps.pngEncode });
+const media = createMedia({ getWindow: () => win, safeHandle, pngEncode: apps.pngEncode, helper });
 
 // ---------- 歌词：LRCLIB 匹配（详见 main/lyrics.js；仅主进程联网） ----------
 createLyrics({ safeHandle, getConfig: () => config, version: app.getVersion() });
@@ -415,6 +417,8 @@ if (!gotLock) {
     installPresetWallpapers();
     // 自检强制清透态；SMOKE_KEEP_GLASS=1 保留启动配置（用于验证“启动即毛玻璃”的 GPU 路径）
     if (process.env.SMOKE_TEST && process.env.SMOKE_KEEP_GLASS !== '1') config.glass = false;
+    // 冒烟测试绝不隐藏真实任务栏：工作区变化会让 Windows 重排桌面图标
+    if (process.env.SMOKE_TEST) config.fullscreen = false;
     // 壁纸协议：流式响应 + ACAO（渲染层 <img/video crossorigin=anonymous> 画布取样需要）
     protocol.handle(WALLPAPER_SCHEME, async (req) => {
       try {
@@ -454,7 +458,7 @@ if (!gotLock) {
       apps.abortIcons(); // 别让等待图标的渲染层挂住
     });
     system.bindWindow(win); // 快捷状态：首次采集延后 4s + 聚焦/失焦采集节拍
-    media.start(); // 音乐卡：假数据进度或真实 SMTC（延后 5s 错开冷启动）
+    media.start(); // 音乐卡：假数据进度或真实 SMTC（原生助手推送）
     screen.on('display-metrics-changed', resizeAll);
     powerMonitor.on('resume', resizeAll);
     if (!globalShortcut.register('CommandOrControl+Alt+M', () => { if (win) { win.restore(); win.show(); win.focus(); sendToBottom(); } })) {
@@ -476,6 +480,7 @@ if (!gotLock) {
     quitting = true;
     system.kill();
     media.kill();
+    helper.kill();
     if (fullscreenOn()) setTaskbarHidden(false); // 退出必须把任务栏还回去
     configStore.flush();
   });
