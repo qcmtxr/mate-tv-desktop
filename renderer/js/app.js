@@ -547,7 +547,20 @@ function weatherIcon(code) {
 }
 
 let weatherTimer = 0;
+let timeWeatherOn = true; // 卡片可见性（applyTimeWeather 维护）：删除卡片后不再联网
+
+// 天气自动刷新循环：卡片被删除（showTimeWeather=false）时卡片隐藏，IP 定位与天气请求
+// 回来的数据无处展示，属于纯外网噪音——此时完全停手：不请求、不排下一轮。
+function stopWeatherCycle() {
+  if (weatherTimer) { clearTimeout(weatherTimer); weatherTimer = 0; }
+}
+function startWeatherCycle() {
+  stopWeatherCycle();
+  if (!timeWeatherOn) return; // 卡片已删除：不发起任何请求
+  refreshWeather();
+}
 async function refreshWeather() {
+  if (!timeWeatherOn) { stopWeatherCycle(); return; } // 卡片已删除：不发起任何请求
   let ok = false;
   try {
     const w = await fetchWeather();
@@ -559,20 +572,23 @@ async function refreshWeather() {
   } catch (e) {
     console.warn('weather failed:', e);
   }
-  clearTimeout(weatherTimer);
+  stopWeatherCycle();
+  if (!timeWeatherOn) return; // 期间被删除：不再排下一轮
   // 成功每 30 分钟刷新；三路定位/天气失败后 60 秒重试，不让一次断网锁死到下一轮
   weatherTimer = setTimeout(refreshWeather, ok ? 30 * 60 * 1000 : 60 * 1000);
 }
-refreshWeather();
 
 // 时间天气胶囊：长按 / 右键可删除（持久化到 showTimeWeather；恢复全部找回）
-let timeWeatherOn = true;
 function applyTimeWeather(on) {
-  timeWeatherOn = on !== false;
+  const next = on !== false;
+  const changed = next !== timeWeatherOn;
+  timeWeatherOn = next;
   const el = $('#hero');
   if (el) el.hidden = !timeWeatherOn;
   const mini = $('#ext-clock');
   if (mini) mini.hidden = !timeWeatherOn; // 小时间也跟随「删除时间天气」开关
+  // 只有可见性翻转才动刷新循环，避免每次设置广播都重拉一次天气
+  if (changed) { if (timeWeatherOn) startWeatherCycle(); else stopWeatherCycle(); }
 }
 function setTimeWeatherEnabled(on) {
   applyTimeWeather(on);
@@ -2494,6 +2510,7 @@ document.addEventListener('keyup', (e) => {
   const st = await window.desktop.getSettings();
   applySettings(st);
   populateSettings(st);
+  startWeatherCycle(); // 卡片可见才启动天气刷新循环（已删除则不联网）
   buildDock(); buildDrawer(); buildHome(); // 先用占位图标出首屏，不等图标提取
   switchPage(Math.min(cfg.lastPage || 0, pages().length - 1));
   // 图标兜底：主进程的 get-icons 会等到提取结束才返回，因此不依赖一次性的 icons-ready 广播是

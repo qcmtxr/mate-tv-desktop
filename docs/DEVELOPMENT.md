@@ -209,6 +209,7 @@ appstore/close/add/folder 九枚为 `renderer/js/hmos-icons.js`（currentColor �
 - 多壁纸玻璃回归：`SMOKE_TEST=1 SMOKE_GLASSWALL=1`（建议配独立 `SMOKE_USERDATA`）用自带的红 / 绿森林 / 白 / 黑四张合成壁纸走真实壁纸链路（`config.wallpaper` → `matetv-wallpaper://` 协议 → 渲染层重挂壁纸并重采亮度）：校验各壁纸下玻璃材质完全一致（不随壁纸漂移）、白壁纸自动触发 `body.wall-light` 且文字切墨色、红/绿/黑壁纸不误触发、开关开合各自 `blur(28px)` / `none`（产出 `preview-glasswall-<壁纸>-<状态>.png`；加 `SMOKE_GLASS_OLD=1` 会注入旧白色玻璃材质，额外产出「改造前」对照组）
 - 文件夹拖拽回归：`SMOKE_TEST=1 SMOKE_FOLDERDRAG=1`（需配置含常用 9 项 + 影视 1 项，建议独立 `SMOKE_USERDATA`）覆盖同区拖出再拖回不放大、影视项拖回不污染常用、已满目标换位、有空位跨区移动；结束后还原 `folderApps` / `videoApps`
 - 安全自检：`SMOKE_TEST=1 SMOKE_SECURITY=1`（建议配独立 `SMOKE_USERDATA`）校验 IPC 来源与参数边界、窗口导航与 preload 订阅生命周期：非扫描路径与非法协议一律拒绝且不调用 shell（自检期间桩掉 `shell.openPath/openExternal`，放行与拒绝都能观测但不真的启动程序）、扫描内 `.lnk` 与 `ms-settings:` 正常放行、`window.open` 不产生新窗口、非法 settings/pages/通知/使用记录/音量亮度被忽略且不污染 `config.json`、preload API 面完整且退订后不再回调
+- 天气请求回归：`SMOKE_TEST=1 SMOKE_WEATHER=1`（建议配独立 `SMOKE_USERDATA` 与 `SMOKE_NO_MEDIA=1`）用 `webRequest.onBeforeRequest` 统计渲染层对 4 个天气域名（open-meteo / bigdatacloud / geojs / ipapi.is）的出站请求发起次数：时间天气卡片被删除（`showTimeWeather=false`）时零请求、卡片可见时仍有定位与天气请求；另走真实交互路径——长按卡片菜单「删除时间天气」后卡片隐藏且停手，桌面空白菜单「恢复默认布局」后卡片回来并重新联网，菜单「刷新天气」仍能手动触发一次请求（截图落在 `SMOKE_USERDATA` 目录，不写仓库根）
 
 ## 音乐卡按 Service Widget 2×2 模板复核（2026-12-16）
 

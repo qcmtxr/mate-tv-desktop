@@ -1777,6 +1777,119 @@ function startSmoke(c) {
         quitSmoke(app);
       } catch (e) { console.error('[smoke] indicator failed', e); quitSmoke(app, true); }
     }, 2600);
+  } else if (process.env.SMOKE_TEST && process.env.SMOKE_WEATHER) {
+    // 天气网络请求回归：卡片可见 → 仍有 IP 定位/天气请求；卡片已删除（showTimeWeather=false）→ 零请求
+    // 口径：统计渲染层会话对 4 个天气域名的“出站请求发起次数”（webRequest.onBeforeRequest 计发起，
+    // 与网络是否连通无关），每次测量前整页重载，保证是“启动即请求”的同一口径。
+    const { session } = require('electron');
+    const HOSTS = ['api.open-meteo.com', 'api.bigdatacloud.net', 'get.geojs.io', 'api.ipapi.is'];
+    const hits = [];
+    let hooked = true;
+    try {
+      session.defaultSession.webRequest.onBeforeRequest((details, cb) => {
+        try { const u = new URL(details.url); if (HOSTS.includes(u.hostname)) hits.push(u.hostname + u.pathname); } catch (e) { /* 忽略非 URL */ }
+        cb({});
+      });
+    } catch (e) { hooked = false; console.error('[smoke-weather] hook failed', e.message); }
+    const js = (c) => win.webContents.executeJavaScript(c);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const original = JSON.stringify({
+      showTimeWeather: config.showTimeWeather,
+      homeLayout: config.homeLayout || null,
+      removedCards: config.removedCards || [],
+    });
+    const cap = async (name) => {
+      try { await captureFresh(win, undefined, path.join(app.getPath('userData'), name)); }
+      catch (e) { console.error('[smoke-weather] capture failed', e.message); }
+    };
+    const measure = (visible) => new Promise((resolve) => {
+      config.showTimeWeather = visible; saveConfig(config);
+      hits.length = 0;
+      const timer = setTimeout(() => resolve({ timedOut: true, hits: hits.slice() }), 25000);
+      win.webContents.once('did-finish-load', () => {
+        setTimeout(() => { clearTimeout(timer); resolve({ timedOut: false, hits: hits.slice() }); }, 2500);
+      });
+      win.webContents.reload();
+    });
+    // 长按 800ms 打开卡片菜单（与整理态同一套长按语义：按下→>800ms→菜单保留）
+    const longPress = async (sel) => {
+      await js(`(() => {
+        const el = document.querySelector('${sel}'); if (!el) return 'no-el';
+        const r = el.getBoundingClientRect();
+        el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0, pointerId: 7, pointerType: 'mouse' }));
+        return 'down';
+      })()`);
+      await wait(1100);
+      await js("document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, clientX: 0, clientY: 0, button: 0, pointerId: 7, pointerType: 'mouse' })); true");
+    };
+    const clickMenuItem = (text) => js(`(() => {
+      const b = [...document.querySelectorAll('#ctx-menu .menu-item')].find(x => x.textContent.includes(${JSON.stringify(text)}));
+      if (!b) return 'no-item'; b.click(); return 'clicked';
+    })()`);
+    setTimeout(async () => {
+      let result = { all: false };
+      try {
+        const hidden = await measure(false);  // ① 启动时卡片已删除（持久化配置）
+        await cap('smoke-weather-card-hidden.png');
+        const shown = await measure(true);    // ② 启动时卡片可见
+        await cap('smoke-weather-card-visible.png');
+        // ③ 交互路径：长按卡片 → 删除时间天气 → 卡片隐藏并写回配置；再从空白菜单恢复 → 卡片回来且重新联网
+        await longPress('#hero');
+        const menuText = await js("[...document.querySelectorAll('#ctx-menu .menu-item')].map(b => b.textContent).join('|')");
+        const delClick = await clickMenuItem('删除时间天气');
+        await wait(500);
+        const heroHidden = await js("document.querySelector('#hero').hidden === true");
+        const cfgAfterDelete = await js("(async () => (await window.desktop.getSettings()).showTimeWeather)()");
+        hits.length = 0;
+        await wait(1500);
+        const afterDeleteHits = hits.slice();
+        await js("document.querySelector('#wallpaper').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 280, clientY: 620 })); true");
+        await wait(400);
+        const restoreClick = await clickMenuItem('恢复默认布局');
+        await wait(1800);
+        const heroShown = await js("document.querySelector('#hero').hidden === false");
+        const cfgAfterRestore = await js("(async () => (await window.desktop.getSettings()).showTimeWeather)()");
+        const restoreHits = hits.slice();
+        await cap('smoke-weather-after-restore.png');
+        // ④ 手动刷新：卡片可见时长按菜单里的「刷新天气」仍应发起一次请求
+        await wait(2600); // 等恢复提示的 toast 收起，避免它盖住卡片吃掉 pointerdown
+        // 长按 800ms 会进入整理态（官方语义：整理态菜单靠短按触发），先 Esc 退出整理态再长按
+        await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true");
+        await wait(400);
+        await longPress('#hero');
+        const manualDiag = await js("JSON.stringify({ menu: !!document.querySelector('#ctx-menu'), organizing: document.body.classList.contains('organizing'), heroHidden: document.querySelector('#hero').hidden, toastHidden: document.querySelector('#toast').hidden })");
+        hits.length = 0; // 先清零再点击：fetch 在点击回调里同步发出，晚清零会把这次请求抹掉
+        const manualClick = await clickMenuItem('刷新天气');
+        await wait(1800);
+        const manualHits = hits.slice();
+        const checks = {
+          hooked,
+          hiddenNoRequest: hidden.hits.length === 0,
+          visibleHasRequest: shown.hits.length >= 1,
+          menuHasDelete: String(menuText).includes('删除时间天气'),
+          deleteApplied: delClick === 'clicked' && heroHidden === true && cfgAfterDelete === false,
+          noRequestAfterDelete: afterDeleteHits.length === 0,
+          restoreApplied: restoreClick === 'clicked' && heroShown === true && cfgAfterRestore === true,
+          requestAfterRestore: restoreHits.length >= 1,
+          manualRefreshWorks: manualClick === 'clicked' && manualHits.length >= 1,
+        };
+        result = { ...checks, all: Object.values(checks).every(Boolean), hidden: hidden.hits, shown: shown.hits, afterDeleteHits, restoreHits, manualHits, manualClick, manualDiag, menuText };
+        console.log('[smoke-weather] checks', JSON.stringify(result));
+        recordSmokeChecks(result);
+      } catch (e) {
+        console.error('[smoke-weather] failed', e);
+        recordSmokeChecks({ all: false });
+      }
+      try {
+        const o = JSON.parse(original);
+        config.showTimeWeather = o.showTimeWeather;
+        config.homeLayout = o.homeLayout;
+        config.removedCards = o.removedCards;
+        saveConfig(config);
+      } catch (e) { /* 还原失败不致命 */ }
+      console.log('[smoke-weather] done');
+      quitSmoke(app, !result.all);
+    }, 3000);
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_ICONS) {
     // 只跑图标全量提取 + 截图（由 extractIcons 回调收尾）
   } else if (process.env.SMOKE_TEST && process.env.SMOKE_SECURITY) {
