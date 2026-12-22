@@ -23,6 +23,7 @@
 - **冒烟场景自足化**：`SMOKE_INDICATOR` 开始先补两个空拓展页（页码点需要 ≥3 页才能核对）、环境无法显隐任务栏（`--tb` 不变）时不再误判；`SMOKE_FOLDERDRAG` 自备「常用 9 项 + 影视 1 项」夹具（写配置后整页重载）。两者此前在干净 profile 上必然失败，结束时均还原配置。
 - **CI**：新增非阻塞 `smoke` job（`SECURITY` / `SETTINGS` / `WEATHER` / `LAYOUT` / `WINDOW_CLOSE`，独立 `SMOKE_USERDATA`）与并发取消。
 - 文档：README / NOTICE 更正「所有网络请求均由主进程发起」的表述（天气与 IP 定位实际在渲染进程发起）；NOTICE 如实标注 HarmonyOS 图标矢量已随仓库与 Releases 公开分发及权利风险；`tools/` 描述补上 `check-syntax.js`；CONTRIBUTING 的自检命令改为 PowerShell 写法。
+- 文档：README 重写为当前产品形态（补齐跟手切页、文件夹重命名、控制中心 / 搜索 / 系统联动与关窗收敛等说明，新增「自检」小节）；`docs/screenshots/` 按当前源码全部重拍并补充控制中心、全局搜索截图，移除已过期的无封面 / 浅色壁纸 / 长标题图。
 
 ## [0.2.4] - 2026-12-22
 
