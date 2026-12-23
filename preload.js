@@ -35,6 +35,8 @@ contextBridge.exposeInMainWorld('desktop', {
   setPages: (pages) => ipcRenderer.invoke('set-pages', pages),
   editAction: (action) => ipcRenderer.invoke('edit-action', action),
   getVersion: () => ipcRenderer.invoke('get-version'),
+  checkUpdate: () => ipcRenderer.invoke('check-update'),
+  openReleasePage: () => ipcRenderer.invoke('open-release-page'),
   pickWallpaper: () => ipcRenderer.invoke('pick-wallpaper'),
   getWallpaperPresets: () => ipcRenderer.invoke('get-wallpaper-presets'),
   setWallpaperPreset: (id) => ipcRenderer.invoke('set-wallpaper-preset', id),

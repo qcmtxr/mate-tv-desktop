@@ -370,6 +370,9 @@ const media = createMedia({ getWindow: () => win, safeHandle, pngEncode: apps.pn
 // ---------- 歌词：LRCLIB 匹配（详见 main/lyrics.js；仅主进程联网） ----------
 createLyrics({ safeHandle, getConfig: () => config, version: app.getVersion() });
 
+// ---------- 检查更新：设置面板手动触发（详见 main/update.js；仅主进程联网） ----------
+require('./main/update').createUpdate({ safeHandle, version: app.getVersion(), getSmoke });
+
 // ---------- 使用历史（Dock 右区=曾经用过的应用；系统 URI 跳转不计入） ----------
 const isScheme = (p) => /^[a-z][a-z0-9+.-]+:/i.test(p);
 if (config.usage) {

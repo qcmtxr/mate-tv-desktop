@@ -2359,6 +2359,30 @@ $('#set-fullscreen').addEventListener('change', (e) => window.desktop.setSetting
 $('#set-lyrics').addEventListener('change', (e) => window.desktop.setSetting('lyrics', e.target.checked));
 $('#set-show-weather').addEventListener('change', (e) => window.desktop.setSetting('showTimeWeather', e.target.checked));
 $('#set-quit').addEventListener('click', () => window.desktop.quit());
+$('#set-check-update').addEventListener('click', async (e) => {
+  const btn = $('#set-check-update');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = '检查中…';
+  let r = null;
+  try { r = await window.desktop.checkUpdate(); } catch { /* 走失败分支 */ }
+  btn.disabled = false;
+  if (r && r.ok && r.available) {
+    btn.textContent = '发现新版';
+    showConfirm(e.clientX, e.clientY, {
+      title: '发现新版本 v' + r.latest,
+      desc: '当前 v' + r.current + '，前往 GitHub 下载安装包覆盖升级',
+      ok: '前往下载',
+      fn: () => window.desktop.openReleasePage(),
+    });
+  } else if (r && r.ok) {
+    btn.textContent = '已是最新';
+    toast('当前已是最新版本 v' + r.current);
+  } else {
+    btn.textContent = '重试';
+    toast('检查更新失败，请稍后重试');
+  }
+});
 $('#set-pick-wall').addEventListener('click', () => window.desktop.pickWallpaper());
 $('#set-default-wall').addEventListener('click', () => window.desktop.clearWallpaper());
 $('#set-show-desktop').addEventListener('click', () => { closeSettings(); window.desktop.showOriginalDesktop(); });

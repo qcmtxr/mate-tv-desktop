@@ -1160,7 +1160,7 @@ function startSmoke(c) {
         const structure = JSON.parse(await js(`(() => {
           const nav = [...document.querySelectorAll('.set-nav-item')].map(b => ({ cat: b.dataset.cat, label: b.textContent.trim(), active: b.classList.contains('is-active') }));
           const pages = [...document.querySelectorAll('.set-page')].map(p => ({ cat: p.dataset.cat, hidden: p.hidden, rows: p.querySelectorAll('.set-row').length }));
-          const ids = ['set-thumb','set-pick-wall','set-default-wall','set-glass','set-glow','set-organize','set-restore-cards','set-autostart','set-fullscreen','set-show-desktop','set-win-settings','set-win-network','set-win-bt','set-lyrics','set-show-weather','set-reset','set-quit'];
+          const ids = ['set-thumb','set-pick-wall','set-default-wall','set-glass','set-glow','set-organize','set-restore-cards','set-autostart','set-fullscreen','set-show-desktop','set-win-settings','set-win-network','set-win-bt','set-lyrics','set-show-weather','set-reset','set-check-update','set-quit'];
           const foot = document.querySelector('#settings-foot');
           return JSON.stringify({
             nav, pages,
@@ -1173,7 +1173,7 @@ function startSmoke(c) {
         })()`));
         console.log('[smoke-settings] structure', JSON.stringify(structure));
         const expectNav = JSON.stringify(['外观', '桌面', '系统与隐私']);
-        const expectCats = { appearance: 3, desktop: 4, system: 6 };
+        const expectCats = { appearance: 3, desktop: 4, system: 7 };
         expect('navLabels', JSON.stringify(structure.nav.map(x => x.label)) === expectNav, structure.nav);
         expect('navCats', JSON.stringify(structure.nav.map(x => x.cat)) === JSON.stringify(['appearance', 'desktop', 'system']), structure.nav);
         expect('navDefaultActive', structure.nav[0].active === true && structure.nav[1].active === false && structure.nav[2].active === false, structure.nav);
@@ -1318,6 +1318,17 @@ function startSmoke(c) {
         expect('restoreDefaultLayout', JSON.stringify(afterRestore.homeLayout) === JSON.stringify(expectDefault), afterRestore.homeLayout);
         expect('restoreRemovedAndWeather', JSON.stringify(afterRestore.removedCards) === '[]' && afterRestore.showTimeWeather === true, afterRestore);
         expect('restoreKeepsUserContent', afterRestore.wallpaper === prepared.wallpaper && JSON.stringify(afterRestore.pages) === JSON.stringify(prepared.pages) && afterRestore.glass === false && afterRestore.glow === true, afterRestore);
+
+        // ⑥ 检查更新：SMOKE_TEST 下走 mock，不触外网；按钮反馈与 toast 文案正确
+        await mouseSwitch('system');
+        await js("document.querySelector('#set-check-update').click(); true");
+        await wait(400);
+        const updateUI = JSON.parse(await js(`(() => {
+          const b = document.querySelector('#set-check-update'), t = document.querySelector('#toast');
+          return JSON.stringify({ label: b.textContent.trim(), disabled: b.disabled, toast: t.textContent.trim(), toastShown: !t.hidden });
+        })()`));
+        console.log('[smoke-settings] update', JSON.stringify(updateUI));
+        expect('updateCheckFeedback', updateUI.label === '已是最新' && updateUI.disabled === false && updateUI.toast.indexOf('当前已是最新版本') === 0, updateUI);
 
         // 还原配置
         await setS('glass', cfgOrig.glass);
