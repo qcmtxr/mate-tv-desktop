@@ -1,5 +1,5 @@
 'use strict';
-// 主进程 Win32 窗口辅助：koffi 窗口置底、铺满物理屏、任务栏显隐、显示信息与全屏应用。
+// 主进程 Win32 窗口辅助：koffi 窗口置底、铺满物理屏、任务栏自动隐藏、显示信息与全屏应用。
 // BrowserWindow/Tray 的创建仍留在 main.js；这里只持有注入的 screen/getWindow/isFullscreen。
 const koffi = require('koffi');
 const fs = require('fs');
@@ -8,10 +8,10 @@ const path = require('path');
 function createWin32({ screen, getWindow, isFullscreen }) {
   const user32 = koffi.load('user32.dll');
   const SetWindowPos = user32.func('bool __stdcall SetWindowPos(void* hwnd, void* after, int x, int y, int cx, int cy, uint32_t flags)');
-  // 隐藏任务栏用：FindWindowW 定位任务栏窗口，ShowWindow 切换显隐
   const FindWindowW = user32.func('void* __stdcall FindWindowW(const wchar_t* cls, const wchar_t* name)');
+  const IsWindowVisible = user32.func('bool __stdcall IsWindowVisible(void* hwnd)');
   const ShowWindow = user32.func('bool __stdcall ShowWindow(void* hwnd, int cmd)');
-  const SW_HIDE = 0, SW_SHOW = 5;
+  const SW_SHOW = 5, SW_RESTORE = 9;
   const HWND_BOTTOM = 1;
   const SWP_NOACTIVATE = 0x0010, SWP_SHOWWINDOW = 0x0040, SWP_NOMOVE = 0x0001, SWP_NOSIZE = 0x0002;
 
@@ -35,19 +35,50 @@ function createWin32({ screen, getWindow, isFullscreen }) {
 
   function displayInfo() {
     const d = screen.getPrimaryDisplay();
-    // --tb 只用于 Dock 的贴底偏移（全屏时任务栏藏起来 → 0，布局本体不依赖它）
+    // --tb 只用于 Dock 的贴底偏移（全屏时任务栏自动隐藏，工作区即整屏 → 0，布局本体不依赖它）
     const taskbar = isFullscreen() ? 0 : Math.max(0, d.size.height - d.workAreaSize.height);
     return { taskbar, width: d.size.width, height: d.size.height };
   }
 
-  // Shell_TrayWnd = 主任务栏；Shell_SrayWnd = 副屏任务栏
-  function setTaskbarHidden(hidden) {
+  // 任务栏「自动隐藏」：SHAppBarMessage(ABM_SETSTATE) 切系统自带的自动隐藏，
+  // 鼠标移到屏幕底边即可唤出任务栏（不再用 ShowWindow(SW_HIDE) 硬藏）。
+  // 启动时记下用户原始状态，关闭全屏 / 退出时原样还原，不污染系统设置。
+  const shell32 = koffi.load('shell32.dll');
+  const SHAppBarMessage = shell32.func('uintptr_t __stdcall SHAppBarMessage(uint32_t msg, void* pData)');
+  const ABM_GETSTATE = 4, ABM_SETSTATE = 10, ABS_AUTOHIDE = 1;
+  const ABD_SIZE = process.arch === 'x64' ? 48 : 36;
+  const ABD_LPARAM = process.arch === 'x64' ? 40 : 32;
+  function appBarState() {
+    const abd = Buffer.alloc(ABD_SIZE);
+    abd.writeUInt32LE(ABD_SIZE, 0);
+    return Number(SHAppBarMessage(ABM_GETSTATE, abd)) >>> 0;
+  }
+  function setAppBarState(state) {
+    const abd = Buffer.alloc(ABD_SIZE);
+    abd.writeUInt32LE(ABD_SIZE, 0);
+    if (ABD_SIZE === 48) abd.writeBigUInt64LE(BigInt(state >>> 0), ABD_LPARAM);
+    else abd.writeUInt32LE(state >>> 0, ABD_LPARAM);
+    SHAppBarMessage(ABM_SETSTATE, abd);
+  }
+  // 旧版用 ShowWindow(SW_HIDE) 硬藏任务栏，崩溃/强杀会留下隐藏窗口；
+  // 自动隐藏依赖任务栏窗口本身可见，启动前补一次显隐修复
+  function ensureTaskbarVisible() {
     for (const cls of ['Shell_TrayWnd', 'Shell_SrayWnd']) {
       const h = FindWindowW(cls, null);
-      if (!h) continue;
-      try { ShowWindow(h, hidden ? SW_HIDE : SW_SHOW); }
-      catch (e) { console.error('[taskbar] show/hide failed', e); }
+      if (h && !IsWindowVisible(h)) {
+        try { ShowWindow(h, SW_SHOW); } catch (e) { console.error('[taskbar] show failed', e); }
+      }
     }
+  }
+  let originalTaskbarState = null;
+  function setTaskbarAutoHide(enable) {
+    try {
+      if (originalTaskbarState === null) originalTaskbarState = appBarState();
+      if (enable) ensureTaskbarVisible();
+      // 保留用户原有的 ABS_ALWAYSONTOP 等位，只叠加 / 还原自动隐藏
+      const target = enable ? (originalTaskbarState | ABS_AUTOHIDE) : originalTaskbarState;
+      if (appBarState() !== target) setAppBarState(target);
+    } catch (e) { console.error('[taskbar] autohide failed', e); }
   }
 
   function resizeAll() {
@@ -60,7 +91,6 @@ function createWin32({ screen, getWindow, isFullscreen }) {
   // ---------- 已运行窗口唤醒：点击 Dock/图标时先还原已有窗口，而不是再启动一个新实例 ----------
   const EnumWindowsProc = koffi.proto('bool __stdcall EnumWindowsProc(void *hwnd, intptr_t lParam)');
   const EnumWindows = user32.func('bool __stdcall EnumWindows(EnumWindowsProc *callback, intptr_t lParam)');
-  const IsWindowVisible = user32.func('bool __stdcall IsWindowVisible(void *hwnd)');
   const IsIconic = user32.func('bool __stdcall IsIconic(void *hwnd)');
   const GetWindow = user32.func('void *__stdcall GetWindow(void *hwnd, uint32_t cmd)');
   const GetWindowTextLengthW = user32.func('int __stdcall GetWindowTextLengthW(void *hwnd)');
@@ -172,7 +202,7 @@ function createWin32({ screen, getWindow, isFullscreen }) {
       attach(curTid, fg0 ? tidOf(fg0) : 0);
       attach(curTid, tidOf(hit));
       try {
-        if (IsIconic(hit)) ShowWindow(hit, 9); // SW_RESTORE：还原最小化窗口
+        if (IsIconic(hit)) ShowWindow(hit, SW_RESTORE); // 还原最小化窗口
         BringWindowToTop(hit);
         SetForegroundWindow(hit);
         SetFocus(hit);
@@ -189,7 +219,7 @@ function createWin32({ screen, getWindow, isFullscreen }) {
   }
 
   function applyFullscreen() {
-    setTaskbarHidden(isFullscreen());
+    setTaskbarAutoHide(isFullscreen());
     // 工作区变化是异步的，等它生效后再铺屏并通知渲染层重排
     setTimeout(() => {
       fillScreen();
@@ -198,7 +228,7 @@ function createWin32({ screen, getWindow, isFullscreen }) {
     }, 300);
   }
 
-  return { sendToBottom, fillScreen, displayInfo, setTaskbarHidden, resizeAll, applyFullscreen, activateRunningWindow };
+  return { sendToBottom, fillScreen, displayInfo, setTaskbarAutoHide, resizeAll, applyFullscreen, activateRunningWindow };
 }
 
 module.exports = { createWin32 };

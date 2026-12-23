@@ -66,7 +66,7 @@ let tray = null;
 let quitting = false;
 // Win32 置底/铺屏/任务栏/显示信息（详见 main/win32.js；窗口创建仍在本文件）
 const win32 = createWin32({ screen, getWindow: () => win, isFullscreen: fullscreenOn });
-const { sendToBottom, fillScreen, displayInfo, setTaskbarHidden, resizeAll, applyFullscreen, activateRunningWindow } = win32;
+const { sendToBottom, fillScreen, displayInfo, setTaskbarAutoHide, resizeAll, applyFullscreen, activateRunningWindow } = win32;
 
 // ---------- IPC 安全边界 ----------
 // 渲染层只能通过 preload 白名单与主进程通信；主进程侧再做一层来源与参数校验：
@@ -453,12 +453,12 @@ if (!gotLock) {
         return new Response(resp.body, { status: resp.status, headers: { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=31536000, immutable' } });
       } catch { return new Response('error', { status: 500 }); }
     });
-    // 隐藏任务栏必须先于建窗：窗口按工作区尺寸创建，任务栏还在时会被钳到工作区高度，
-    // 底部就铺不满；先隐藏再建窗，画布才是完整的 1920×1080
-    if (fullscreenOn()) setTaskbarHidden(true);
+    // 任务栏自动隐藏必须先于建窗：窗口按工作区尺寸创建，任务栏占位时会被钳到工作区高度，
+    // 底部就铺不满；先切自动隐藏再建窗，画布才是完整的 1920×1080
+    if (fullscreenOn()) setTaskbarAutoHide(true);
     createWindow();
     createTray();
-    applyFullscreen(); // 跟随配置：全屏模式铺满整屏并隐藏任务栏
+    applyFullscreen(); // 跟随配置：全屏模式铺满整屏并使任务栏自动隐藏
     apps.extractIcons(apps.scanApps()).catch((e) => {
       console.error('[icons] extract crashed:', e);
       apps.abortIcons(); // 别让等待图标的渲染层挂住
@@ -487,7 +487,7 @@ if (!gotLock) {
     system.kill();
     media.kill();
     helper.kill();
-    if (fullscreenOn()) setTaskbarHidden(false); // 退出必须把任务栏还回去
+    setTaskbarAutoHide(false); // 退出必须把用户原来的任务栏状态还原
     configStore.flush();
   });
   app.on('will-quit', () => globalShortcut.unregisterAll());

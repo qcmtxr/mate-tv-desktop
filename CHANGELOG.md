@@ -15,6 +15,7 @@
 - **主进程与图标链路减负**：图标提取从 256px 降到 96px（渲染层最大 62px）、zlib 从 level 9 降到 6 并 bump `ICON_CACHE_VER`；`.lnk` 解析结果 memoize；`scanApps` TTL 过期后返回常驻列表并后台刷新，点图标不再同步全量扫描；`activateRunningWindow` 先排除 shell 窗口并缓存 `canonicalPath`；`appIcon()` 与托盘图标共享缓存；`open-music` 改用 `spawn` 少起一层 `cmd.exe`。
 - **系统采集与助手线程**：采集定时器改为单次调度并在退出时清理，不再每次 tick 重建 `setInterval`；原生助手将亮度查询拆到独立 worker，避免 WMI 亮度查询串行阻塞音量命令。
 - **旧图标缓存自动清理**：创建新版本 `icon-cache-v4` 时删除 userData 下严格匹配 `icon-cache-vN` 且非当前版本的旧缓存目录。
+- **全屏模式改为任务栏自动隐藏**：此前 `ShowWindow(SW_HIDE)` 硬藏任务栏，鼠标移到底边也唤不出、异常退出还会留下隐藏窗口；现改用 `SHAppBarMessage(ABM_SETSTATE)` 切换系统自带的「自动隐藏任务栏」，记下并还原用户原始状态，启动时同时修复旧版残留的隐藏窗口。
 
 ## [0.2.5] - 2026-12-23
 

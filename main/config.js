@@ -100,7 +100,7 @@ function sanitizePages(pages) {
   return out;
 }
 
-// 全屏模式：铺满整屏（覆盖任务栏区域）+ 隐藏任务栏。默认开启；兼容旧配置键 hideTaskbar
+// 全屏模式：铺满整屏（覆盖任务栏区域）+ 任务栏自动隐藏（鼠标移到底边可唤出）。默认开启；兼容旧配置键 hideTaskbar
 function fullscreenOn(config) {
   if (typeof config.fullscreen === 'boolean') return config.fullscreen;
   if (typeof config.hideTaskbar === 'boolean') return config.hideTaskbar;
