@@ -48,6 +48,15 @@ if ('notifications' in config || 'notifRead' in config) {
   saveConfig();
 }
 const fullscreenOn = () => isFullscreen(config);
+// 任务栏原始状态首次读取后立刻落盘：强杀/崩溃后重启仍按原值还原，
+// 不会把被改坏的当前系统状态误当成原始值
+function taskbarBaseline(current) {
+  if (typeof config.taskbarOriginalState !== 'number') {
+    config.taskbarOriginalState = current;
+    configStore.writeConfigNow();
+  }
+  return config.taskbarOriginalState;
+}
 
 // 冒烟自检台：仅 SMOKE_TEST 时按需加载；生产打包的 build.files 不含 smoke/ 目录，require 失败也不影响启动
 let smoke = null;
@@ -65,7 +74,7 @@ let tray = null;
 // 真正退出中（app.quit / 托盘「退出」）：此时允许窗口真正关闭；其余时候关窗一律收敛为最小化
 let quitting = false;
 // Win32 置底/铺屏/任务栏/显示信息（详见 main/win32.js；窗口创建仍在本文件）
-const win32 = createWin32({ screen, getWindow: () => win, isFullscreen: fullscreenOn });
+const win32 = createWin32({ screen, getWindow: () => win, isFullscreen: fullscreenOn, getTaskbarBaseline: taskbarBaseline });
 const { sendToBottom, fillScreen, displayInfo, setTaskbarAutoHide, resizeAll, applyFullscreen, activateRunningWindow } = win32;
 
 // ---------- IPC 安全边界 ----------
@@ -258,6 +267,7 @@ safeHandle('clear-wallpaper', () => {
   win && win.webContents.send('wallpaper-changed', config.wallpaper || null);
 });
 safeHandle('show-original-desktop', () => { if (win) win.minimize(); });
+safeHandle('quit', () => { app.quit(); });
 
 // ---------- 拓展页持久化 ----------
 safeHandle('set-pages', (_e, pages) => {

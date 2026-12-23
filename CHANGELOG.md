@@ -15,7 +15,8 @@
 - **主进程与图标链路减负**：图标提取从 256px 降到 96px（渲染层最大 62px）、zlib 从 level 9 降到 6 并 bump `ICON_CACHE_VER`；`.lnk` 解析结果 memoize；`scanApps` TTL 过期后返回常驻列表并后台刷新，点图标不再同步全量扫描；`activateRunningWindow` 先排除 shell 窗口并缓存 `canonicalPath`；`appIcon()` 与托盘图标共享缓存；`open-music` 改用 `spawn` 少起一层 `cmd.exe`。
 - **系统采集与助手线程**：采集定时器改为单次调度并在退出时清理，不再每次 tick 重建 `setInterval`；原生助手将亮度查询拆到独立 worker，避免 WMI 亮度查询串行阻塞音量命令。
 - **旧图标缓存自动清理**：创建新版本 `icon-cache-v4` 时删除 userData 下严格匹配 `icon-cache-vN` 且非当前版本的旧缓存目录。
-- **全屏模式改为任务栏自动隐藏**：此前 `ShowWindow(SW_HIDE)` 硬藏任务栏，鼠标移到底边也唤不出、异常退出还会留下隐藏窗口；现改用 `SHAppBarMessage(ABM_SETSTATE)` 切换系统自带的「自动隐藏任务栏」，记下并还原用户原始状态，启动时同时修复旧版残留的隐藏窗口。
+- **全屏模式改为任务栏自动隐藏**：此前 `ShowWindow(SW_HIDE)` 硬藏任务栏，鼠标移到底边也唤不出、异常退出还会留下隐藏窗口；现改用 `SHAppBarMessage(ABM_SETSTATE)` 切换系统自带的「自动隐藏任务栏」，原始状态首次记录后立即持久化到 config（强杀/崩溃后重启仍按原值还原，不会把被改坏的系统状态当成原值），启动时同时修复旧版残留的隐藏窗口。
+- **设置面板补齐**：新增「天气与位置」开关（关闭即停掉 IP 定位与天气请求）与「退出 MateTV」入口；修正页脚版本号兜底与「删除时间天气」提示文案。
 
 ## [0.2.5] - 2026-12-23
 

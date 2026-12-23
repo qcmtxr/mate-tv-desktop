@@ -190,7 +190,7 @@
             <button class="set-nav-item is-active" data-cat="appearance">外观</button>
             <button class="set-nav-item" data-cat="desktop">桌面</button>
             <button class="set-nav-item" data-cat="system">系统与隐私</button>
-            <div id="settings-foot">v0.2.4</div>
+            <div id="settings-foot">v0.2.5</div>
           </nav>
           <div id="settings-content">
             <section class="set-page" data-cat="appearance">
@@ -229,7 +229,7 @@
                   <div class="set-ctrl"><label class="switch"><input type="checkbox" id="set-autostart" aria-label="开机自启" /><span></span></label></div>
                 </div>
                 <div class="set-row">
-                  <div class="set-label-wrap"><div class="set-label">全屏模式</div><div class="set-desc">任务栏自动隐藏（鼠标移到底边唤出），退出时还原</div></div>
+                  <div class="set-label-wrap"><div class="set-label">全屏模式</div><div class="set-desc">任务栏自动隐藏，退出时还原</div></div>
                   <div class="set-ctrl"><label class="switch"><input type="checkbox" id="set-fullscreen" aria-label="全屏模式" /><span></span></label></div>
                 </div>
               </div>
@@ -253,8 +253,16 @@
                   <div class="set-ctrl"><label class="switch"><input type="checkbox" id="set-lyrics" aria-label="在线歌词匹配" /><span></span></label></div>
                 </div>
                 <div class="set-row">
+                  <div class="set-label-wrap"><div class="set-label">天气与位置</div><div class="set-desc">按 IP 反查城市获取天气，关闭后停止联网</div></div>
+                  <div class="set-ctrl"><label class="switch"><input type="checkbox" id="set-show-weather" aria-label="天气与位置" /><span></span></label></div>
+                </div>
+                <div class="set-row">
                   <div class="set-label-wrap"><div class="set-label">重置外观设置</div><div class="set-desc">毛玻璃与光晕恢复默认，壁纸与布局不变</div></div>
                   <div class="set-ctrl"><button class="set-btn" id="set-reset">重置…</button></div>
+                </div>
+                <div class="set-row">
+                  <div class="set-label-wrap"><div class="set-label">退出 MateTV</div><div class="set-desc">还原任务栏设置并关闭托盘常驻</div></div>
+                  <div class="set-ctrl"><button class="set-btn" id="set-quit">退出</button></div>
                 </div>
               </div>
             </section>

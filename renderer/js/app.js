@@ -608,7 +608,7 @@ function applyTimeWeather(on) {
 function setTimeWeatherEnabled(on) {
   applyTimeWeather(on);
   window.desktop.setSetting('showTimeWeather', timeWeatherOn);
-  toast(timeWeatherOn ? '已显示时间天气' : '已删除时间天气，可在设置「恢复全部」找回');
+  toast(timeWeatherOn ? '已显示时间天气' : '已隐藏时间天气，可在设置「天气与位置」或「恢复首页布局」找回');
 }
 bindLongPress($('#hero'), (e) => showMenu(e.clientX, e.clientY, [
   { label: '刷新天气', ico: 'refresh', fn: refreshWeather },
@@ -2334,6 +2334,7 @@ function populateSettings(s) {
   $('#set-autostart').checked = s.autostart;
   $('#set-fullscreen').checked = !!s.fullscreen;
   $('#set-lyrics').checked = s.lyrics !== false;
+  $('#set-show-weather').checked = s.showTimeWeather !== false;
   setLyricsEnabled(s.lyrics !== false);
   applyTimeWeather(s.showTimeWeather !== false);
   refreshThumb();
@@ -2356,6 +2357,8 @@ $('#set-glow').addEventListener('change', (e) => window.desktop.setSetting('glow
 $('#set-autostart').addEventListener('change', (e) => window.desktop.setSetting('autostart', e.target.checked));
 $('#set-fullscreen').addEventListener('change', (e) => window.desktop.setSetting('fullscreen', e.target.checked));
 $('#set-lyrics').addEventListener('change', (e) => window.desktop.setSetting('lyrics', e.target.checked));
+$('#set-show-weather').addEventListener('change', (e) => window.desktop.setSetting('showTimeWeather', e.target.checked));
+$('#set-quit').addEventListener('click', () => window.desktop.quit());
 $('#set-pick-wall').addEventListener('click', () => window.desktop.pickWallpaper());
 $('#set-default-wall').addEventListener('click', () => window.desktop.clearWallpaper());
 $('#set-show-desktop').addEventListener('click', () => { closeSettings(); window.desktop.showOriginalDesktop(); });

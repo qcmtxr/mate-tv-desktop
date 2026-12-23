@@ -5,7 +5,7 @@ const koffi = require('koffi');
 const fs = require('fs');
 const path = require('path');
 
-function createWin32({ screen, getWindow, isFullscreen }) {
+function createWin32({ screen, getWindow, isFullscreen, getTaskbarBaseline }) {
   const user32 = koffi.load('user32.dll');
   const SetWindowPos = user32.func('bool __stdcall SetWindowPos(void* hwnd, void* after, int x, int y, int cx, int cy, uint32_t flags)');
   const FindWindowW = user32.func('void* __stdcall FindWindowW(const wchar_t* cls, const wchar_t* name)');
@@ -42,7 +42,7 @@ function createWin32({ screen, getWindow, isFullscreen }) {
 
   // 任务栏「自动隐藏」：SHAppBarMessage(ABM_SETSTATE) 切系统自带的自动隐藏，
   // 鼠标移到屏幕底边即可唤出任务栏（不再用 ShowWindow(SW_HIDE) 硬藏）。
-  // 启动时记下用户原始状态，关闭全屏 / 退出时原样还原，不污染系统设置。
+  // 首次启用时由主进程从 config 取出持久化的原始状态（强杀/崩溃后仍准确），关闭全屏 / 退出时原样还原。
   const shell32 = koffi.load('shell32.dll');
   const SHAppBarMessage = shell32.func('uintptr_t __stdcall SHAppBarMessage(uint32_t msg, void* pData)');
   const ABM_GETSTATE = 4, ABM_SETSTATE = 10, ABS_AUTOHIDE = 1;
@@ -73,7 +73,7 @@ function createWin32({ screen, getWindow, isFullscreen }) {
   let originalTaskbarState = null;
   function setTaskbarAutoHide(enable) {
     try {
-      if (originalTaskbarState === null) originalTaskbarState = appBarState();
+      if (originalTaskbarState === null) originalTaskbarState = getTaskbarBaseline ? getTaskbarBaseline(appBarState()) : appBarState();
       if (enable) ensureTaskbarVisible();
       // 保留用户原有的 ABS_ALWAYSONTOP 等位，只叠加 / 还原自动隐藏
       const target = enable ? (originalTaskbarState | ABS_AUTOHIDE) : originalTaskbarState;

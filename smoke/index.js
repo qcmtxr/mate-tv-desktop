@@ -1160,7 +1160,7 @@ function startSmoke(c) {
         const structure = JSON.parse(await js(`(() => {
           const nav = [...document.querySelectorAll('.set-nav-item')].map(b => ({ cat: b.dataset.cat, label: b.textContent.trim(), active: b.classList.contains('is-active') }));
           const pages = [...document.querySelectorAll('.set-page')].map(p => ({ cat: p.dataset.cat, hidden: p.hidden, rows: p.querySelectorAll('.set-row').length }));
-          const ids = ['set-thumb','set-pick-wall','set-default-wall','set-glass','set-glow','set-organize','set-restore-cards','set-autostart','set-fullscreen','set-show-desktop','set-win-settings','set-win-network','set-win-bt','set-lyrics','set-reset'];
+          const ids = ['set-thumb','set-pick-wall','set-default-wall','set-glass','set-glow','set-organize','set-restore-cards','set-autostart','set-fullscreen','set-show-desktop','set-win-settings','set-win-network','set-win-bt','set-lyrics','set-show-weather','set-reset','set-quit'];
           const foot = document.querySelector('#settings-foot');
           return JSON.stringify({
             nav, pages,
@@ -1173,7 +1173,7 @@ function startSmoke(c) {
         })()`));
         console.log('[smoke-settings] structure', JSON.stringify(structure));
         const expectNav = JSON.stringify(['外观', '桌面', '系统与隐私']);
-        const expectCats = { appearance: 3, desktop: 4, system: 4 };
+        const expectCats = { appearance: 3, desktop: 4, system: 6 };
         expect('navLabels', JSON.stringify(structure.nav.map(x => x.label)) === expectNav, structure.nav);
         expect('navCats', JSON.stringify(structure.nav.map(x => x.cat)) === JSON.stringify(['appearance', 'desktop', 'system']), structure.nav);
         expect('navDefaultActive', structure.nav[0].active === true && structure.nav[1].active === false && structure.nav[2].active === false, structure.nav);
